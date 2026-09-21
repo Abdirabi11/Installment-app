@@ -1,0 +1,23 @@
+{
+  "name": "alacak-takip",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Taksitli Alacak Takip Modülü — monorepo root",
+  "license": "UNLICENSED",
+  "packageManager": "pnpm@10.19.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "@prisma/client",
+      "@prisma/engines",
+      "prisma",
+      "argon2",
+      "msgpackr-extract",
+      "sharp",
+      "unrs-resolver"
+    ]
+  }
+}

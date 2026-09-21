@@ -1,0 +1,327 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import type { PrismaClient } from '@prisma/client';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+// Real-database integration suite — see reports.repository.test.ts for the
+// full rationale (§16). Reconciliation is raw SQL comparing independently
+// computed aggregates; nothing here can be verified against a mock.
+const envPath = fileURLToPath(new URL('../.env', import.meta.url));
+const envContent = readFileSync(envPath, 'utf-8');
+const match = /^DATABASE_URL="?(.*?)"?$/m.exec(envContent);
+if (!match?.[1]) {
+  throw new Error('reconciliation.service.test.ts requires a real DATABASE_URL in packages/api/.env to run against');
+}
+process.env['DATABASE_URL'] = match[1];
+
+let prisma: PrismaClient;
+let reconciliation: typeof import('../src/services/reconciliation.service.js');
+
+const FIXTURE_TAG = `RECON-${Date.now()}`;
+let branch: { id: string };
+let customer: { id: string };
+
+beforeAll(async () => {
+  ({ prisma } = await import('../src/db.js'));
+  reconciliation = await import('../src/services/reconciliation.service.js');
+
+  branch = await prisma.branch.create({ data: { code: `${FIXTURE_TAG}-B`, name: `${FIXTURE_TAG} Branch` } });
+  customer = await prisma.customer.create({
+    data: { customerNo: `${FIXTURE_TAG}-C`, type: 'INDIVIDUAL', fullName: 'Reconciliation Test Customer', phone: '5551110000', branchId: branch.id },
+  });
+}, 30_000);
+
+afterAll(async () => {
+  if (cachedUser) {
+    await prisma.user.delete({ where: { id: cachedUser.id } });
+  }
+  await prisma.customer.delete({ where: { id: customer.id } });
+  await prisma.branch.delete({ where: { id: branch.id } });
+  await prisma.$disconnect();
+});
+
+const createFile = async (totalAmount: string, downPayment = '0.00') =>
+  prisma.receivableFile.create({
+    data: {
+      fileNo: `${FIXTURE_TAG}-F${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      customerId: customer.id,
+      branchId: branch.id,
+      type: 'PRODUCT',
+      currency: 'TRY',
+      totalAmount,
+      downPayment,
+      status: 'ACTIVE',
+    },
+  });
+
+const createActivePlan = async (fileId: string) =>
+  prisma.installmentPlan.create({
+    data: { fileId, version: 1, planType: 'EQUAL', intervalType: 'MONTHLY', installmentCount: 1, status: 'ACTIVE', activatedAt: new Date() },
+  });
+
+describe('reconciliation.service — checkInstallmentPaidAmount', () => {
+  it('flags an installment whose cached paidAmount disagrees with the sum of its allocations', async () => {
+    const file = await createFile('500.00');
+    const plan = await createActivePlan(file.id);
+    // paidAmount says 100.00 was paid, but no CollectionAllocation exists at
+    // all — simulates cache drift the nightly job exists to catch.
+    const installment = await prisma.installment.create({
+      data: { planId: plan.id, seq: 1, dueDate: new Date(), amount: '500.00', paidAmount: '100.00', status: 'PARTIAL' },
+    });
+
+    const count = await reconciliation.checkInstallmentPaidAmount();
+    expect(count).toBeGreaterThanOrEqual(1);
+
+    const finding = await prisma.reconciliationFinding.findFirst({
+      where: { checkName: 'INSTALLMENT_PAID_AMOUNT', entityId: installment.id },
+    });
+    expect(finding).not.toBeNull();
+    expect(finding?.expected).toBe('10000'); // 100.00 TRY cached
+    expect(finding?.actual).toBe('0'); // nothing actually allocated
+
+    await prisma.reconciliationFinding.deleteMany({ where: { entityId: installment.id } });
+    await prisma.installment.delete({ where: { id: installment.id } });
+    await prisma.installmentPlan.delete({ where: { id: plan.id } });
+    await prisma.receivableFile.delete({ where: { id: file.id } });
+  });
+
+  it('does not flag a correctly cached installment', async () => {
+    const file = await createFile('500.00');
+    const plan = await createActivePlan(file.id);
+    const installment = await prisma.installment.create({
+      data: { planId: plan.id, seq: 1, dueDate: new Date(), amount: '500.00', paidAmount: '0.00', status: 'PENDING' },
+    });
+
+    await reconciliation.checkInstallmentPaidAmount();
+    const finding = await prisma.reconciliationFinding.findFirst({
+      where: { checkName: 'INSTALLMENT_PAID_AMOUNT', entityId: installment.id },
+    });
+    expect(finding).toBeNull();
+
+    await prisma.installment.delete({ where: { id: installment.id } });
+    await prisma.installmentPlan.delete({ where: { id: plan.id } });
+    await prisma.receivableFile.delete({ where: { id: file.id } });
+  });
+});
+
+describe('reconciliation.service — checkCollectionAllocationSum', () => {
+  it('flags a live collection whose allocations do not sum to its own amount', async () => {
+    const file = await createFile('500.00');
+    const plan = await createActivePlan(file.id);
+    const installment = await prisma.installment.create({
+      data: { planId: plan.id, seq: 1, dueDate: new Date(), amount: '500.00', paidAmount: '150.00', status: 'PARTIAL' },
+    });
+    const collection = await prisma.collection.create({
+      data: {
+        receiptNo: `${FIXTURE_TAG}-RCPT-${Date.now()}`,
+        fileId: file.id,
+        customerId: customer.id,
+        amount: '200.00',
+        currency: 'TRY',
+        paidAt: new Date(),
+        method: 'CASH',
+        createdById: (await ensureUser()).id,
+      },
+    });
+    // Only 150 of the 200 collected was actually allocated — INV-2 violation.
+    await prisma.collectionAllocation.create({
+      data: { collectionId: collection.id, installmentId: installment.id, amount: '150.00' },
+    });
+
+    const count = await reconciliation.checkCollectionAllocationSum();
+    expect(count).toBeGreaterThanOrEqual(1);
+
+    const finding = await prisma.reconciliationFinding.findFirst({
+      where: { checkName: 'COLLECTION_ALLOCATION_SUM', entityId: collection.id },
+    });
+    expect(finding?.expected).toBe('20000'); // collection.amount = 200.00
+    expect(finding?.actual).toBe('15000'); // only 150.00 allocated
+
+    await prisma.reconciliationFinding.deleteMany({ where: { entityId: collection.id } });
+    await prisma.collectionAllocation.deleteMany({ where: { collectionId: collection.id } });
+    await prisma.collection.delete({ where: { id: collection.id } });
+    await prisma.installment.delete({ where: { id: installment.id } });
+    await prisma.installmentPlan.delete({ where: { id: plan.id } });
+    await prisma.receivableFile.delete({ where: { id: file.id } });
+  });
+
+  it('does not flag a cancelled collection even though its live allocations no longer sum to its amount', async () => {
+    const file = await createFile('500.00');
+    const plan = await createActivePlan(file.id);
+    const installment = await prisma.installment.create({
+      data: { planId: plan.id, seq: 1, dueDate: new Date(), amount: '500.00', paidAmount: '0.00', status: 'PENDING' },
+    });
+    const collection = await prisma.collection.create({
+      data: {
+        receiptNo: `${FIXTURE_TAG}-RCPT-CANCEL-${Date.now()}`,
+        fileId: file.id,
+        customerId: customer.id,
+        amount: '200.00',
+        currency: 'TRY',
+        paidAt: new Date(),
+        method: 'CASH',
+        createdById: (await ensureUser()).id,
+        cancelledAt: new Date(),
+      },
+    });
+    // Original + reversal, net zero — a cancelled collection's normal shape.
+    await prisma.collectionAllocation.create({ data: { collectionId: collection.id, installmentId: installment.id, amount: '200.00' } });
+    await prisma.collectionAllocation.create({ data: { collectionId: collection.id, installmentId: installment.id, amount: '-200.00', isReversal: true } });
+
+    await reconciliation.checkCollectionAllocationSum();
+    const finding = await prisma.reconciliationFinding.findFirst({
+      where: { checkName: 'COLLECTION_ALLOCATION_SUM', entityId: collection.id },
+    });
+    expect(finding).toBeNull();
+
+    await prisma.collectionAllocation.deleteMany({ where: { collectionId: collection.id } });
+    await prisma.collection.delete({ where: { id: collection.id } });
+    await prisma.installment.delete({ where: { id: installment.id } });
+    await prisma.installmentPlan.delete({ where: { id: plan.id } });
+    await prisma.receivableFile.delete({ where: { id: file.id } });
+  });
+});
+
+describe('reconciliation.service — checkFileLedgerBalance', () => {
+  it('flags a file whose ledger movement disagrees with its installment-derived balance', async () => {
+    const file = await createFile('1000.00');
+    const plan = await createActivePlan(file.id);
+    const installment = await prisma.installment.create({
+      data: { planId: plan.id, seq: 1, dueDate: new Date(), amount: '1000.00', paidAmount: '0.00', status: 'PENDING' },
+    });
+    // A phantom COLLECTION ledger credit with no matching installment
+    // paydown — the ledger says 400 came in, the installments say nothing did.
+    await prisma.ledgerEntry.create({
+      data: {
+        customerId: customer.id,
+        fileId: file.id,
+        entryDate: new Date(),
+        entryType: 'COLLECTION',
+        credit: '400.00',
+        currency: 'TRY',
+        description: `${FIXTURE_TAG} phantom credit`,
+        sourceType: 'Test',
+        sourceId: file.id,
+      },
+    });
+
+    const count = await reconciliation.checkFileLedgerBalance();
+    expect(count).toBeGreaterThanOrEqual(1);
+
+    const finding = await prisma.reconciliationFinding.findFirst({
+      where: { checkName: 'FILE_LEDGER_BALANCE', entityId: file.id },
+    });
+    expect(finding?.expected).toBe('100000'); // derived (installment) balance: 1000.00
+    expect(finding?.actual).toBe('60000'); // ledger-implied balance: 1000 - 400 = 600.00
+
+    await prisma.reconciliationFinding.deleteMany({ where: { entityId: file.id } });
+    await prisma.ledgerEntry.deleteMany({ where: { fileId: file.id } });
+    await prisma.installment.delete({ where: { id: installment.id } });
+    await prisma.installmentPlan.delete({ where: { id: plan.id } });
+    await prisma.receivableFile.delete({ where: { id: file.id } });
+  });
+
+  it('does not flag a file with no ledger activity and no payments', async () => {
+    const file = await createFile('750.00');
+    const plan = await createActivePlan(file.id);
+    const installment = await prisma.installment.create({
+      data: { planId: plan.id, seq: 1, dueDate: new Date(), amount: '750.00', paidAmount: '0.00', status: 'PENDING' },
+    });
+
+    await reconciliation.checkFileLedgerBalance();
+    const finding = await prisma.reconciliationFinding.findFirst({ where: { checkName: 'FILE_LEDGER_BALANCE', entityId: file.id } });
+    expect(finding).toBeNull();
+
+    await prisma.installment.delete({ where: { id: installment.id } });
+    await prisma.installmentPlan.delete({ where: { id: plan.id } });
+    await prisma.receivableFile.delete({ where: { id: file.id } });
+  });
+});
+
+describe('reconciliation.service — checkPlanInv1', () => {
+  it('flags an ACTIVE plan whose downPayment + installments does not equal the file total', async () => {
+    const file = await createFile('500.00', '0.00');
+    const plan = await createActivePlan(file.id);
+    // Installments only sum to 400, not 500 — INV-1 violated.
+    const installment = await prisma.installment.create({
+      data: { planId: plan.id, seq: 1, dueDate: new Date(), amount: '400.00', paidAmount: '0.00', status: 'PENDING' },
+    });
+
+    const count = await reconciliation.checkPlanInv1();
+    expect(count).toBeGreaterThanOrEqual(1);
+
+    const finding = await prisma.reconciliationFinding.findFirst({ where: { checkName: 'PLAN_INV1', entityId: plan.id } });
+    expect(finding?.expected).toBe('50000'); // file.totalAmount = 500.00
+    expect(finding?.actual).toBe('40000'); // downPayment(0) + installments(400.00)
+
+    await prisma.reconciliationFinding.deleteMany({ where: { entityId: plan.id } });
+    await prisma.installment.delete({ where: { id: installment.id } });
+    await prisma.installmentPlan.delete({ where: { id: plan.id } });
+    await prisma.receivableFile.delete({ where: { id: file.id } });
+  });
+
+  it('does not flag a plan that satisfies INV-1 exactly', async () => {
+    const file = await createFile('500.00', '100.00');
+    const plan = await createActivePlan(file.id);
+    const installment = await prisma.installment.create({
+      data: { planId: plan.id, seq: 1, dueDate: new Date(), amount: '400.00', paidAmount: '0.00', status: 'PENDING' },
+    });
+
+    await reconciliation.checkPlanInv1();
+    const finding = await prisma.reconciliationFinding.findFirst({ where: { checkName: 'PLAN_INV1', entityId: plan.id } });
+    expect(finding).toBeNull();
+
+    await prisma.installment.delete({ where: { id: installment.id } });
+    await prisma.installmentPlan.delete({ where: { id: plan.id } });
+    await prisma.receivableFile.delete({ where: { id: file.id } });
+  });
+});
+
+describe('reconciliation.service — checkAdvanceUsedAmount', () => {
+  it('flags a CustomerAdvance whose usedAmount exceeds its amount', async () => {
+    const advance = await prisma.customerAdvance.create({
+      data: { customerId: customer.id, amount: '100.00', usedAmount: '150.00', currency: 'TRY' },
+    });
+
+    const count = await reconciliation.checkAdvanceUsedAmount();
+    expect(count).toBeGreaterThanOrEqual(1);
+
+    const finding = await prisma.reconciliationFinding.findFirst({ where: { checkName: 'ADVANCE_USED_AMOUNT', entityId: advance.id } });
+    expect(finding?.expected).toBe('10000');
+    expect(finding?.actual).toBe('15000');
+
+    await prisma.reconciliationFinding.deleteMany({ where: { entityId: advance.id } });
+    await prisma.customerAdvance.delete({ where: { id: advance.id } });
+  });
+
+  it('does not flag a CustomerAdvance within its own balance', async () => {
+    const advance = await prisma.customerAdvance.create({
+      data: { customerId: customer.id, amount: '100.00', usedAmount: '40.00', currency: 'TRY' },
+    });
+
+    await reconciliation.checkAdvanceUsedAmount();
+    const finding = await prisma.reconciliationFinding.findFirst({ where: { checkName: 'ADVANCE_USED_AMOUNT', entityId: advance.id } });
+    expect(finding).toBeNull();
+
+    await prisma.customerAdvance.delete({ where: { id: advance.id } });
+  });
+});
+
+describe('reconciliation.service — runNightlyReconciliation', () => {
+  it('runs all five checks and returns a per-check breakdown', async () => {
+    const result = await reconciliation.runNightlyReconciliation();
+    expect(Object.keys(result.byCheck).sort()).toEqual(
+      ['ADVANCE_USED_AMOUNT', 'COLLECTION_ALLOCATION_SUM', 'FILE_LEDGER_BALANCE', 'INSTALLMENT_PAID_AMOUNT', 'PLAN_INV1'].sort(),
+    );
+    expect(result.totalMismatches).toBe(Object.values(result.byCheck).reduce((s, n) => s + n, 0));
+  });
+});
+
+let cachedUser: { id: string } | undefined;
+async function ensureUser(): Promise<{ id: string }> {
+  cachedUser ??= await prisma.user.create({
+    data: { email: `${FIXTURE_TAG.toLowerCase()}@example.com`, passwordHash: 'x', fullName: 'Reconciliation Test User', role: 'COLLECTION_AGENT', branchId: branch.id },
+  });
+  return cachedUser;
+}

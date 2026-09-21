@@ -1,0 +1,26 @@
+# Keeps the build context small — both Dockerfiles build `from the
+# monorepo root` (see their own top comments), so without this every
+# `docker build`/`docker compose build` would otherwise ship every
+# package's node_modules, build output, and local env files to the daemon.
+node_modules
+**/node_modules
+dist
+**/dist
+.next
+**/.next
+.turbo
+coverage
+**/coverage
+*.tsbuildinfo
+
+.env
+.env.*
+!.env.example
+
+.git
+.gitignore
+.DS_Store
+*.log
+
+backups
+.history

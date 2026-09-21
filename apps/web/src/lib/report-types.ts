@@ -1,0 +1,36 @@
+import type { ExportFormatInput, PaymentMethodInput, ReportTypeInput } from '@alacak-takip/shared';
+
+// Every live report endpoint (report.service.ts) returns a flat array of
+// rows with different keys per report type — the backend's own export
+// renderer (exports/renderers.ts) treats this the same way: "one
+// column-from-keys renderer covers all of them... bespoke per-report
+// layouts is a presentation-polish concern the sprint didn't ask for." The
+// frontend's live preview table mirrors that same decision rather than
+// hand-building five bespoke table components.
+export type ReportRow = Record<string, unknown>;
+
+export type ReportFilters = {
+  dateFrom?: string;
+  dateTo?: string;
+  branchId?: string;
+  staffId?: string;
+  method?: PaymentMethodInput;
+};
+
+export type RequestExportInput = {
+  reportType: ReportTypeInput;
+  format: ExportFormatInput;
+  dateFrom?: string;
+  dateTo?: string;
+  branchId?: string;
+  staffId?: string;
+};
+
+export type RequestExportResult = { jobId: string };
+export type ExportStatusResult = { status: string; downloadUrl?: string };
+
+export type ExportReadyPayload = {
+  reportType: ReportTypeInput;
+  format: ExportFormatInput;
+  downloadUrl: string;
+};

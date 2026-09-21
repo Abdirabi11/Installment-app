@@ -1,0 +1,45 @@
+# Caddy reverse proxy — ARCHITECTURE.md §3's runtime topology:
+# browser -> Caddy (TLS, HSTS, gzip) -> api (Express + Socket.IO) | web (Next.js)
+#
+# {$DOMAIN} comes from the root .env file (see .env.example). Caddy issues
+# and renews a Let's Encrypt certificate for it automatically — nothing
+# else to configure for TLS. For local/staging use without a real domain,
+# set DOMAIN=localhost and Caddy serves a self-signed certificate instead.
+{$DOMAIN:localhost} {
+	encode gzip zstd
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+	}
+
+	# REST + Socket.IO both live under /api — apps/web/src/lib/socket.ts
+	# deliberately derives its Socket.IO `path` from the same
+	# NEXT_PUBLIC_API_URL prefix this strips, so one rule here covers both.
+	handle_path /api/* {
+		reverse_proxy api:3000
+	}
+
+	# Everything else — the Next.js frontend.
+	handle {
+		reverse_proxy web:3000
+	}
+}
+
+# MinIO S3 API, TLS-fronted — s3.service.ts's S3_ENDPOINT points here in
+# production (root .env.example), so both the presigned upload/download
+# URLs it hands to the browser AND its own direct server-side calls
+# (uploadBuffer, verifyStoredObject) go over HTTPS instead of the previous
+# plain-HTTP :9000 published straight on the host. docker-compose.yml gives
+# this Caddy service a `s3.{$DOMAIN}` network alias, so containers on the
+# `backend` network (api, worker) resolve this same hostname straight to
+# Caddy internally — no hairpin through the public internet needed even
+# though it's the same name a browser uses externally.
+#
+# Not the MinIO web console (:9001) — that stays published directly on the
+# host per the README, for operators to lock down with a firewall/VPN
+# rather than exposing it here.
+s3.{$DOMAIN:localhost} {
+	reverse_proxy minio:9000
+}

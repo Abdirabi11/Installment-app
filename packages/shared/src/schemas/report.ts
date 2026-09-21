@@ -1,0 +1,93 @@
+import { z } from 'zod';
+
+import { riskLevelSchema } from './customer.js';
+import { fileStatusSchema } from './file.js';
+import { paymentMethodSchema } from './plan.js';
+
+// Coerces query-string dates ("2026-09-01") into real Date objects — every
+// report query needs a bounded window, never an unbounded table scan.
+const dateQuerySchema = z.coerce.date();
+
+export const reportDateRangeSchema = z.object({
+  dateFrom: dateQuerySchema,
+  dateTo: dateQuerySchema,
+});
+export type ReportDateRangeInput = z.infer<typeof reportDateRangeSchema>;
+
+// §4's "10 indicators, 6 filters" dashboard query. All six filters are
+// optional — role-based scope (branch/assignment) already narrows the data;
+// these refine within that scope. branchId/staffId beyond the caller's own
+// scope are rejected in the service layer, not here.
+export const dashboardFilterSchema = z.object({
+  branchId: z.string().uuid().optional(),
+  staffId: z.string().uuid().optional(),
+  dateFrom: dateQuerySchema.optional(),
+  dateTo: dateQuerySchema.optional(),
+  riskLevel: riskLevelSchema.optional(),
+  fileStatus: fileStatusSchema.optional(),
+});
+export type DashboardFilterInput = z.infer<typeof dashboardFilterSchema>;
+
+export const collectionReportGroupBySchema = z.enum(['DAY', 'WEEK', 'MONTH']);
+export type CollectionReportGroupByInput = z.infer<typeof collectionReportGroupBySchema>;
+
+export const collectionReportQuerySchema = reportDateRangeSchema.extend({
+  branchId: z.string().uuid().optional(),
+  staffId: z.string().uuid().optional(),
+  method: paymentMethodSchema.optional(),
+  groupBy: collectionReportGroupBySchema.default('DAY'),
+});
+export type CollectionReportQueryInput = z.infer<typeof collectionReportQuerySchema>;
+
+export const branchOnlyFilterSchema = z.object({
+  branchId: z.string().uuid().optional(),
+});
+export type BranchOnlyFilterInput = z.infer<typeof branchOnlyFilterSchema>;
+
+// Aging report and cash-flow projection are point-in-time snapshots (as of
+// today), not historical windows — no date range to validate.
+export const agingDrillThroughQuerySchema = branchOnlyFilterSchema.extend({
+  bucket: z.string().min(1),
+});
+export type AgingDrillThroughQueryInput = z.infer<typeof agingDrillThroughQuerySchema>;
+
+export const financialSummaryQuerySchema = reportDateRangeSchema.extend({
+  branchId: z.string().uuid().optional(),
+});
+export type FinancialSummaryQueryInput = z.infer<typeof financialSummaryQuerySchema>;
+
+export const staffPerformanceQuerySchema = reportDateRangeSchema.extend({
+  branchId: z.string().uuid().optional(),
+});
+export type StaffPerformanceQueryInput = z.infer<typeof staffPerformanceQuerySchema>;
+
+export const reportTypeSchema = z.enum([
+  'FINANCIAL_SUMMARY',
+  'COLLECTION_REPORT',
+  'AGING_REPORT',
+  'CASH_FLOW',
+  'STAFF_PERFORMANCE',
+]);
+export type ReportTypeInput = z.infer<typeof reportTypeSchema>;
+
+export const exportFormatSchema = z.enum(['EXCEL', 'PDF']);
+export type ExportFormatInput = z.infer<typeof exportFormatSchema>;
+
+// The export endpoint's body: which report, which format, and the same
+// filter shape the live report endpoints take (every field optional here —
+// a missing dateFrom/dateTo means "no date restriction", validated more
+// strictly per-report in the repository layer where it matters).
+export const requestExportSchema = z.object({
+  reportType: reportTypeSchema,
+  format: exportFormatSchema,
+  dateFrom: dateQuerySchema.optional(),
+  dateTo: dateQuerySchema.optional(),
+  branchId: z.string().uuid().optional(),
+  staffId: z.string().uuid().optional(),
+});
+export type RequestExportInput = z.infer<typeof requestExportSchema>;
+
+export const exportJobIdParamSchema = z.object({
+  jobId: z.string().min(1),
+});
+export type ExportJobIdParamInput = z.infer<typeof exportJobIdParamSchema>;

@@ -1,0 +1,48 @@
+import { z } from 'zod';
+
+import { paginationSchema } from './common.js';
+
+export const customerTypeSchema = z.enum(['INDIVIDUAL', 'COMPANY']);
+export type CustomerTypeInput = z.infer<typeof customerTypeSchema>;
+
+export const riskLevelSchema = z.enum(['LOW', 'MEDIUM', 'HIGH', 'VERY_HIGH']);
+export type RiskLevelInput = z.infer<typeof riskLevelSchema>;
+
+// Format checks only (11-digit TCKN, 10/11-digit VKN) — the official TCKN
+// checksum algorithm is a Sprint 2 follow-up, not implemented here.
+const nationalIdSchema = z.string().regex(/^\d{11}$/, 'nationalId must be 11 digits');
+const passportNoSchema = z.string().regex(/^[A-Za-z0-9]{3,20}$/, 'passportNo must be 3-20 alphanumeric characters');
+const taxNoSchema = z.string().regex(/^\d{10,11}$/, 'taxNo must be 10 or 11 digits');
+
+const customerBaseSchema = z.object({
+  customerNo: z.string().min(1).max(50),
+  type: customerTypeSchema,
+  fullName: z.string().min(1).max(255),
+  nationalId: nationalIdSchema.optional(),
+  passportNo: passportNoSchema.optional(),
+  taxNo: taxNoSchema.optional(),
+  phone: z.string().min(5).max(20),
+  phoneAlt: z.string().min(5).max(20).optional(),
+  email: z.string().email().optional(),
+  address: z.string().max(1000).optional(),
+  branchId: z.string().uuid(),
+  assignedUserId: z.string().uuid().optional(),
+  notes: z.string().max(2000).optional(),
+});
+
+export const createCustomerSchema = customerBaseSchema;
+export type CreateCustomerInput = z.infer<typeof createCustomerSchema>;
+
+// customerNo is the immutable public identifier — not patchable here.
+export const updateCustomerSchema = customerBaseSchema.omit({ customerNo: true }).partial();
+export type UpdateCustomerInput = z.infer<typeof updateCustomerSchema>;
+
+export const searchCustomerSchema = paginationSchema.extend({
+  q: z.string().min(1).max(255).optional(),
+  nationalId: nationalIdSchema.optional(),
+  passportNo: passportNoSchema.optional(),
+  taxNo: taxNoSchema.optional(),
+  branchId: z.string().uuid().optional(),
+  riskLevel: riskLevelSchema.optional(),
+});
+export type SearchCustomerInput = z.infer<typeof searchCustomerSchema>;

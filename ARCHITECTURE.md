@@ -1,0 +1,1075 @@
+Taksitli Alacak Takip Modülü — System Architecture & Business Rules
+Version: 2.0 — standalone API architecture Source spec: Taksitli Alacak Takip Modülü — Yazılım Teknik Şartnamesi, 2026-08-24 (43 sections) Supersedes: v1.0 (Next.js monolith design) Status: Technical design for client review and implementation
+
+0. How to read this document
+The client spec says what. This says how, and fixes the decisions that are expensive to reverse.
+
+If you read only three sections, read §4 Invariants (what the database must never permit), §7 Domain model (the schema everything else derives from), and §9 Allocation engine (the one algorithm where a bug costs the client money).
+
+§25 lists where this design deviates from the client spec and where it deviates from the originally requested stack, with reasons. Nothing has been changed silently.
+
+1. Technology decisions
+1.1 Language and runtime — TypeScript on Node.js 22 LTS
+Chosen over Python and over plain JavaScript.
+
+Against Python: the frontend is Next.js/React. One language across both ends means the Zod schemas that validate an API request are the same objects that type the React form and the same objects that generate the OpenAPI document. With Python you maintain Pydantic models on one side and TypeScript types on the other, and they drift — silently, and usually in the money-handling code. BullMQ is Node-native; the Python equivalents (Celery, RQ) would add a second runtime to deploy and monitor. Python wins on data analysis, which this system does not do.
+
+Against plain JavaScript: not a real option here. This system moves money between accounts. strict: true, noUncheckedIndexedAccess, exactOptionalPropertyTypes, no any outside declared boundaries. The compiler is the cheapest reviewer you will ever have.
+
+Framework: Express 5. Stable, familiar, enormous middleware ecosystem. Fastify is measurably faster and this system will never be throughput-bound — a collection posting is one transaction with a row lock, not a hot path. Familiarity beats benchmarks on a fixed-scope project.
+
+1.2 Persistence — PostgreSQL 16 with Prisma and raw SQL
+This is not an either/or. Each tool covers what the other does badly.
+
+Prisma owns: schema definition, migrations, entity CRUD, relation loading, transaction orchestration ($transaction), typed results. It is the source of truth for the schema.
+
+Raw SQL (via $queryRaw with tagged templates) owns:
+
+Every report. Window functions for running balances, FILTER aggregates for aging buckets, GROUPING SETS for branch/staff rollups — Prisma's query API cannot express these and shouldn't try.
+Pessimistic locking: SELECT ... FOR UPDATE on the plan row during collection posting.
+The statement query (§19), which needs SUM() OVER (ORDER BY ...).
+Bulk status sweeps in the nightly job.
+Raw SQL lives only in repositories/sql/ as named, parameterised functions. Never inline in a service, never string-concatenated. Every one takes typed parameters and returns a Zod-validated row shape.
+
+Postgres features used deliberately: numeric(18,2) for money, date (not timestamptz) for due dates, partial unique indexes for invariants, CHECK constraints, triggers for audit immutability, row-level locking for concurrency.
+
+1.3 Full stack summary
+Concern	Choice
+Runtime	Node.js 22 LTS
+Language	TypeScript, strict
+HTTP	Express 5
+Validation	Zod (shared with frontend)
+ORM	Prisma 6 + raw SQL for reports and locking
+Database	PostgreSQL 16
+Cache / queue backend	Redis 7
+Jobs	BullMQ (queues + repeatable schedules)
+Domain events	In-process typed emitter → BullMQ for side effects
+Auth	Argon2id, JWT access + rotating refresh, TOTP 2FA
+Rate limiting	express-rate-limit + rate-limit-redis
+Security headers	helmet
+Logging	Pino, structured, with request context
+Metrics	prom-client
+Tracing	AsyncLocalStorage request context + requestId propagation
+Realtime	Socket.IO with Redis adapter
+Email	Nodemailer
+SMS / WhatsApp	Twilio
+File storage	S3-compatible (MinIO / AWS S3) — see §25.2
+PDF	PDFKit
+Excel / CSV	ExcelJS, csv-writer
+Frontend	Next.js 15, React 19, TypeScript, TanStack Query
+2. Repository layout
+pnpm workspace monorepo. One repository, three packages, shared types across the wire.
+
+alacak-takip/
+├─ packages/
+│  ├─ shared/                  # zero runtime deps beyond zod
+│  │  ├─ schemas/              # Zod: requests, responses, enums
+│  │  ├─ types/                # inferred types
+│  │  └─ money/                # Money value object, formatting
+│  │
+│  ├─ domain/                  # PURE. no express, no prisma, no redis, no Date.now()
+│  │  ├─ allocation/           # allocate(), reversal computation
+│  │  ├─ schedule/             # generateSchedule(), due-date stepping
+│  │  ├─ aging/                # bucketFor(), overdueDays()
+│  │  ├─ risk/                 # computeRiskScore()
+│  │  ├─ statement/            # ledger → statement lines
+│  │  └─ state/                # transition tables + guards
+│  │
+│  └─ api/
+│     ├─ src/
+│     │  ├─ app.ts             # express assembly
+│     │  ├─ server.ts          # http + socket.io bootstrap
+│     │  ├─ worker.ts          # separate entrypoint: BullMQ workers
+│     │  ├─ config/            # env parsing via Zod — fails fast
+│     │  ├─ middlewares/
+│     │  │  ├─ requestId.middleware.ts
+│     │  │  ├─ traceContext.ts
+│     │  │  ├─ responseTime.middleware.ts
+│     │  │  ├─ auth.middleware.ts
+│     │  │  ├─ rbac.middleware.ts
+│     │  │  ├─ idempotency.middleware.ts
+│     │  │  ├─ validate.middleware.ts
+│     │  │  ├─ rateLimit.middleware.ts
+│     │  │  └─ error.middleware.ts
+│     │  ├─ routes/            # thin: parse → call service → serialise
+│     │  ├─ handlers/
+│     │  ├─ services/          # use cases, transaction boundaries
+│     │  ├─ repositories/
+│     │  │  └─ sql/            # named raw queries
+│     │  ├─ events/            # emitter, event catalogue, handlers
+│     │  ├─ jobs/              # BullMQ queues, workers, schedules
+│     │  ├─ webhooks/          # inbound receivers + outbound dispatcher
+│     │  ├─ realtime/          # socket.io namespaces, auth, rooms
+│     │  ├─ comms/             # nodemailer, twilio adapters
+│     │  ├─ files/             # s3 adapter, signed URLs, virus scan hook
+│     │  ├─ exports/           # pdfkit, exceljs, csv
+│     │  ├─ observability/     # pino logger, logWithContext, prom metrics
+│     │  └─ security/          # argon2, jwt, totp, encryption at rest
+│     └─ prisma/
+│        ├─ schema.prisma
+│        └─ migrations/
+│
+└─ apps/web/                   # Next.js — imports packages/shared only
+The rule that makes this work: packages/domain has no I/O and no dependency on api. Current date is always a parameter, never new Date() inside a domain function. This is what makes the money logic testable and reproducible.
+
+3. Runtime topology
+Two Node processes from the same image, different entrypoints.
+
+                    ┌─────────────┐
+   browser ────────▶│   Caddy     │  TLS, HSTS, gzip
+                    └──────┬──────┘
+                    ┌──────┴──────────────────┐
+                    ▼                         ▼
+            ┌──────────────┐          ┌──────────────┐
+            │ api (N inst) │          │ Next.js web  │
+            │ express      │          └──────────────┘
+            │ socket.io    │
+            └───┬──────┬───┘
+                │      │
+        ┌───────▼──┐ ┌─▼────────┐        ┌──────────────┐
+        │ Postgres │ │  Redis   │◀───────│ worker (1-2) │
+        └──────────┘ └──────────┘        │ BullMQ       │
+                                         └──────┬───────┘
+                                                ▼
+                                    S3 / SMTP / Twilio / webhooks
+api serves HTTP and websockets and never runs jobs. worker runs BullMQ processors and never serves HTTP. They scale independently, and a slow PDF export cannot block a collection posting.
+
+4. Core invariants
+Non-negotiable. Each has a named enforcement mechanism and a test.
+
+ID	Invariant	Enforcement	Spec
+INV-1	downPayment + Σ installments = file total	Checked in transaction; plan cannot leave DRAFT otherwise	§9, §41
+INV-2	A collection's allocations sum exactly to its amount	Service check inside transaction	§12.3
+INV-3	Allocations per installment never exceed its amount	Check under row lock	§13
+INV-4	Collections are never deleted or updated after posting	DB grant revoked + reversal-only model	§16, §17
+INV-5	At most one ACTIVE plan per file	Partial unique index	§24
+INV-6	Restructuring supersedes, never mutates	supersedes_id, prior plan SUPERSEDED	§24
+INV-7	Overpayment is never discarded	Posting rejected without a disposition	§15
+INV-8	Every financial mutation writes audit in the same transaction	Audit write inside service transaction	§36
+INV-9	Audit rows cannot be updated or deleted by anyone	Revoked grants + raising trigger	§36
+INV-10	Refunds are a distinct type from collections	Separate table and ledger type	§18
+INV-11	Customer and receivable file are distinct entities	Separate tables	§41
+INV-12	A file in legal follow-up still accepts collections	legalStatus orthogonal to status	§41
+INV-13	Every write endpoint is idempotent under retry	Idempotency-Key + unique constraint	new
+INV-14	Cached balances always reconcile to the ledger	Nightly reconciliation job + alert	new
+4.1 Money
+numeric(18,2) in Postgres, bigint minor units (kuruş) in application code. Never float, never JS number. Every amount is paired with a currency; no bare amounts exist anywhere in the codebase.
+
+// packages/shared/money
+export type Money = { readonly amount: bigint; readonly currency: Currency };
+export const add = (a: Money, b: Money): Money => { assertSame(a, b); return { amount: a.amount + b.amount, currency: a.currency }; };
+export const eq  = (a: Money, b: Money): boolean => a.currency === b.currency && a.amount === b.amount;
+Comparison is exact integer equality. There is no tolerance epsilon in this system.
+
+Equal-installment rounding: floor((total - down) / n) per line, remainder added to installment 1. Client must confirm first-vs-last — it is visible on the printed plan.
+
+4.2 Dates
+Due dates are date. Timestamps are timestamptz in UTC. Business-day logic runs in Europe/Istanbul. "Today" is computed once per request and threaded down as a parameter.
+
+Fixed due day (§8): each date is min(anchorDay, daysInMonth) computed from the anchor independently, not chained from the previous date. 31 → 28 Feb → 31 Mar.
+
+5. Financial model — two layers
+Layer A — Ledger. Chronological record of value movement at customer and file level. Drives the statement (§19) and all balances. Types: DEBT, COLLECTION, REFUND, WRITE_OFF, DISCOUNT, ADVANCE_IN, ADVANCE_APPLIED, REVERSAL.
+
+Layer B — Allocation. Which installment each collection paid. Drives installment status, aging, cash-flow projection.
+
+One collection → one ledger entry → one or more allocations. A customer advance → ledger entry, no allocations until applied.
+
+Balances are derived by aggregation, never stored as mutable truth. Installment.paidAmount is a cache written in the same transaction and reconciled nightly (INV-14). If cache and ledger disagree, the ledger wins and an alert fires.
+
+6. Security architecture
+The spec calls this a financial system; it is treated as one.
+
+6.1 Authentication
+Passwords: Argon2id, m=65536, t=3, p=4. Never bcrypt, never a bare hash.
+Tokens: short-lived JWT access token (15 min, RS256) + opaque refresh token stored hashed in Postgres with rotation and reuse detection. A reused refresh token revokes the entire family and alerts.
+Transport: refresh token in an httpOnly; Secure; SameSite=Strict cookie scoped to .domain.com. Access token in memory on the client only — never localStorage.
+2FA: TOTP mandatory for ACCOUNTING, GENERAL_MANAGER, SYSTEM_ADMIN. Recovery codes hashed, single-use.
+Step-up auth: privileged operations (§35) require TOTP re-entry within the last 5 minutes, tracked per session. Posting a collection does not; writing off debt does.
+Lockout: exponential backoff per account and per IP, backed by Redis. Failed attempts are audited.
+Sessions: revocable server-side; admin can terminate any session; all terminations audited.
+6.2 Data protection
+TCKN, passport number and tax number encrypted at rest with AES-256-GCM, key from environment (KMS in production), separate from database backups. Searchable via a blind index (HMAC of the normalised value) so lookup by TCKN still works without decrypting the column.
+Documents (§37) in a private S3 bucket, no public URLs ever. Access via short-lived signed URLs (5 min) issued only after an authorization check. Every download is audited with user, document, timestamp and IP.
+SHA-256 of every uploaded file stored, so tampering is detectable.
+TLS 1.3 only, HSTS with preload.
+helmet with a strict CSP; CORS allowlist of exactly the frontend origin, credentials: true.
+Database credentials and JWT keys from environment, validated at boot by a Zod config schema — the process refuses to start with a missing or malformed secret rather than failing at 3am.
+6.3 Application-layer defences
+Every request body, query and param parsed by Zod. Unvalidated input never reaches a service.
+Prisma parameterises by default; raw SQL uses tagged templates only. No string concatenation into SQL, enforced by an ESLint rule.
+Response serialisation is explicit — DTO mappers, never res.json(entity). This prevents accidental leakage of hashes, keys or internal fields.
+File uploads: extension and magic-byte check, size cap, filename sanitisation, stored under a generated key that never reflects the user-supplied name.
+Error middleware returns typed error codes and never leaks stack traces or SQL in production.
+6.4 Rate limiting and load management
+Scope	Limit
+Login / refresh / 2FA	5 per 15 min per IP + per account
+Password reset	3 per hour per account
+Global authenticated API	300 per minute per user
+Write endpoints	60 per minute per user
+Report generation	10 per hour per user, queued
+Export (PDF/Excel)	Queued to BullMQ, max 2 concurrent per user
+Backed by rate-limit-redis so limits hold across API instances. Heavy work (exports, large reports) is never done in the request cycle — the endpoint enqueues a job, returns 202 with a job id, and the client receives the result over Socket.IO or by polling.
+
+Additional protections: body size cap (1 MB JSON, 20 MB multipart), request timeout (30 s), Postgres connection pool bounded with statement_timeout, and a circuit breaker on Twilio and SMTP so a provider outage degrades notifications instead of stalling workers.
+
+7. Domain model
+// ══════════ Organisation ══════════
+
+model Branch {
+  id       String @id @default(uuid()) @db.Uuid
+  code     String @unique
+  name     String
+  isActive Boolean @default(true)
+  users    User[]
+  files    ReceivableFile[]
+  createdAt DateTime @default(now())
+}
+
+model User {
+  id            String @id @default(uuid()) @db.Uuid
+  email         String @unique
+  passwordHash  String
+  fullName      String
+  role          Role
+  branchId      String? @db.Uuid
+  branch        Branch? @relation(fields: [branchId], references: [id])
+  totpSecret    String?            // encrypted
+  totpEnabled   Boolean @default(false)
+  isActive      Boolean @default(true)
+  lastLoginAt   DateTime?
+  permissions   UserPermission[]
+  sessions      Session[]
+  createdAt     DateTime @default(now())
+}
+
+enum Role { COLLECTION_AGENT BRANCH_MANAGER ACCOUNTING GENERAL_MANAGER SYSTEM_ADMIN }
+
+model Session {
+  id               String @id @default(uuid()) @db.Uuid
+  userId           String @db.Uuid
+  user             User @relation(fields: [userId], references: [id])
+  refreshTokenHash String @unique
+  familyId         String @db.Uuid     // rotation family — reuse detection
+  ip               String?
+  userAgent        String?
+  stepUpAt         DateTime?           // last TOTP re-entry
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  createdAt        DateTime @default(now())
+  @@index([userId, revokedAt])
+}
+
+model UserPermission {
+  userId     String @db.Uuid
+  permission Permission
+  grantedBy  String @db.Uuid
+  grantedAt  DateTime @default(now())
+  expiresAt  DateTime?
+  user       User @relation(fields: [userId], references: [id])
+  @@id([userId, permission])
+}
+
+enum Permission {
+  DEBT_REDUCE DEBT_WRITE_OFF COLLECTION_CANCEL REFUND_ISSUE
+  RESTRUCTURE_APPROVE DUE_DATE_CHANGE LEGAL_TRANSFER FILE_CLOSE
+}
+
+// ══════════ Customer ══════════
+
+model Customer {
+  id             String @id @default(uuid()) @db.Uuid
+  customerNo     String @unique
+  type           CustomerType
+  fullName       String
+  nationalIdEnc  String?            // AES-256-GCM
+  nationalIdIdx  String?            // HMAC blind index for search
+  passportEnc    String?
+  passportIdx    String?
+  taxNoEnc       String?
+  phone          String
+  phoneAlt       String?
+  email          String?
+  address        String?
+  branchId       String @db.Uuid
+  assignedUserId String? @db.Uuid
+  riskLevel      RiskLevel @default(LOW)
+  riskScore      Int @default(0)
+  riskComputedAt DateTime?
+  notes          String?
+  files          ReceivableFile[]
+  promises       PaymentPromise[]
+  interactions   Interaction[]
+  advances       CustomerAdvance[]
+  createdAt      DateTime @default(now())
+  deletedAt      DateTime?
+
+  @@index([branchId, assignedUserId])
+  @@index([phone])
+  @@index([nationalIdIdx])
+  @@index([riskLevel])
+}
+
+enum CustomerType { INDIVIDUAL COMPANY }
+enum RiskLevel { LOW MEDIUM HIGH VERY_HIGH }
+
+// ══════════ Receivable file ══════════
+
+model ReceivableFile {
+  id             String @id @default(uuid()) @db.Uuid
+  fileNo         String @unique                  // ALC-2026-000154
+  customerId     String @db.Uuid
+  branchId       String @db.Uuid
+  assignedUserId String? @db.Uuid
+  type           ReceivableType
+  description    String?
+  currency       String @db.Char(3)
+  totalAmount    Decimal @db.Decimal(18, 2)
+  downPayment    Decimal @default(0) @db.Decimal(18, 2)
+  status         FileStatus @default(DRAFT)
+  legalStatus    LegalStatus @default(NONE)      // INV-12
+  openedAt       DateTime @default(now())
+  closedAt       DateTime?
+  plans          InstallmentPlan[]
+  collections    Collection[]
+  refunds        Refund[]
+  ledger         LedgerEntry[]
+  documents      Document[]
+
+  @@index([customerId])
+  @@index([branchId, status])
+  @@index([legalStatus])
+}
+
+enum ReceivableType { TREATMENT PRODUCT SERVICE CURRENT_ACCOUNT CONTRACT OTHER }
+enum FileStatus { DRAFT ACTIVE COMPLETED WRITTEN_OFF CANCELLED }
+enum LegalStatus { NONE CANDIDATE TRANSFERRED IN_PROCEEDINGS RESOLVED }
+
+// ══════════ Plan & installments ══════════
+
+model InstallmentPlan {
+  id               String @id @default(uuid()) @db.Uuid
+  fileId           String @db.Uuid
+  file             ReceivableFile @relation(fields: [fileId], references: [id])
+  version          Int
+  planType         PlanType
+  intervalType     IntervalType
+  fixedDueDay      Int?
+  installmentCount Int
+  status           PlanStatus @default(DRAFT)
+  supersedesId     String? @db.Uuid @unique       // INV-6
+  restructureId    String? @db.Uuid
+  activatedAt      DateTime?
+  activatedById    String? @db.Uuid
+  installments     Installment[]
+
+  @@unique([fileId, version])
+  // INV-5: CREATE UNIQUE INDEX one_active_plan
+  //        ON installment_plans(file_id) WHERE status = 'ACTIVE';
+}
+
+enum PlanType { EQUAL CUSTOM HYBRID }
+enum IntervalType { WEEKLY BIWEEKLY MONTHLY BIMONTHLY QUARTERLY CUSTOM }
+enum PlanStatus { DRAFT ACTIVE SUPERSEDED CANCELLED COMPLETED }
+
+model Installment {
+  id          String @id @default(uuid()) @db.Uuid
+  planId      String @db.Uuid
+  plan        InstallmentPlan @relation(fields: [planId], references: [id])
+  seq         Int
+  dueDate     DateTime @db.Date
+  amount      Decimal @db.Decimal(18, 2)
+  paidAmount  Decimal @default(0) @db.Decimal(18, 2)   // cache, reconciled nightly
+  status      InstallmentStatus @default(PENDING)      // cache, derived
+  allocations CollectionAllocation[]
+
+  @@unique([planId, seq])
+  @@index([dueDate, status])
+}
+
+enum InstallmentStatus {
+  PENDING DUE_TODAY PAID PAID_EARLY PARTIAL PARTIAL_OVERDUE OVERDUE CANCELLED
+}
+
+// ══════════ Collections ══════════
+
+model Collection {
+  id             String @id @default(uuid()) @db.Uuid
+  receiptNo      String @unique
+  fileId         String @db.Uuid
+  customerId     String @db.Uuid
+  amount         Decimal @db.Decimal(18, 2)
+  currency       String @db.Char(3)
+  paidAt         DateTime @db.Date
+  method         PaymentMethod
+  accountId      String? @db.Uuid
+  isDownPayment  Boolean @default(false)
+  description    String?
+  documentId     String? @db.Uuid
+  createdById    String @db.Uuid
+  createdAt      DateTime @default(now())
+  idempotencyKey String? @unique                 // INV-13
+
+  cancelledAt      DateTime?                     // only fields written post-posting
+  cancelledById    String? @db.Uuid
+  cancellationNote String?
+  replacesId       String? @db.Uuid              // correction chain §17
+
+  allocations CollectionAllocation[]
+
+  @@index([fileId, paidAt])
+  @@index([paidAt, createdById])
+  @@index([cancelledAt])
+}
+
+enum PaymentMethod { CASH TRANSFER EFT CREDIT_CARD CHEQUE PROMISSORY_NOTE OTHER }
+
+model CollectionAllocation {
+  id            String @id @default(uuid()) @db.Uuid
+  collectionId  String @db.Uuid
+  collection    Collection @relation(fields: [collectionId], references: [id])
+  installmentId String @db.Uuid
+  installment   Installment @relation(fields: [installmentId], references: [id])
+  amount        Decimal @db.Decimal(18, 2)
+  isReversal    Boolean @default(false)
+  createdAt     DateTime @default(now())
+
+  @@index([installmentId])
+}
+
+// ══════════ Ledger ══════════
+
+model LedgerEntry {
+  id          String @id @default(uuid()) @db.Uuid
+  customerId  String @db.Uuid
+  fileId      String? @db.Uuid
+  entryDate   DateTime @db.Date
+  entryType   LedgerEntryType
+  debit       Decimal @default(0) @db.Decimal(18, 2)
+  credit      Decimal @default(0) @db.Decimal(18, 2)
+  currency    String @db.Char(3)
+  description String
+  sourceType  String
+  sourceId    String @db.Uuid
+  reversesId  String? @db.Uuid
+  createdAt   DateTime @default(now())
+
+  @@index([customerId, entryDate])
+  @@index([fileId, entryDate])
+}
+
+enum LedgerEntryType {
+  DEBT COLLECTION REFUND WRITE_OFF DISCOUNT ADVANCE_IN ADVANCE_APPLIED REVERSAL
+}
+
+// ══════════ Advance & refund ══════════
+
+model CustomerAdvance {
+  id                 String @id @default(uuid()) @db.Uuid
+  customerId         String @db.Uuid
+  amount             Decimal @db.Decimal(18, 2)
+  usedAmount         Decimal @default(0) @db.Decimal(18, 2)
+  currency           String @db.Char(3)
+  sourceCollectionId String? @db.Uuid
+  createdAt          DateTime @default(now())
+}
+
+model Refund {
+  id           String @id @default(uuid()) @db.Uuid
+  fileId       String @db.Uuid
+  customerId   String @db.Uuid
+  amount       Decimal @db.Decimal(18, 2)
+  currency     String @db.Char(3)
+  refundedAt   DateTime @db.Date
+  reason       String
+  method       PaymentMethod
+  accountId    String? @db.Uuid
+  approvedById String @db.Uuid
+  documentId   String? @db.Uuid
+  createdById  String @db.Uuid
+  createdAt    DateTime @default(now())
+}
+
+// ══════════ Workflow ══════════
+
+model PaymentPromise {
+  id          String @id @default(uuid()) @db.Uuid
+  customerId  String @db.Uuid
+  fileId      String? @db.Uuid
+  promisedAt  DateTime @db.Date
+  amount      Decimal @db.Decimal(18, 2)
+  currency    String @db.Char(3)
+  interviewAt DateTime @db.Date
+  channel     Channel
+  ownerId     String @db.Uuid
+  status      PromiseStatus @default(PENDING)
+  keptAmount  Decimal @default(0) @db.Decimal(18, 2)
+  evaluatedAt DateTime?
+  note        String?
+
+  @@index([promisedAt, status])
+}
+
+enum PromiseStatus { PENDING KEPT PARTIALLY_KEPT BROKEN CANCELLED }
+enum Channel { PHONE WHATSAPP SMS EMAIL IN_PERSON OTHER }
+
+model Interaction {
+  id         String @id @default(uuid()) @db.Uuid
+  customerId String @db.Uuid
+  fileId     String? @db.Uuid
+  taskId     String? @db.Uuid
+  outcome    InteractionOutcome
+  channel    Channel
+  note       String?
+  userId     String @db.Uuid
+  occurredAt DateTime @default(now())
+
+  @@index([customerId, occurredAt])
+}
+
+enum InteractionOutcome {
+  UNREACHABLE WILL_PAY PAID_TO_VERIFY PROMISE_GIVEN WILL_PAY_PARTIAL
+  DISPUTES REQUESTS_RESTRUCTURE LEGAL_MATTER WRONG_RECORD OTHER
+}
+
+model CollectionTask {
+  id          String @id @default(uuid()) @db.Uuid
+  customerId  String @db.Uuid
+  fileId      String @db.Uuid
+  type        TaskType
+  dueDate     DateTime @db.Date
+  ownerId     String @db.Uuid
+  priority    Priority @default(NORMAL)
+  status      TaskStatus @default(OPEN)
+  autoCreated Boolean @default(false)
+  sourceKey   String? @unique          // idempotent job output
+  closedAt    DateTime?
+
+  @@index([ownerId, status, dueDate])
+}
+
+enum TaskType { OVERDUE_CALL PROMISE_FOLLOWUP DOCUMENT_REQUEST LEGAL_PREP OTHER }
+enum Priority { LOW NORMAL HIGH URGENT }
+enum TaskStatus { OPEN IN_PROGRESS DONE CANCELLED }
+
+// ══════════ Restructure, legal, documents ══════════
+
+model RestructureRequest {
+  id             String @id @default(uuid()) @db.Uuid
+  fileId         String @db.Uuid
+  currentBalance Decimal @db.Decimal(18, 2)
+  overdueBalance Decimal @db.Decimal(18, 2)
+  proposedCount  Int
+  proposedAmount Decimal @db.Decimal(18, 2)
+  firstDueDate   DateTime @db.Date
+  reason         String
+  status         ApprovalStatus @default(PENDING)
+  requestedById  String @db.Uuid
+  decidedById    String? @db.Uuid
+  decisionNote   String?
+  decidedAt      DateTime?
+  newPlanId      String? @db.Uuid
+  createdAt      DateTime @default(now())
+}
+
+enum ApprovalStatus { PENDING APPROVED REJECTED }
+
+model LegalCase {
+  id              String @id @default(uuid()) @db.Uuid
+  fileId          String @db.Uuid @unique
+  transferredAt   DateTime @db.Date
+  debtAmount      Decimal @db.Decimal(18, 2)      // snapshot §26
+  overdueAmount   Decimal @db.Decimal(18, 2)
+  lastPaymentAt   DateTime? @db.Date
+  lastContactAt   DateTime? @db.Date
+  transferredById String @db.Uuid
+  note            String?
+  status          LegalStatus @default(TRANSFERRED)
+}
+
+model Document {
+  id           String @id @default(uuid()) @db.Uuid
+  fileId       String? @db.Uuid
+  customerId   String? @db.Uuid
+  type         DocumentType
+  fileName     String
+  storageKey   String                            // private bucket key
+  sizeBytes    Int
+  mimeType     String
+  sha256       String
+  uploadedById String @db.Uuid
+  uploadedAt   DateTime @default(now())
+  accessLogs   DocumentAccess[]
+}
+
+model DocumentAccess {
+  id         BigInt @id @default(autoincrement())
+  documentId String @db.Uuid
+  document   Document @relation(fields: [documentId], references: [id])
+  userId     String @db.Uuid
+  ip         String?
+  accessedAt DateTime @default(now())
+  @@index([documentId, accessedAt])
+}
+
+enum DocumentType {
+  CONTRACT TREATMENT_PLAN INVOICE ID_CARD PASSPORT
+  PROMISSORY_NOTE PAYMENT_UNDERTAKING RECEIPT LEGAL_DOC OTHER
+}
+
+// ══════════ Audit, events, webhooks, settings ══════════
+
+model AuditLog {
+  id         BigInt @id @default(autoincrement())
+  occurredAt DateTime @default(now())
+  userId     String? @db.Uuid
+  action     String
+  entityType String
+  entityId   String
+  oldValue   Json?
+  newValue   Json?
+  ip         String?
+  userAgent  String?
+  requestId  String?
+  note       String?
+
+  @@index([entityType, entityId, occurredAt])
+  @@index([userId, occurredAt])
+  @@index([action, occurredAt])
+  // INV-9: revoke UPDATE/DELETE + raising trigger
+}
+
+model DomainEventLog {
+  id          BigInt @id @default(autoincrement())
+  eventType   String
+  aggregateId String
+  payload     Json
+  requestId   String?
+  emittedAt   DateTime @default(now())
+  @@index([eventType, emittedAt])
+  @@index([aggregateId])
+}
+
+model WebhookSubscription {
+  id         String @id @default(uuid()) @db.Uuid
+  url        String
+  events     String[]
+  secret     String                     // HMAC signing key, encrypted
+  isActive   Boolean @default(true)
+  createdAt  DateTime @default(now())
+  deliveries WebhookDelivery[]
+}
+
+model WebhookDelivery {
+  id             BigInt @id @default(autoincrement())
+  subscriptionId String @db.Uuid
+  subscription   WebhookSubscription @relation(fields: [subscriptionId], references: [id])
+  eventType      String
+  payload        Json
+  attempt        Int @default(0)
+  statusCode     Int?
+  error          String?
+  deliveredAt    DateTime?
+  createdAt      DateTime @default(now())
+  @@index([subscriptionId, createdAt])
+}
+
+model IdempotencyRecord {
+  key          String @id
+  userId       String @db.Uuid
+  endpoint     String
+  requestHash  String
+  responseCode Int
+  responseBody Json
+  createdAt    DateTime @default(now())
+  expiresAt    DateTime
+  @@index([expiresAt])
+}
+
+model SystemSetting {
+  key       String @id
+  value     Json
+  updatedAt DateTime @updatedAt
+  updatedBy String? @db.Uuid
+}
+Number generation (fileNo, receiptNo) uses per-year Postgres sequences inside the creating transaction — never COUNT(*) + 1, which duplicates under concurrency.
+
+8. State machines
+Implemented as explicit transition tables in packages/domain/state, not a library. Each transition declares required permission and a guard predicate.
+
+type Transition<S, C> = {
+  from: S; to: S;
+  permission?: Permission;
+  guard?: (ctx: C) => Result<void, DomainError>;
+};
+
+export const fileTransitions: Transition<FileStatus, FileCtx>[] = [
+  { from: 'DRAFT',  to: 'ACTIVE',      guard: hasActivePlan },
+  { from: 'DRAFT',  to: 'CANCELLED' },
+  { from: 'ACTIVE', to: 'COMPLETED',   guard: balanceIsZero },
+  { from: 'ACTIVE', to: 'WRITTEN_OFF', permission: 'DEBT_WRITE_OFF' },
+  { from: 'ACTIVE', to: 'CANCELLED',   permission: 'FILE_CLOSE', guard: noCollectionsPosted },
+  { from: 'COMPLETED',   to: 'ACTIVE', guard: newDebtAdded },
+  { from: 'WRITTEN_OFF', to: 'ACTIVE', permission: 'DEBT_WRITE_OFF' },
+];
+legalStatus transitions independently: NONE → CANDIDATE → TRANSFERRED → IN_PROCEEDINGS → RESOLVED. A file in legal follow-up stays ACTIVE (INV-12).
+
+Plan: DRAFT → ACTIVE (INV-1 gate) → COMPLETED, or ACTIVE → SUPERSEDED on approved restructuring.
+
+Collection: POSTED is terminal except for POSTED → CANCELLED. There is no edit transition — that is the entire point of §16 and §17.
+
+Installment status is derived, the column is a cache:
+
+cancelled                            → CANCELLED
+paid == 0   && due >  today          → PENDING
+paid == 0   && due == today          → DUE_TODAY
+paid == 0   && due <  today          → OVERDUE
+0 < paid < amount && due >= today    → PARTIAL
+0 < paid < amount && due <  today    → PARTIAL_OVERDUE
+paid == amount && firstAlloc < due   → PAID_EARLY
+paid == amount                       → PAID
+Promise: PENDING → KEPT | PARTIALLY_KEPT | BROKEN by the nightly evaluator; → CANCELLED manually.
+
+9. Allocation engine
+Pure function. No I/O. The most heavily tested code in the system.
+
+type AllocationMode =
+  | { kind: 'AUTO' }
+  | { kind: 'TARGETED'; installmentId: string }
+  | { kind: 'MANUAL'; splits: { installmentId: string; amount: bigint }[] };
+
+function allocate(
+  amount: bigint,
+  installments: InstallmentSnapshot[],
+  mode: AllocationMode,
+  today: LocalDate,
+): Result<AllocationResult, AllocationError>
+AUTO (§12.1) — default. Order open installments by (dueDate ASC, seq ASC), fill each remaining amount until exhausted. This produces partial payment (§13), early payment (§14) once overdue items clear, and a remainder on overpayment (§15) as natural consequences rather than special cases.
+
+TARGETED (§12.2) — allocate to the chosen installment up to its remaining; excess falls through to AUTO. If an older overdue installment exists, emit WARN_OLDER_OVERDUE_EXISTS. The UI must show it and require explicit confirmation; the acknowledgement is stored on the collection so the choice is auditable.
+
+MANUAL (§12.3) — reject unless Σ splits === amount exactly (INV-2); reject any split exceeding remaining (INV-3); reject installments outside the file.
+
+Remainder (§15, INV-7) — posting cannot proceed without a disposition:
+
+Disposition	Effect
+ADVANCE	CustomerAdvance row + ADVANCE_IN ledger entry
+REFUND	Flagged; actual Refund requires REFUND_ISSUE permission separately
+OFFSET	Applied to another open file of the same customer; ADVANCE_APPLIED entry
+9.1 Posting transaction
+await prisma.$transaction(async (tx) => {
+  // 1. serialise all posting on this file
+  await tx.$queryRaw`
+    SELECT id FROM installment_plans
+    WHERE file_id = ${fileId} AND status = 'ACTIVE'
+    FOR UPDATE`;
+
+  // 2. re-read installments with current paidAmount
+  const snapshot = await readInstallments(tx, fileId);
+
+  // 3. pure domain call
+  const result = allocate(amount, snapshot, mode, today);
+  if (result.isErr()) throw new DomainError(result.error);
+
+  // 4. writes
+  const collection = await tx.collection.create({ ... });
+  await tx.collectionAllocation.createMany({ ... });
+  await tx.ledgerEntry.create({ ... });
+  await applyRemainderDisposition(tx, result.value.remainder, disposition);
+  await recomputeInstallmentStatuses(tx, affectedIds, today);
+  await recomputeFileStatus(tx, fileId);
+
+  // 5. audit in the SAME transaction (INV-8)
+  await tx.auditLog.create({ action: 'collection.post', ... });
+
+  // 6. collect events — emitted AFTER commit, never inside
+  pending.push(CollectionPosted({ collectionId, fileId, customerId, amount }));
+}, { isolationLevel: 'ReadCommitted', timeout: 10_000 });
+
+pending.forEach(e => events.emit(e));   // post-commit
+Isolation READ COMMITTED with the explicit row lock. Contention is per-file, not global. Idempotency-Key on the endpoint prevents a double-submitted payment from being recorded twice.
+
+Cancellation (§16) never deletes: sets the three cancellation fields (the only post-posting writes), inserts negated isReversal allocation rows, inserts a REVERSAL ledger entry, recomputes statuses, writes audit. Correction (§17) is cancel + post-new linked by replacesId.
+
+10. Plan generation
+function generateSchedule(input: {
+  totalAmount: bigint; downPayment: bigint;
+  planType: 'EQUAL' | 'CUSTOM' | 'HYBRID';
+  count: number; intervalType: IntervalType;
+  firstDueDate: LocalDate; fixedDueDay?: number;
+  customLines?: { dueDate: LocalDate; amount: bigint }[];
+}): Result<ScheduleLine[], ScheduleError>
+EQUAL (§7.1): floor((total - down) / n), remainder to line 1. CUSTOM (§7.2): lines verbatim; validated ascending dates, positive amounts. HYBRID (§7.3): explicit leading lines, then EQUAL over the balance.
+
+Activation gate (INV-1): the preview (§9) shows the table and the equality check; the endpoint rejects activation when down + Σ lines ≠ total.
+
+Down payment (§10): activating with downPayment > 0 creates a real Collection with isDownPayment = true in the same transaction. Never a display-only field.
+
+11. Domain events
+In-process typed emitter. Side effects go to BullMQ. Not event sourcing — the ledger is the source of truth; events are notifications about things that already committed.
+
+export type DomainEvent =
+  | { type: 'CollectionPosted';     payload: { collectionId, fileId, customerId, amount, currency } }
+  | { type: 'CollectionCancelled';  payload: { collectionId, fileId, customerId, reason } }
+  | { type: 'PlanActivated';        payload: { planId, fileId, installmentCount } }
+  | { type: 'InstallmentOverdue';   payload: { installmentId, fileId, customerId, daysOverdue, bucket } }
+  | { type: 'PromiseGiven';         payload: { promiseId, customerId, promisedAt, amount } }
+  | { type: 'PromiseBroken';        payload: { promiseId, customerId } }
+  | { type: 'RestructureRequested'; payload: { requestId, fileId, requestedById } }
+  | { type: 'RestructureApproved';  payload: { requestId, fileId, newPlanId } }
+  | { type: 'LegalCandidateFlagged';payload: { fileId, customerId, overdueDays } }
+  | { type: 'FileCompleted';        payload: { fileId, customerId } }
+  | { type: 'RiskLevelChanged';     payload: { customerId, from, to, score } }
+  | { type: 'RefundIssued';         payload: { refundId, fileId, amount } };
+11.1 Rules
+Events are emitted after commit, never inside the transaction. An event for a rolled-back transaction is a lie. The service collects pending events and flushes them on success.
+Handlers never do work inline. Each handler enqueues a BullMQ job and returns. A slow email must not slow a collection posting.
+Every event is persisted to DomainEventLog before dispatch — the debugging trail when a notification goes missing.
+Handlers are idempotent. A job may run twice; it must produce the same result.
+11.2 CollectionPosted fan-out
+events.on('CollectionPosted', async (e) => {
+  await riskQueue.add('recompute', { customerId: e.payload.customerId },
+    { jobId: `risk:${e.payload.customerId}`, delay: 5_000 });     // debounced
+  await notificationQueue.add('collection-receipt', { collectionId: e.payload.collectionId });
+  await promiseQueue.add('reevaluate', { customerId: e.payload.customerId });
+  await taskQueue.add('close-resolved', { fileId: e.payload.fileId });
+  await webhookQueue.add('dispatch', { event: 'CollectionPosted', payload: e.payload });
+  realtime.toFile(e.payload.fileId).emit('collection:posted', e.payload);
+  realtime.toBranch(branchId).emit('dashboard:invalidate');
+});
+The jobId on the risk job debounces — ten payments for one customer in a minute trigger one recomputation, not ten.
+
+12. Jobs and scheduling
+12.1 Scheduling mechanism
+BullMQ repeatable jobs, not node-cron. This matters, so the reasoning is explicit: node-cron fires inside whichever process holds the timer. Run two API instances and the nightly reconciliation runs twice, concurrently, on the same rows. BullMQ repeatable jobs are registered in Redis, dispatched once regardless of how many workers are running, and survive restarts.
+
+If node-cron is preferred for readability, the only safe pattern is: cron fires → enqueues a BullMQ job with a deterministic jobId (recon:2026-09-16) → Redis deduplicates. Cron must never do the work itself. Both approaches are acceptable; doing work directly in node-cron is not.
+
+12.2 Schedule
+Queue / job	Schedule	Responsibility
+daily-status-sweep	00:05	Roll installment statuses for the new date; update file statuses
+aging-task-generator	00:15	Create overdue tasks for newly entered buckets (§21)
+promise-evaluator	00:20	Evaluate promises past their date (§23)
+legal-candidate-flagger	00:25	Flag files past threshold (§26)
+risk-recompute-all	00:30	Full risk sweep (§28)
+nightly-reconciliation	02:00	See §12.3
+notification-dispatch	hourly	Due today, overdue, promise today, approval pending (§39)
+webhook-retry	every 5 min	Retry failed deliveries with backoff
+idempotency-gc	03:00	Purge expired idempotency records
+backup-verify	weekly	Restore latest dump to scratch DB, assert row counts
+report-export	on demand	User-triggered PDF/Excel generation
+All jobs idempotent and safe to rerun. Retry policy: 3 attempts, exponential backoff, dead-letter queue with alerting.
+
+12.3 Nightly reconciliation — the safety net
+The single most important job. Independently recomputes from immutable source data and compares against every cache:
+
+-- per installment: allocations must equal cached paidAmount
+SELECT i.id, i.paid_amount AS cached,
+       COALESCE(SUM(ca.amount), 0) AS actual
+FROM installments i
+LEFT JOIN collection_allocations ca ON ca.installment_id = i.id
+GROUP BY i.id, i.paid_amount
+HAVING i.paid_amount <> COALESCE(SUM(ca.amount), 0);
+Checks performed:
+
+Installment.paidAmount vs sum of allocations.
+Per collection: allocations sum equals collection amount (INV-2), cancelled collections net to zero.
+Per file: ledger debits minus credits equals derived open balance.
+Every active plan: down + Σ installments = file total (INV-1).
+Exactly one ACTIVE plan per file (INV-5).
+CustomerAdvance.usedAmount never exceeds amount.
+Installment status matches the derivation function.
+Any mismatch: do not auto-repair. Write a ReconciliationFinding, emit a Prometheus metric, alert immediately. A silent auto-fix destroys the evidence of the bug that caused it. Statuses are the one exception — those are recomputed, since they legitimately change with the date.
+
+13. RBAC
+Two levels. Role grants the baseline (§34); Permission grants individual sensitive operations (§35) per user on top of the role. A GENERAL_MANAGER cannot write off debt until someone grants DEBT_WRITE_OFF — and that grant is itself audited.
+
+13.1 Data scope
+Role	Scope
+COLLECTION_AGENT	Files assigned to them, within their branch
+BRANCH_MANAGER	All files in their branch
+ACCOUNTING	All branches, financial data; no restructuring approval
+GENERAL_MANAGER	All branches, all data
+SYSTEM_ADMIN	Users, roles, settings — no financial data access
+Scope is enforced in the repository layer, not the route. Every repository function requires an AuthContext parameter and applies the branch/assignment predicate. It is not optional, so it cannot be forgotten.
+
+function scopeFilter(ctx: AuthContext): Prisma.ReceivableFileWhereInput {
+  switch (ctx.role) {
+    case 'COLLECTION_AGENT': return { branchId: ctx.branchId!, assignedUserId: ctx.userId };
+    case 'BRANCH_MANAGER':   return { branchId: ctx.branchId! };
+    case 'ACCOUNTING':
+    case 'GENERAL_MANAGER':  return {};
+    case 'SYSTEM_ADMIN':     throw new ForbiddenError('no financial access');
+  }
+}
+13.2 Operation matrix (§34, §35)
+Operation	AGENT	BR.MGR	ACCT	GM	ADMIN
+View file	own	branch	✔	✔	✘
+Post collection	✔	✔	✔	✔	✘
+Add interaction / promise	✔	✔	✔	✔	✘
+Request restructuring	✔	✔	✘	✔	✘
+Approve restructuring	✘	✘	✘	PERM+2FA	✘
+Cancel collection	✘	PERM+2FA	PERM+2FA	PERM+2FA	✘
+Issue refund	✘	✘	PERM+2FA	PERM+2FA	✘
+Reduce / write off debt	✘	✘	✘	PERM+2FA	✘
+Change due date	✘	PERM	✘	PERM	✘
+Transfer to legal	✘	✘	✘	PERM+2FA	✘
+Close file	✘	PERM	✘	PERM	✘
+Manage users / settings	✘	✘	✘	✘	✔
+PERM+2FA = role eligible, explicit permission granted, and TOTP re-entry within 5 minutes.
+
+14. Audit system
+Audit is written inside the business transaction (INV-8). If the transaction rolls back so does the audit row; if it commits the audit row is guaranteed present. No post-hoc logging, no middleware-only auditing, no fire-and-forget.
+
+Captured: timestamp, user, action key, entity type and id, old value, new value (JSON diff of changed fields only), IP, user agent, requestId, note.
+
+Immutability enforced in the database, not by convention:
+
+REVOKE UPDATE, DELETE ON audit_logs FROM app_user;
+
+CREATE OR REPLACE FUNCTION audit_immutable() RETURNS trigger AS $$
+BEGIN RAISE EXCEPTION 'audit_logs is append-only'; END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER audit_no_change BEFORE UPDATE OR DELETE ON audit_logs
+  FOR EACH ROW EXECUTE FUNCTION audit_immutable();
+Always audited: collection post/cancel, refund, plan activation, restructuring request/approve/reject, due-date change, debt reduction, write-off, legal transfer, file close, permission grant/revoke, role change, settings change, document upload and download, login success/failure, 2FA events, session revocation, failed authorization attempts.
+
+Retention: 10 years, partitioned monthly, older partitions moved to cold storage. Never purged by application code.
+
+14.1 Security audit
+Separate from the financial audit trail, surfaced on an admin screen: failed logins by account and IP, step-up failures, permission denials, unusual access patterns (a user viewing far more customer records than their daily median), document downloads outside business hours, refresh-token reuse detections. Each rule emits a Prometheus metric and can raise an alert.
+
+15. Risk engine
+Risk is computed by a pure function, recomputed nightly and on CollectionPosted, PromiseBroken and RestructureApproved (debounced 5 s).
+
+export function computeRiskScore(input: RiskInput, weights: RiskWeights): RiskResult {
+  const f = {
+    overdueCount:   clamp01(input.overdueInstallmentCount / weights.overdueCountNorm),
+    avgOverdueDays: clamp01(input.avgOverdueDays        / weights.overdueDaysNorm),
+    brokenPromises: clamp01(input.brokenPromiseCount    / weights.brokenPromiseNorm),
+    restructures:   clamp01(input.restructureCount      / weights.restructureNorm),
+    staleness:      clamp01(input.daysSinceLastPayment  / weights.stalenessNorm),
+  };
+  const score = Math.round(
+      weights.overdueCount * f.overdueCount + weights.avgOverdueDays * f.avgOverdueDays
+    + weights.brokenPromises * f.brokenPromises + weights.restructures * f.restructures
+    + weights.staleness * f.staleness);
+  return { score, level: levelFor(score, weights.thresholds), factors: f };
+}
+Proposed defaults, pending client sign-off (§28 lists criteria, no weights): overdue count 25, average overdue days 25, broken promises 20, restructure count 15, staleness 15; thresholds LOW < 25 ≤ MEDIUM < 50 ≤ HIGH < 75 ≤ VERY_HIGH.
+
+Weights live in SystemSetting so tuning needs no release. Every recomputation stores its factor breakdown — when a manager asks why a customer is "Very High", the answer is retrievable, not reverse-engineered. A RiskLevelChanged event fires on transitions and is audited.
+
+16. Reporting and exports
+Reports are named raw-SQL functions in repositories/sql/reports/, returning Zod-validated rows. No writes, no ORM query-builder gymnastics.
+
+Report	Spec
+Dashboard KPIs (10 indicators, 6 filters)	§4
+Customer account statement (running balance)	§19
+Financial summary	§29
+Collection reports: daily/weekly/monthly, by branch, staff, method, account	§29
+Aging report, drill-through per row	§30
+30/60/90 cash flow projection	§31
+Branch performance	§32
+Staff performance (KPI = collected ÷ due)	§33
+Dashboard aggregates cached in Redis, 60 s TTL, invalidated on CollectionPosted. Anything heavier is enqueued: the endpoint returns 202 with a job id, the worker generates with ExcelJS or PDFKit, uploads to S3, and the client is notified over Socket.IO with a signed download URL.
+
+Statement lines are built from LedgerEntry ordered by (entryDate, createdAt) with SUM() OVER for the running balance. Cancelled collections appear alongside their REVERSAL — hiding them would make the statement disagree with the audit trail.
+
+17. Communications
+Channel	Adapter	Use
+Email	Nodemailer	Statements, receipts, approval requests, internal alerts
+SMS	Twilio	Due reminders, overdue notices, promise reminders
+WhatsApp	Twilio WhatsApp Business API	Phase 2 (§40)
+In-app	Socket.IO	Real-time notifications (§39)
+All sends are BullMQ jobs, never inline. Every attempt is recorded with status and provider message id, so "we never told the customer" is an answerable question. Circuit breaker per provider. Template rendering is centralised, Turkish and English, with the customer's language on the customer record.
+
+Consent and regulation: commercial electronic messages in Turkey fall under İYS/ETK rules. Whether debt-collection reminders count as commercial messages is a legal question, not a technical one — the client must get a written answer from their lawyer before automated SMS goes live. The system stores a per-customer consent flag and channel preference regardless, and the sender checks it.
+
+18. Files and documents
+Private S3-compatible bucket (MinIO on-prem or AWS S3). Never public. Upload goes through the API so that authorization, magic-byte validation, size limits and SHA-256 hashing happen before the object is stored. Downloads issue a 5-minute signed URL after an authorization check, and every issuance writes a DocumentAccess row.
+
+Storage key format: {customerId}/{documentId}.{ext} — never the user-supplied filename. Original name is kept as metadata only.
+
+See §25.2 for why this replaces Cloudinary in the requested stack.
+
+19. Webhooks
+Outbound: subscribers register a URL, an event list and receive a signing secret. Deliveries are BullMQ jobs, signed X-Signature: sha256=HMAC(secret, timestamp + body) with a timestamp header to prevent replay. Retry 3× with exponential backoff, then dead-letter with an alert. Every attempt recorded in WebhookDelivery.
+
+Inbound (Phase 2): bank/POS payment notifications. Every inbound webhook verifies the provider signature, is rate-limited, and is idempotent by provider transaction id — a duplicate notification must never create a second collection. Inbound payments land in a PENDING_MATCH state for accounting review rather than posting automatically; auto-posting money the system did not originate is how reconciliation nightmares start.
+
+20. Observability
+Logging — Pino. Structured JSON. Every log line carries requestId, userId, route, durationMs via AsyncLocalStorage in traceContext.ts, so no function needs to thread a logger through its signature.
+
+export const als = new AsyncLocalStorage<TraceContext>();
+export const logWithContext = (level: Level, msg: string, data?: object) =>
+  logger[level]({ ...als.getStore(), ...data }, msg);
+Redaction is configured at the logger, not at call sites: passwords, tokens, TCKN, passport numbers, authorization headers, and full request bodies on auth routes.
+
+Metrics — prom-client. Default Node metrics plus domain counters: collections_posted_total{branch,method}, collection_amount_total, collections_cancelled_total, allocation_duration_seconds, reconciliation_mismatches_total (alert on any non-zero), job_failures_total{queue}, webhook_delivery_failures_total, auth_failures_total, overdue_files_gauge{bucket}.
+
+Tracing. requestId.middleware.ts generates or accepts X-Request-Id, propagates it into logs, audit rows, domain event records and webhook payloads. One id traces a request from the browser through the API, into the audit log, out to a queued job and on to an outbound webhook.
+
+Health. /health/live (process up), /health/ready (Postgres + Redis reachable), /metrics (bound to the internal network only).
+
+21. Realtime
+Socket.IO with the Redis adapter so events reach clients regardless of which API instance holds the socket. JWT-authenticated on connect; the same AuthContext and scope rules apply.
+
+Rooms: user:{id}, branch:{id}, file:{id}, role:{role}.
+
+Emitted: new notifications (§39), dashboard invalidation, collection posted on an open file, restructuring approval status, export ready. Nothing security-relevant is trusted from the client — sockets are output-only for business data; all mutations go through the HTTP API where validation, RBAC, idempotency and audit live.
+
+22. Testing strategy
+Proportional to financial risk.
+
+Domain unit tests (highest coverage): allocate() in all three modes; partial, early, over payment; remainder dispositions; generateSchedule() for all plan types including month-end and leap-year fixed due days; rounding remainder placement; aging boundaries; computeRiskScore(); every state transition guard.
+Property-based tests: generate random sequences of post / cancel / restructure / refund and assert every invariant in §4 still holds. This catches what example-based tests miss.
+Integration tests: against real Postgres (Testcontainers). After every operation, assert ledger and allocations agree.
+Concurrency test: N parallel postings against one file; assert no over-allocation and that allocations sum to collections.
+Authorization tests: every cell of the §13.2 matrix, positive and negative, including scope leakage attempts.
+Security tests: auth flows, refresh reuse detection, rate limits, idempotency replay, signed-URL expiry.
+Job tests: each scheduled job run twice, asserting identical end state.
+23. Delivery plan
+Sprint	Content
+0	Open questions answered, schema frozen, monorepo, CI, Docker, observability skeleton
+1	Auth (Argon2, JWT rotation, TOTP, sessions), RBAC, audit infrastructure, rate limiting
+2	Customer card, encrypted fields + blind index, search, documents with signed URLs
+3	Receivable file, plan generation, preview, activation gate, down payment
+4	Allocation engine + collection posting — highest risk, do not compress
+5	Cancellation, correction, refund, advance, ledger, statement
+6	Domain events, BullMQ queues, aging, tasks, interactions, promises, notifications
+7	Dashboard, reports, PDF/Excel/CSV export, Socket.IO
+8	Reconciliation job, security audit screen, webhooks, hardening, UAT, go-live
+Phase 2 (restructuring, legal module, WhatsApp automation, advanced risk, predicted collections, bank/POS) quoted and scheduled separately after Phase 1 is in production.
+
+24. Open questions for the client
+#	Question	Impact if answered late
+Q1	One organisation or multiple companies on one deployment?	Retrofitting a tenant discriminator is a rewrite
+Q2	Volume: customers, open files, collections/day, concurrent users?	Decides whether reports need a read replica
+Q3	Can a collection be in a different currency than its file?	FX capture and revaluation are unspecified work
+Q4	Existing debt data to migrate at go-live?	Historical partial payments are the hardest migration
+Q5	KVKK: retention period, TCKN encryption obligation, DPO contact?	Affects storage design and cost
+Q6	Who signs off the risk weights (§15)?	Blocks risk module acceptance
+Q7	Is automated SMS to debtors a commercial message under İYS?	Blocks Phase 2 messaging; legal answer required
+Q8	On-premise or cloud hosting, and who operates backups?	Affects deployment design and support contract
+25. Deviations
+25.1 From the client spec
+Aging ranges differ between §20 and §30 (1–3/4–7/8–15/16–30/31–60/61–90/90+ vs 1–7/8–30/31–60/61–90/90+). Treated as two independent configurations. Confirm this is intentional.
+Fixed due-day month-end behaviour (§8) undefined. Design assumes anchor-based min(day, daysInMonth).
+Equal-installment rounding remainder (§7.1) placement undefined. Design assumes first installment.
+Risk weights (§28) proposed, not specified. Requires sign-off.
+Multi-currency (§6, §11): spec allows currency per file and per collection but never addresses cross-currency payment. Phase 1 requires collection currency to equal file currency.
+SYSTEM_ADMIN has no financial access, though §34 is silent. Separation of duties: whoever can grant a permission must not be able to use it.
+Cancelled collections stay visible on the statement (§19). Hiding them breaks reconciliation against the audit log.
+Inbound bank/POS webhooks do not auto-post (§40). They land in PENDING_MATCH for accounting review.
+25.2 From the requested stack
+Three substitutions, with reasons:
+
+Cloudinary → S3-compatible private storage. Cloudinary is a media CDN optimised for public image and video delivery with transformation URLs. The documents here are identity cards, passports, contracts, promissory notes and bank receipts (§37) — the most sensitive personal data in the system, under KVKK, needing private access, per-download audit and controlled retention. Cloudinary's model is the opposite of that. Use MinIO on-premise or AWS S3 with a private bucket and signed URLs. If the client later wants patient photos or marketing assets, Cloudinary is fine for those specifically.
+
+node-cron → BullMQ repeatable jobs. node-cron fires in whichever process holds the timer, with no distributed coordination. Two API instances means the nightly reconciliation runs twice, concurrently, on the same rows. BullMQ repeatable jobs dispatch once regardless of worker count. If node-cron is kept for readability, it must only enqueue a BullMQ job with a deterministic jobId, never perform work itself.
+
+JavaScript → TypeScript, no exceptions. Listed as an option in the brief; it is not a real one for a system that moves money. strict: true throughout.
+
+Two things in the requested stack that are right and worth stating: domain events as an in-process emitter with side effects on BullMQ is exactly correct here — it gives decoupling without the operational weight of a broker, and without the trap of event sourcing. And idempotency is not "if needed": every write endpoint gets it (INV-13), because a collection agent double-clicking on a bad connection is a routine event, and recording the payment twice is a real financial error.

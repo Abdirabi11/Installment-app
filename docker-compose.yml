@@ -1,0 +1,224 @@
+# Production stack — ARCHITECTURE.md §3's runtime topology:
+# browser -> caddy -> api | web, with worker running the same image as api
+# on a different entrypoint, and postgres/redis/minio as the infra tier.
+#
+# Usage: see README.md — copy .env.example to .env, fill in the secrets,
+# then `docker compose up -d --build`.
+
+x-api-env: &api-env
+  NODE_ENV: production
+  PORT: "3000"
+  DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+  REDIS_URL: redis://redis:6379
+  JWT_ACCESS_PRIVATE_KEY: ${JWT_ACCESS_PRIVATE_KEY}
+  JWT_ACCESS_PUBLIC_KEY: ${JWT_ACCESS_PUBLIC_KEY}
+  ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+  BLIND_INDEX_KEY: ${BLIND_INDEX_KEY}
+  CORS_ORIGIN: ${CORS_ORIGIN}
+  COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
+  S3_ENDPOINT: ${S3_ENDPOINT}
+  S3_REGION: ${S3_REGION:-us-east-1}
+  S3_BUCKET: ${S3_BUCKET}
+  S3_ACCESS_KEY: ${MINIO_ROOT_USER}
+  S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+  S3_FORCE_PATH_STYLE: "true"
+
+x-api-depends-on: &api-depends-on
+  postgres:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+  minio:
+    condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [backend]
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [backend]
+
+  # §18/§25.2 — "MinIO locally, AWS S3 in production" per the app's own env
+  # comment (packages/api/.env.example). Included here as asked for a
+  # self-hosted stack. Its S3 API port stays published directly here (as
+  # before) for zero-friction local use with S3_ENDPOINT=http://localhost:9000
+  # — but the `caddy` service now also TLS-fronts this same API at
+  # `s3.{$DOMAIN}` (Caddyfile). A real production deployment should point
+  # S3_ENDPOINT at that HTTPS address instead (.env.example) and firewall
+  # off 9000/9001 at the host or cloud security-group level, so document
+  # uploads/downloads and MinIO's console are never reachable over plain
+  # HTTP from the internet — see the README's "Object storage in
+  # production" note.
+  minio:
+    image: quay.io/minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports:
+      - "9000:9000" # S3 API — must match S3_ENDPOINT; see comment above
+      - "9001:9001" # web console
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [backend]
+
+  # One-shot: creates S3_BUCKET if it doesn't exist yet, then exits.
+  # Unlike a real S3 bucket, MinIO never creates one on first PutObject —
+  # s3.service.ts has no bucket-creation logic of its own (§18).
+  minio-init:
+    image: quay.io/minio/mc:latest
+    restart: "no"
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 ${MINIO_ROOT_USER} ${MINIO_ROOT_PASSWORD} &&
+      mc mb --ignore-existing local/${S3_BUCKET}
+      "
+    networks: [backend]
+
+  # One-shot, invoked manually (`docker compose run --rm migrate`) — never
+  # started by `up`, and never on a schedule: an image with N running `api`
+  # replicas must not race to apply the same migration concurrently, so
+  # this is a deliberate operator action, not automatic on container start.
+  # Targets the `build` stage specifically because that's the one stage
+  # with the Prisma CLI (a devDependency, pruned everywhere else — see
+  # packages/api/Dockerfile's prod-deps stage) plus the already-generated
+  # client and full schema/migrations.
+  migrate:
+    build:
+      context: .
+      dockerfile: packages/api/Dockerfile
+      target: build
+    profiles: ["tools"]
+    environment: *api-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [backend]
+    command: ["pnpm", "exec", "prisma", "migrate", "deploy"]
+
+  # One-shot, invoked manually (`docker compose run --rm seed`) — provisions
+  # the first SYSTEM_ADMIN user (packages/api/scripts/seed-admin.ts). Safe
+  # to rerun: idempotent by ADMIN_EMAIL (rotates that user's password
+  # instead of duplicating it), and refuses to touch an existing user whose
+  # role isn't already SYSTEM_ADMIN rather than silently promoting it. Same
+  # `build` target as `migrate`, for the same reason — tsx is a
+  # devDependency, pruned from the runner image `api`/`worker` use.
+  seed:
+    build:
+      context: .
+      dockerfile: packages/api/Dockerfile
+      target: build
+    profiles: ["tools"]
+    environment:
+      <<: *api-env
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [backend]
+    command: ["pnpm", "exec", "tsx", "scripts/seed-admin.ts"]
+
+  # api serves HTTP + Socket.IO, never runs jobs — §3.
+  api:
+    build:
+      context: .
+      dockerfile: packages/api/Dockerfile
+    restart: unless-stopped
+    command: ["node", "dist/server.js"]
+    environment: *api-env
+    depends_on: *api-depends-on
+    networks: [backend]
+
+  # Same image as api, different entrypoint — §3: "worker runs BullMQ
+  # processors and never serves HTTP." Its image's baked-in HEALTHCHECK
+  # (packages/api/Dockerfile) probes port 3000, which nothing here listens
+  # on, so it's disabled rather than reporting a false "unhealthy".
+  worker:
+    build:
+      context: .
+      dockerfile: packages/api/Dockerfile
+    restart: unless-stopped
+    command: ["node", "dist/worker.js"]
+    environment: *api-env
+    depends_on: *api-depends-on
+    healthcheck:
+      disable: true
+    networks: [backend]
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+    restart: unless-stopped
+    depends_on:
+      - api
+    networks: [backend]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+      - web
+      - minio
+    networks:
+      backend:
+        # Gives containers on this network (api, worker) the same
+        # s3.{$DOMAIN} hostname a browser uses externally, resolved
+        # straight to this container instead of round-tripping out to the
+        # public internet and back in — see Caddyfile's s3.{$DOMAIN} block.
+        aliases:
+          - "s3.${DOMAIN:-localhost}"
+
+networks:
+  backend:
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+  caddy_data:
+  caddy_config:

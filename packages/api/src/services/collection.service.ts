@@ -1,0 +1,741 @@
+import type { PostCollectionInput, RemainderDispositionInput, SearchCollectionInput } from '@alacak-takip/shared';
+import {
+  allocate,
+  checkTransition,
+  deriveInstallmentStatus,
+  fileTransitions,
+  type AllocationMode,
+  type InstallmentSnapshot,
+  type LocalDate,
+} from '@alacak-takip/domain';
+import { Role, type Prisma } from '@prisma/client';
+
+import { prisma } from '../db.js';
+import { events, type DomainEvent } from '../events/events.js';
+import type { TraceContext } from '../middlewares/traceContext.js';
+import type { AuthContext } from '../security/authContext.js';
+import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
+import { writeAuditLog } from './audit.service.js';
+import { fileScopeFilter } from './file.service.js';
+import { localDateToJsDate, toLocalDate } from './localDate.util.js';
+import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
+import { generateReceiptNo } from './sequence.util.js';
+
+const assertCollectionAccess = (auth: AuthContext): void => {
+  if (auth.role === Role.SYSTEM_ADMIN) {
+    throw new ForbiddenError('SYSTEM_ADMIN has no financial/customer data access');
+  }
+};
+
+// ══════════ Domain events — collected inside the tx, emitted after commit ══════════
+// §11.1: "Events are emitted after commit, never inside the transaction. An
+// event for a rolled-back transaction is a lie." Persisted to
+// DomainEventLog before dispatch (the debugging trail when a notification
+// goes missing), then handed to the real in-process emitter — whose
+// registered fan-out handlers (events/fanout.ts) turn it into BullMQ jobs.
+type PendingEvent = {
+  domainEvent: DomainEvent;
+  aggregateId: string;
+  requestId: string | undefined;
+};
+
+const persistAndEmitEvent = async (event: PendingEvent): Promise<void> => {
+  await prisma.domainEventLog.create({
+    data: {
+      eventType: event.domainEvent.type,
+      aggregateId: event.aggregateId,
+      payload: event.domainEvent.payload as Prisma.InputJsonValue,
+      ...(event.requestId !== undefined ? { requestId: event.requestId } : {}),
+    },
+  });
+  events.emit(event.domainEvent);
+};
+
+// ══════════ Remainder disposition — §9, INV-7 ══════════
+// ADVANCE and OFFSET are fully implemented (self-contained ledger/advance
+// writes). REFUND is audit-flagged only — issuing an actual Refund row is
+// the separately authorised issueRefund() (REFUND_ISSUE), Step 2.
+// Both ADVANCE and REFUND dispositions record the exact same thing — a
+// claimable CustomerAdvance balance. The schema has no "earmarked for
+// refund" concept distinct from a generic advance; amount/usedAmount is the
+// only trackable balance it supports. Recording REFUND this way is what
+// lets issueRefund() (Step 2) later validate "does the customer actually
+// have this much available" against real data, rather than trusting an
+// untracked flag — without it, INV-7's "overpayment is never discarded"
+// would hold only narratively (via the audit log), not actionably.
+const createAdvanceFromRemainder = async (
+  tx: Prisma.TransactionClient,
+  params: { customerId: string; fileId: string; currency: string; amount: bigint; collectionId: string; now: Date },
+  description: string,
+): Promise<void> => {
+  await tx.customerAdvance.create({
+    data: {
+      customerId: params.customerId,
+      amount: minorUnitsToDecimal(params.amount),
+      currency: params.currency,
+      sourceCollectionId: params.collectionId,
+    },
+  });
+  await tx.ledgerEntry.create({
+    data: {
+      customerId: params.customerId,
+      fileId: params.fileId,
+      entryDate: params.now,
+      entryType: 'ADVANCE_IN',
+      credit: minorUnitsToDecimal(params.amount),
+      currency: params.currency,
+      description,
+      sourceType: 'Collection',
+      sourceId: params.collectionId,
+    },
+  });
+};
+
+const applyRemainderDisposition = async (
+  tx: Prisma.TransactionClient,
+  params: {
+    customerId: string;
+    fileId: string;
+    currency: string;
+    amount: bigint;
+    collectionId: string;
+    disposition: RemainderDispositionInput;
+    now: Date;
+  },
+): Promise<void> => {
+  switch (params.disposition.kind) {
+    case 'ADVANCE': {
+      await createAdvanceFromRemainder(tx, params, 'Overpayment applied as customer advance');
+      return;
+    }
+    case 'REFUND': {
+      await createAdvanceFromRemainder(tx, params, 'Overpayment flagged for refund — pending REFUND_ISSUE');
+      return;
+    }
+    case 'OFFSET': {
+      const targetFile = await tx.receivableFile.findUnique({ where: { id: params.disposition.targetFileId } });
+      if (!targetFile || targetFile.customerId !== params.customerId || targetFile.status !== 'ACTIVE') {
+        throw new DomainError(
+          'OFFSET_TARGET_INVALID',
+          'targetFileId must be an ACTIVE file belonging to the same customer',
+        );
+      }
+      await tx.ledgerEntry.create({
+        data: {
+          customerId: params.customerId,
+          fileId: params.disposition.targetFileId,
+          entryDate: params.now,
+          entryType: 'ADVANCE_APPLIED',
+          credit: minorUnitsToDecimal(params.amount),
+          currency: params.currency,
+          description: `Overpayment offset from file ${params.fileId}`,
+          sourceType: 'Collection',
+          sourceId: params.collectionId,
+        },
+      });
+      return;
+    }
+  }
+};
+
+// ══════════ Installment / file cache recompute — shared by posting AND
+// cancellation, since a reversal is just a negative delta — §9.1, §8 ══════════
+export const recomputeInstallmentsAndFile = async (
+  tx: Prisma.TransactionClient,
+  params: {
+    fileId: string;
+    planId: string;
+    deltas: readonly { installmentId: string; delta: bigint }[]; // + payment, - reversal
+    effectiveDate: Date;
+    today: LocalDate;
+    allowFileReopen: boolean; // true for cancellation
+  },
+): Promise<void> => {
+  if (params.deltas.length === 0) {
+    return;
+  }
+
+  const affectedIds = params.deltas.map((d) => d.installmentId);
+  const installments = await tx.installment.findMany({ where: { id: { in: affectedIds } } });
+
+  // Only allocations belonging to still-valid (non-cancelled), non-reversal
+  // rows count toward "first allocation" — a cancelled collection's own
+  // allocation row is never deleted (INV-4), so it must be excluded here or
+  // a reversed installment would wrongly keep looking "paid early" forever.
+  const priorAllocations = await tx.collectionAllocation.findMany({
+    where: { installmentId: { in: affectedIds }, isReversal: false, collection: { cancelledAt: null } },
+    include: { collection: { select: { paidAt: true } } },
+  });
+  const firstAllocationDateByInstallment = new Map<string, Date>();
+  for (const a of priorAllocations) {
+    const existing = firstAllocationDateByInstallment.get(a.installmentId);
+    if (!existing || a.collection.paidAt < existing) {
+      firstAllocationDateByInstallment.set(a.installmentId, a.collection.paidAt);
+    }
+  }
+
+  const byId = new Map(installments.map((i) => [i.id, i]));
+  for (const d of params.deltas) {
+    const installment = byId.get(d.installmentId);
+    if (!installment) continue;
+
+    const newPaid = decimalToMinorUnits(installment.paidAmount) + d.delta;
+    const firstAllocDate = firstAllocationDateByInstallment.get(d.installmentId) ?? params.effectiveDate;
+
+    const status = deriveInstallmentStatus({
+      amount: decimalToMinorUnits(installment.amount),
+      paidAmount: newPaid,
+      dueDate: toLocalDate(installment.dueDate),
+      firstAllocationDate: toLocalDate(firstAllocDate),
+      today: params.today,
+      cancelled: false,
+    });
+
+    await tx.installment.update({
+      where: { id: installment.id },
+      data: { paidAmount: minorUnitsToDecimal(newPaid), status },
+    });
+  }
+
+  const balanceAgg = await tx.installment.aggregate({
+    where: { planId: params.planId },
+    _sum: { amount: true, paidAmount: true },
+  });
+  const totalAmount = decimalToMinorUnits(balanceAgg._sum.amount ?? minorUnitsToDecimal(0n));
+  const totalPaid = decimalToMinorUnits(balanceAgg._sum.paidAmount ?? minorUnitsToDecimal(0n));
+  const balance = totalAmount - totalPaid;
+
+  const file = await tx.receivableFile.findUniqueOrThrow({ where: { id: params.fileId } });
+
+  if (balance === 0n && file.status === 'ACTIVE') {
+    await tx.receivableFile.update({
+      where: { id: params.fileId },
+      data: { status: 'COMPLETED', closedAt: new Date() },
+    });
+    return;
+  }
+
+  if (balance > 0n && file.status === 'COMPLETED' && params.allowFileReopen) {
+    // A cancellation reduced total paid below the file total, reopening it.
+    // Treated as satisfying newDebtAdded's intent — §8's COMPLETED ->
+    // ACTIVE transition exists so a file isn't permanently stuck once its
+    // balance is no longer zero, whether from new debt or a reversed
+    // payment.
+    const decision = checkTransition(
+      fileTransitions,
+      'COMPLETED',
+      'ACTIVE',
+      { hasActivePlan: true, balance, collectionsPostedCount: 1, newDebtAdded: true },
+      true,
+    );
+    if (decision.allowed) {
+      await tx.receivableFile.update({ where: { id: params.fileId }, data: { status: 'ACTIVE', closedAt: null } });
+    }
+  }
+};
+
+export type CollectionDto = {
+  id: string;
+  receiptNo: string;
+  fileId: string;
+  customerId: string;
+  amount: string;
+  currency: string;
+  paidAt: Date;
+  method: string;
+  isDownPayment: boolean;
+  cancelledAt: Date | null;
+  replacesId: string | null;
+  allocations: Array<{ installmentId: string; amount: string }>;
+  remainder: string;
+  warnings: Array<{ code: string; message: string }>;
+};
+
+// A leaner shape for listing many rows — remainder/warnings (on
+// CollectionDto above) are transient results of the allocation computed at
+// post time, never stored columns, so they don't mean anything to
+// reconstruct for an already-posted row read back later. Their lasting
+// effect already lives in the ledger/advance rows postCollectionCore wrote.
+export type CollectionListItem = {
+  id: string;
+  receiptNo: string;
+  fileId: string;
+  customerId: string;
+  amount: string;
+  currency: string;
+  paidAt: Date;
+  method: string;
+  isDownPayment: boolean;
+  description: string | null;
+  cancelledAt: Date | null;
+  replacesId: string | null;
+};
+
+export type CollectionSearchResult = { items: CollectionListItem[]; total: number; page: number; pageSize: number };
+
+// Viewing tier — same as View file/statement (§13.2). Scoped through the
+// `file` relation (Collection has one, unlike CollectionTask) exactly like
+// searchPromises scopes through `customer`.
+export const searchCollections = async (auth: AuthContext, query: SearchCollectionInput): Promise<CollectionSearchResult> => {
+  assertCollectionAccess(auth);
+
+  const where: Prisma.CollectionWhereInput = {
+    file: fileScopeFilter(auth),
+    ...(query.fileId ? { fileId: query.fileId } : {}),
+    ...(query.customerId ? { customerId: query.customerId } : {}),
+    ...(query.cancelled === true ? { cancelledAt: { not: null } } : {}),
+    ...(query.cancelled === false ? { cancelledAt: null } : {}),
+  };
+
+  const [rows, total] = await prisma.$transaction([
+    prisma.collection.findMany({
+      where,
+      orderBy: { paidAt: 'desc' },
+      skip: (query.page - 1) * query.pageSize,
+      take: query.pageSize,
+    }),
+    prisma.collection.count({ where }),
+  ]);
+
+  return {
+    items: rows.map((c) => ({
+      id: c.id,
+      receiptNo: c.receiptNo,
+      fileId: c.fileId,
+      customerId: c.customerId,
+      amount: decimalToMinorUnits(c.amount).toString(),
+      currency: c.currency,
+      paidAt: c.paidAt,
+      method: c.method,
+      isDownPayment: c.isDownPayment,
+      description: c.description,
+      cancelledAt: c.cancelledAt,
+      replacesId: c.replacesId,
+    })),
+    total,
+    page: query.page,
+    pageSize: query.pageSize,
+  };
+};
+
+// ══════════ Posting core — §9.1. Highest-risk code in the system; do not
+// compress. Assumes it owns the transaction's locking; safe to call more
+// than once in the same tx (Postgres row locks are idempotent per tx). ══════════
+const postCollectionCore = async (
+  tx: Prisma.TransactionClient,
+  params: {
+    auth: AuthContext;
+    fileId: string;
+    input: PostCollectionInput;
+    idempotencyKey: string;
+    now: Date;
+    trace: TraceContext | undefined;
+    meta: { ip: string | null; userAgent: string | null };
+    replacesId?: string;
+  },
+): Promise<{ dto: CollectionDto; pendingEvent: PendingEvent }> => {
+  const { auth, fileId, input, idempotencyKey, now } = params;
+
+  // 1. Serialise all posting on this file — pessimistic row lock on the
+  // ACTIVE plan. Explicit ::uuid cast: Prisma binds interpolated params as
+  // `text`, and Postgres has no implicit uuid = text operator.
+  await tx.$queryRaw`
+    SELECT id FROM "InstallmentPlan"
+    WHERE "fileId" = ${fileId}::uuid AND status = 'ACTIVE'
+    FOR UPDATE`;
+
+  const file = await tx.receivableFile.findUnique({ where: { id: fileId } });
+  if (!file) {
+    throw new NotFoundError('Receivable file not found');
+  }
+  // INV-12: a file in legal follow-up (legalStatus) still accepts
+  // collections — legalStatus is orthogonal to status and is not checked.
+  if (file.status !== 'ACTIVE') {
+    throw new DomainError('FILE_NOT_ACTIVE', 'Collections can only be posted against an ACTIVE file');
+  }
+
+  const plan = await tx.installmentPlan.findFirst({
+    where: { fileId, status: 'ACTIVE' },
+    include: { installments: { orderBy: { seq: 'asc' } } },
+  });
+  if (!plan) {
+    throw new DomainError('NO_ACTIVE_PLAN', 'File has no ACTIVE installment plan');
+  }
+
+  // 2. Re-read installments with current paidAmount (post-lock).
+  const snapshot: InstallmentSnapshot[] = plan.installments.map((i) => ({
+    id: i.id,
+    seq: i.seq,
+    dueDate: toLocalDate(i.dueDate),
+    amount: decimalToMinorUnits(i.amount),
+    paidAmount: decimalToMinorUnits(i.paidAmount),
+  }));
+  const today = toLocalDate(now);
+
+  // 3. Pure domain call.
+  const mode: AllocationMode = input.mode;
+  const allocationResult = allocate(input.amount, snapshot, mode, today);
+  if (!allocationResult.ok) {
+    throw new DomainError(allocationResult.error.code, allocationResult.error.message);
+  }
+  const { allocations, remainder, warnings } = allocationResult.value;
+
+  const olderOverdueWarning = warnings.find((w) => w.code === 'WARN_OLDER_OVERDUE_EXISTS');
+  if (olderOverdueWarning && !input.targetedAcknowledged) {
+    throw new DomainError(
+      'OLDER_OVERDUE_REQUIRES_ACKNOWLEDGEMENT',
+      'An older overdue installment exists; resubmit with targetedAcknowledged: true to proceed',
+    );
+  }
+
+  // INV-7
+  if (remainder > 0n && !input.remainderDisposition) {
+    throw new DomainError(
+      'REMAINDER_DISPOSITION_REQUIRED',
+      `Remainder of ${remainder} requires a disposition (ADVANCE, REFUND, or OFFSET)`,
+    );
+  }
+
+  // 4. Writes.
+  const receiptNo = await generateReceiptNo(tx, now);
+
+  const collection = await tx.collection.create({
+    data: {
+      receiptNo,
+      fileId,
+      customerId: file.customerId,
+      amount: minorUnitsToDecimal(input.amount),
+      currency: file.currency,
+      paidAt: localDateToJsDate(input.paidAt),
+      method: input.method,
+      isDownPayment: false,
+      createdById: auth.userId,
+      idempotencyKey,
+      ...(input.accountId !== undefined ? { accountId: input.accountId } : {}),
+      ...(input.description !== undefined ? { description: input.description } : {}),
+      ...(params.replacesId !== undefined ? { replacesId: params.replacesId } : {}),
+    },
+  });
+
+  if (allocations.length > 0) {
+    await tx.collectionAllocation.createMany({
+      data: allocations.map((a) => ({
+        collectionId: collection.id,
+        installmentId: a.installmentId,
+        amount: minorUnitsToDecimal(a.amount),
+      })),
+    });
+  }
+
+  await tx.ledgerEntry.create({
+    data: {
+      customerId: file.customerId,
+      fileId,
+      entryDate: localDateToJsDate(input.paidAt),
+      entryType: 'COLLECTION',
+      credit: minorUnitsToDecimal(input.amount),
+      currency: file.currency,
+      description: input.description ?? 'Collection',
+      sourceType: 'Collection',
+      sourceId: collection.id,
+    },
+  });
+
+  if (remainder > 0n && input.remainderDisposition) {
+    await applyRemainderDisposition(tx, {
+      customerId: file.customerId,
+      fileId,
+      currency: file.currency,
+      amount: remainder,
+      collectionId: collection.id,
+      disposition: input.remainderDisposition,
+      now,
+    });
+  }
+
+  await recomputeInstallmentsAndFile(tx, {
+    fileId,
+    planId: plan.id,
+    deltas: allocations.map((a) => ({ installmentId: a.installmentId, delta: a.amount })),
+    effectiveDate: localDateToJsDate(input.paidAt),
+    today,
+    allowFileReopen: false,
+  });
+
+  // 5. Audit — INV-8, same transaction as the mutation.
+  await writeAuditLog(tx, params.trace, {
+    userId: auth.userId,
+    action: 'collection.post',
+    entityType: 'Collection',
+    entityId: collection.id,
+    newValue: {
+      fileId,
+      amount: input.amount.toString(),
+      mode: input.mode.kind,
+      allocations: allocations.map((a) => ({ installmentId: a.installmentId, amount: a.amount.toString() })),
+      remainder: remainder.toString(),
+      remainderDisposition: input.remainderDisposition?.kind ?? null,
+      targetedAcknowledged: input.targetedAcknowledged ?? false,
+      ...(params.replacesId !== undefined ? { replacesId: params.replacesId } : {}),
+    },
+    ip: params.meta.ip,
+    userAgent: params.meta.userAgent,
+  });
+
+  const pendingEvent: PendingEvent = {
+    domainEvent: {
+      type: 'CollectionPosted',
+      payload: {
+        collectionId: collection.id,
+        fileId,
+        customerId: file.customerId,
+        amount: input.amount.toString(),
+        currency: file.currency,
+        branchId: file.branchId,
+        assignedUserId: file.assignedUserId,
+      },
+    },
+    aggregateId: collection.id,
+    requestId: params.trace?.requestId,
+  };
+
+  const dto: CollectionDto = {
+    id: collection.id,
+    receiptNo: collection.receiptNo,
+    fileId,
+    customerId: file.customerId,
+    amount: input.amount.toString(),
+    currency: file.currency,
+    paidAt: collection.paidAt,
+    method: collection.method,
+    isDownPayment: false,
+    cancelledAt: null,
+    replacesId: collection.replacesId,
+    allocations: allocations.map((a) => ({ installmentId: a.installmentId, amount: a.amount.toString() })),
+    remainder: remainder.toString(),
+    warnings: warnings.map((w) => ({ code: w.code, message: w.message })),
+  };
+
+  return { dto, pendingEvent };
+};
+
+export const postCollection = async (
+  auth: AuthContext,
+  fileId: string,
+  input: PostCollectionInput,
+  idempotencyKey: string,
+  trace: TraceContext | undefined,
+  meta: { ip: string | null; userAgent: string | null },
+  now: Date,
+): Promise<CollectionDto> => {
+  assertCollectionAccess(auth);
+
+  const result = await prisma.$transaction(
+    async (tx) => postCollectionCore(tx, { auth, fileId, input, idempotencyKey, now, trace, meta }),
+    { isolationLevel: 'ReadCommitted', timeout: 10_000 },
+  );
+
+  await persistAndEmitEvent(result.pendingEvent);
+  return result.dto;
+};
+
+// ══════════ Cancellation core — INV-4, §9.1's cancellation note. Never
+// deletes: sets the three post-posting fields, inserts negated mirror
+// allocations, inserts a REVERSAL ledger entry, recomputes statuses. ══════════
+const cancelCollectionCore = async (
+  tx: Prisma.TransactionClient,
+  params: {
+    auth: AuthContext;
+    collectionId: string;
+    reason: string;
+    now: Date;
+    trace: TraceContext | undefined;
+    meta: { ip: string | null; userAgent: string | null };
+  },
+): Promise<{ collection: { id: string; fileId: string; receiptNo: string }; pendingEvent: PendingEvent }> => {
+  const { auth, collectionId, reason, now } = params;
+
+  const existing = await tx.collection.findUnique({ where: { id: collectionId } });
+  if (!existing) {
+    throw new NotFoundError('Collection not found');
+  }
+
+  // Lock the file (as instructed) AND the active plan (matches
+  // postCollection's serialisation target — both mutate Installment rows
+  // under the same plan, so both need to be closed against each other).
+  // Re-locking an already-locked row in the same tx is a harmless no-op.
+  await tx.$queryRaw`SELECT id FROM "ReceivableFile" WHERE id = ${existing.fileId}::uuid FOR UPDATE`;
+  await tx.$queryRaw`
+    SELECT id FROM "InstallmentPlan"
+    WHERE "fileId" = ${existing.fileId}::uuid AND status = 'ACTIVE'
+    FOR UPDATE`;
+  // Lock the collection itself too, to serialise concurrent cancel attempts.
+  await tx.$queryRaw`SELECT id FROM "Collection" WHERE id = ${collectionId}::uuid FOR UPDATE`;
+
+  const collection = await tx.collection.findUniqueOrThrow({ where: { id: collectionId } });
+  if (collection.cancelledAt) {
+    throw new DomainError('COLLECTION_ALREADY_CANCELLED', 'This collection has already been cancelled');
+  }
+
+  const plan = await tx.installmentPlan.findFirst({ where: { fileId: collection.fileId, status: 'ACTIVE' } });
+  if (!plan) {
+    throw new DomainError('NO_ACTIVE_PLAN', 'File has no ACTIVE installment plan');
+  }
+
+  const originalAllocations = await tx.collectionAllocation.findMany({
+    where: { collectionId, isReversal: false },
+  });
+
+  await tx.collection.update({
+    where: { id: collectionId },
+    data: { cancelledAt: now, cancelledById: auth.userId, cancellationNote: reason },
+  });
+
+  if (originalAllocations.length > 0) {
+    await tx.collectionAllocation.createMany({
+      data: originalAllocations.map((a) => ({
+        collectionId,
+        installmentId: a.installmentId,
+        amount: a.amount.negated(),
+        isReversal: true,
+      })),
+    });
+  }
+
+  const originalLedgerEntry = await tx.ledgerEntry.findFirst({
+    where: { sourceType: 'Collection', sourceId: collectionId, entryType: 'COLLECTION' },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  await tx.ledgerEntry.create({
+    data: {
+      customerId: collection.customerId,
+      fileId: collection.fileId,
+      entryDate: now,
+      entryType: 'REVERSAL',
+      debit: collection.amount,
+      currency: collection.currency,
+      description: `Reversal of collection ${collection.receiptNo}: ${reason}`,
+      sourceType: 'Collection',
+      sourceId: collectionId,
+      ...(originalLedgerEntry ? { reversesId: originalLedgerEntry.id } : {}),
+    },
+  });
+
+  await recomputeInstallmentsAndFile(tx, {
+    fileId: collection.fileId,
+    planId: plan.id,
+    deltas: originalAllocations.map((a) => ({
+      installmentId: a.installmentId,
+      delta: -decimalToMinorUnits(a.amount),
+    })),
+    effectiveDate: now,
+    today: toLocalDate(now),
+    allowFileReopen: true,
+  });
+
+  await writeAuditLog(tx, params.trace, {
+    userId: auth.userId,
+    action: 'collection.cancel',
+    entityType: 'Collection',
+    entityId: collectionId,
+    oldValue: { cancelledAt: null },
+    newValue: {
+      cancelledAt: now.toISOString(),
+      reason,
+      reversedAllocations: originalAllocations.map((a) => ({
+        installmentId: a.installmentId,
+        amount: decimalToMinorUnits(a.amount).toString(),
+      })),
+    },
+    ip: params.meta.ip,
+    userAgent: params.meta.userAgent,
+  });
+
+  const pendingEvent: PendingEvent = {
+    domainEvent: {
+      type: 'CollectionCancelled',
+      payload: { collectionId, fileId: collection.fileId, customerId: collection.customerId, reason },
+    },
+    aggregateId: collectionId,
+    requestId: params.trace?.requestId,
+  };
+
+  return { collection: { id: collectionId, fileId: collection.fileId, receiptNo: collection.receiptNo }, pendingEvent };
+};
+
+export const cancelCollection = async (
+  auth: AuthContext,
+  collectionId: string,
+  reason: string,
+  trace: TraceContext | undefined,
+  meta: { ip: string | null; userAgent: string | null },
+  now: Date,
+): Promise<{ collectionId: string; cancelledAt: Date }> => {
+  assertCollectionAccess(auth);
+
+  const result = await prisma.$transaction(
+    async (tx) => cancelCollectionCore(tx, { auth, collectionId, reason, now, trace, meta }),
+    { isolationLevel: 'ReadCommitted', timeout: 10_000 },
+  );
+
+  await persistAndEmitEvent(result.pendingEvent);
+  return { collectionId, cancelledAt: now };
+};
+
+// ══════════ Correction — cancel + post-new in ONE transaction, linked by
+// replacesId — §17. ══════════
+export const correctCollection = async (
+  auth: AuthContext,
+  fileId: string,
+  collectionId: string,
+  reason: string,
+  input: PostCollectionInput,
+  idempotencyKey: string,
+  trace: TraceContext | undefined,
+  meta: { ip: string | null; userAgent: string | null },
+  now: Date,
+): Promise<CollectionDto> => {
+  assertCollectionAccess(auth);
+
+  const result = await prisma.$transaction(
+    async (tx) => {
+      const cancellation = await cancelCollectionCore(tx, { auth, collectionId, reason, now, trace, meta });
+      if (cancellation.collection.fileId !== fileId) {
+        throw new DomainError('COLLECTION_NOT_IN_FILE', 'Collection does not belong to the specified file');
+      }
+
+      const posting = await postCollectionCore(tx, {
+        auth,
+        fileId,
+        input,
+        idempotencyKey,
+        now,
+        trace,
+        meta,
+        replacesId: collectionId,
+      });
+
+      await writeAuditLog(tx, trace, {
+        userId: auth.userId,
+        action: 'collection.correct',
+        entityType: 'Collection',
+        entityId: posting.dto.id,
+        newValue: { replacesId: collectionId, reason },
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      });
+
+      return {
+        dto: posting.dto,
+        events: [cancellation.pendingEvent, posting.pendingEvent],
+      };
+    },
+    { isolationLevel: 'ReadCommitted', timeout: 10_000 },
+  );
+
+  for (const event of result.events) {
+    await persistAndEmitEvent(event);
+  }
+  return result.dto;
+};

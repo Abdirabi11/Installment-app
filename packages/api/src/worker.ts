@@ -1,0 +1,232 @@
+import { Worker, type Job } from 'bullmq';
+
+import { prisma } from './db.js';
+import { runExport } from './exports/export.service.js';
+import { bullConnection } from './jobs/connection.js';
+import { closeEmitter, emitToUser } from './realtime/emitter.js';
+import {
+  sweepQueue,
+  type CollectionReceiptJob,
+  type ExportJobData,
+  type ExportJobResult,
+  type PromiseReevaluateJob,
+  type RiskRecomputeJob,
+  type SweepJob,
+  type TaskCloseResolvedJob,
+  type WebhookDispatchJob,
+} from './jobs/queues.js';
+import { logWithContext } from './observability/logger.js';
+import { agingTaskGenerator, dailyStatusSweep } from './services/aging.service.js';
+import { toLocalDate } from './services/localDate.util.js';
+import { evaluatePromises } from './services/promise.service.js';
+import { runNightlyReconciliation } from './services/reconciliation.service.js';
+
+// Separate entrypoint: BullMQ processors register here, never in server.ts —
+// a slow PDF export must not block a collection posting. Sprint 6.
+//
+// riskQueue/notificationQueue/webhookQueue are documented stubs: the real
+// risk-scoring engine, the Nodemailer/Twilio senders, and webhook delivery
+// belong to later sprints per the delivery plan (Sprint 7/8). Their Workers
+// exist now so the fan-out in events/fanout.ts has somewhere to land jobs
+// without them piling up unconsumed, but processing here is log-only.
+const riskWorker = new Worker<RiskRecomputeJob>(
+  'risk',
+  async (job: Job<RiskRecomputeJob>) => {
+    logWithContext('info', 'risk recompute stub — real engine lands in a later sprint', {
+      jobId: job.id,
+      customerId: job.data.customerId,
+    });
+  },
+  { connection: bullConnection },
+);
+
+const notificationWorker = new Worker<CollectionReceiptJob>(
+  'notification',
+  async (job: Job<CollectionReceiptJob>) => {
+    logWithContext('info', 'notification stub — real sender lands in a later sprint', {
+      jobId: job.id,
+      collectionId: job.data.collectionId,
+    });
+  },
+  { connection: bullConnection },
+);
+
+const webhookWorker = new Worker<WebhookDispatchJob>(
+  'webhook',
+  async (job: Job<WebhookDispatchJob>) => {
+    logWithContext('info', 'webhook dispatch stub — real delivery lands in a later sprint', {
+      jobId: job.id,
+      event: job.data.event,
+    });
+  },
+  { connection: bullConnection },
+);
+
+// Real logic (Step 4): a fresh payment can settle a customer's pending
+// promise immediately rather than waiting for the 00:20 nightly sweep — the
+// same evaluatePromises() the sweep uses, just scoped to this one customer.
+const promiseWorker = new Worker<PromiseReevaluateJob>(
+  'promise',
+  async (job: Job<PromiseReevaluateJob>) => {
+    const now = new Date();
+    const result = await evaluatePromises(toLocalDate(now), now, job.data.customerId);
+    logWithContext('info', 'promise reevaluate (per-customer)', { jobId: job.id, ...result });
+  },
+  { connection: bullConnection },
+);
+
+// close-resolved (closing open CollectionTasks once the installments they
+// were raised for are paid off) is out of Sprint 6's scope — none of its 5
+// steps ask for it — so this stays a documented stub.
+const taskWorker = new Worker<TaskCloseResolvedJob>(
+  'task',
+  async (job: Job<TaskCloseResolvedJob>) => {
+    logWithContext('info', 'task close-resolved stub — real logic lands in a later sprint', {
+      jobId: job.id,
+      fileId: job.data.fileId,
+    });
+  },
+  { connection: bullConnection },
+);
+
+// §12.2's nightly schedule — repeatable jobs on one queue/worker rather than
+// node-cron, so the schedule is shared across API instances instead of each
+// one racing to fire its own timer — §12.1.
+const sweepWorker = new Worker<SweepJob>(
+  'sweep',
+  async (job: Job<SweepJob>) => {
+    const now = new Date();
+    const today = toLocalDate(now);
+
+    switch (job.name) {
+      case 'daily-status-sweep': {
+        const result = await dailyStatusSweep(today, now);
+        logWithContext('info', 'daily status sweep complete', { jobId: job.id, ...result });
+        return;
+      }
+      case 'aging-task-generator': {
+        const result = await agingTaskGenerator(today, now);
+        logWithContext('info', 'aging task generator complete', { jobId: job.id, ...result });
+        return;
+      }
+      case 'promise-evaluator': {
+        const result = await evaluatePromises(today, now);
+        logWithContext('info', 'promise evaluator (nightly) complete', { jobId: job.id, ...result });
+        return;
+      }
+      case 'nightly-reconciliation': {
+        // §12.3 — the ultimate safety net. Logged inside the function at
+        // 'fatal' when mismatches are found; this line just records that the
+        // job itself ran to completion.
+        const result = await runNightlyReconciliation();
+        logWithContext('info', 'nightly reconciliation job finished', { jobId: job.id, totalMismatches: result.totalMismatches });
+        return;
+      }
+      default:
+        logWithContext('error', `sweep worker received unknown job name: ${job.name}`, { jobId: job.id });
+    }
+  },
+  { connection: bullConnection },
+);
+
+// §16 — the export worker. Generates with ExcelJS/PDFKit, uploads to S3,
+// signs a download URL, and returns it as the job's result so
+// export.service.ts's getExportStatus() (an HTTP polling endpoint) can read
+// job.returnvalue directly — no separate ExportJob DB table needed, BullMQ
+// already tracks job state and result.
+//
+// export:ready goes out via realtime/emitter.ts's Redis-backed Emitter, not
+// a live Socket.IO Server — this Worker runs in a separate OS process from
+// the one holding the actual browser connection (server.ts), and the
+// Emitter is exactly the mechanism that lets a process with no sockets of
+// its own still deliver into a room another process is serving.
+const exportWorker = new Worker<ExportJobData, ExportJobResult>(
+  'export',
+  async (job: Job<ExportJobData>): Promise<ExportJobResult> => {
+    const result = await runExport(job.data);
+    emitToUser(job.data.requestedById, 'export:ready', {
+      reportType: job.data.reportType,
+      format: job.data.format,
+      downloadUrl: result.downloadUrl,
+    });
+    logWithContext('info', 'export job complete', { jobId: job.id, reportType: job.data.reportType, format: job.data.format });
+    return result;
+  },
+  { connection: bullConnection },
+);
+
+const workers = [riskWorker, notificationWorker, webhookWorker, promiseWorker, taskWorker, sweepWorker, exportWorker];
+
+for (const worker of workers) {
+  worker.on('failed', (job: Job | undefined, err: Error) => {
+    logWithContext('error', `worker job failed: ${job?.queueName ?? 'unknown'}`, {
+      jobId: job?.id,
+      error: err.message,
+    });
+  });
+}
+
+// Registers §12.2's four schedule entries this sprint covers (the rest —
+// legal-candidate-flagger, risk-recompute-all, etc. — belong to later
+// sprints). Calling queue.add with a `repeat` option is idempotent: BullMQ
+// upserts the repeatable job definition by name+pattern+data rather than
+// piling up duplicates on every worker restart.
+const registerSweepSchedule = async (): Promise<void> => {
+  await sweepQueue.add('daily-status-sweep', {}, { repeat: { pattern: '5 0 * * *' } });
+  await sweepQueue.add('aging-task-generator', {}, { repeat: { pattern: '15 0 * * *' } });
+  await sweepQueue.add('promise-evaluator', {}, { repeat: { pattern: '20 0 * * *' } });
+  await sweepQueue.add('nightly-reconciliation', {}, { repeat: { pattern: '0 2 * * *' } });
+};
+
+registerSweepSchedule()
+  .then(() => {
+    logWithContext('info', 'worker entrypoint started — sweep schedule registered', {
+      queues: ['risk', 'notification', 'promise', 'task', 'webhook', 'sweep', 'export'],
+    });
+  })
+  .catch((err: unknown) => {
+    logWithContext('error', 'failed to register sweep schedule', {
+      error: err instanceof Error ? err.message : err,
+    });
+  });
+
+// §22 hardening — graceful shutdown. Worker.close() (no `force` argument)
+// stops pulling new jobs from Redis and waits for whatever job is currently
+// active on that worker to finish before resolving — an in-progress export
+// or reconciliation run is allowed to complete rather than being cut off
+// mid-write. Only once every worker has drained do the shared connections
+// (BullMQ's Redis client, Prisma, the realtime emitter's Redis client) get
+// released.
+let shuttingDown = false;
+
+const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
+  if (shuttingDown) {
+    return;
+  }
+  shuttingDown = true;
+  logWithContext('info', 'worker shutdown signal received — draining active jobs', { signal });
+
+  const forceExitTimer = setTimeout(() => {
+    logWithContext('fatal', 'worker graceful shutdown timed out after 30s — forcing exit');
+    process.exit(1);
+  }, 30_000);
+  forceExitTimer.unref();
+
+  try {
+    await Promise.all(workers.map((worker) => worker.close()));
+    await prisma.$disconnect();
+    await Promise.all([bullConnection.quit(), closeEmitter()]);
+    logWithContext('info', 'worker shutdown complete');
+    clearTimeout(forceExitTimer);
+    process.exit(0);
+  } catch (err) {
+    logWithContext('error', 'error during worker graceful shutdown', {
+      error: err instanceof Error ? err.message : err,
+    });
+    clearTimeout(forceExitTimer);
+    process.exit(1);
+  }
+};
+
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));

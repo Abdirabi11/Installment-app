@@ -1,0 +1,31 @@
+import type { ReportTypeInput } from '@alacak-takip/shared';
+
+import { apiClient } from './api-client';
+import type { ExportStatusResult, ReportFilters, ReportRow, RequestExportInput, RequestExportResult } from './report-types';
+
+// financial-summary/collections/staff-performance require dateFrom+dateTo
+// (report.service.ts throws DATE_RANGE_REQUIRED server-side for the export
+// endpoint if missing); aging/cash-flow are point-in-time snapshots and
+// never take a date range — reports.repository.ts's own query comments.
+const LIVE_REPORT_PATHS: Record<ReportTypeInput, string> = {
+  FINANCIAL_SUMMARY: '/reports/financial-summary',
+  COLLECTION_REPORT: '/reports/collections',
+  AGING_REPORT: '/reports/aging',
+  CASH_FLOW: '/reports/cash-flow',
+  STAFF_PERFORMANCE: '/reports/staff-performance',
+};
+
+export const getReport = async (reportType: ReportTypeInput, filters: ReportFilters): Promise<ReportRow[]> => {
+  const response = await apiClient.get<ReportRow[]>(LIVE_REPORT_PATHS[reportType], { params: filters });
+  return response.data;
+};
+
+export const requestExport = async (input: RequestExportInput): Promise<RequestExportResult> => {
+  const response = await apiClient.post<RequestExportResult>('/reports/exports', input);
+  return response.data;
+};
+
+export const getExportStatus = async (jobId: string): Promise<ExportStatusResult> => {
+  const response = await apiClient.get<ExportStatusResult>(`/reports/exports/${jobId}`);
+  return response.data;
+};

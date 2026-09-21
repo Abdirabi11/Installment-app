@@ -1,0 +1,356 @@
+import type { ActivatePlanInput, CreatePlanInput } from '@alacak-takip/shared';
+import {
+  checkTransition,
+  fileTransitions,
+  generateSchedule,
+  planTransitions,
+  type CustomLineInput,
+  type FileCtx,
+  type PlanCtx,
+} from '@alacak-takip/domain';
+import { Prisma, Role, type InstallmentPlan } from '@prisma/client';
+
+import { prisma } from '../db.js';
+import { events, type DomainEvent } from '../events/events.js';
+import type { TraceContext } from '../middlewares/traceContext.js';
+import type { AuthContext } from '../security/authContext.js';
+import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
+import { writeAuditLog } from './audit.service.js';
+import { fileScopeFilter } from './file.service.js';
+import { localDateToJsDate } from './localDate.util.js';
+import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
+import { generateReceiptNo } from './sequence.util.js';
+
+const assertPlanAccess = (auth: AuthContext): void => {
+  if (auth.role === Role.SYSTEM_ADMIN) {
+    throw new ForbiddenError('SYSTEM_ADMIN has no financial/customer data access');
+  }
+};
+
+export type StubAllocationResult = { readonly allocations: readonly never[]; readonly remainder: bigint };
+
+// STUB — the real allocation engine (packages/domain/src/allocation) lands
+// in Sprint 4: allocate(amount, installments, mode, today). A down payment
+// isn't matched against any generated installment (installments only cover
+// totalAmount - downPayment), so until the real engine defines that rule,
+// this deliberately allocates nothing and reports the full amount as
+// remainder rather than guessing.
+const stubAllocateDownPayment = (amount: bigint): StubAllocationResult => ({ allocations: [], remainder: amount });
+
+export type PlanDto = {
+  id: string;
+  fileId: string;
+  version: number;
+  planType: string;
+  intervalType: string;
+  fixedDueDay: number | null;
+  installmentCount: number;
+  status: string;
+  activatedAt: Date | null;
+  installments: Array<{ id: string; seq: number; dueDate: Date; amount: string; paidAmount: string; status: string }>;
+};
+
+const toPlanDto = (
+  plan: InstallmentPlan & {
+    installments: Array<{
+      id: string;
+      seq: number;
+      dueDate: Date;
+      amount: Prisma.Decimal;
+      paidAmount: Prisma.Decimal;
+      status: string;
+    }>;
+  },
+): PlanDto => ({
+  id: plan.id,
+  fileId: plan.fileId,
+  version: plan.version,
+  planType: plan.planType,
+  intervalType: plan.intervalType,
+  fixedDueDay: plan.fixedDueDay,
+  installmentCount: plan.installmentCount,
+  status: plan.status,
+  activatedAt: plan.activatedAt,
+  installments: plan.installments.map((i) => ({
+    id: i.id,
+    seq: i.seq,
+    dueDate: i.dueDate,
+    amount: decimalToMinorUnits(i.amount).toString(),
+    paidAmount: decimalToMinorUnits(i.paidAmount).toString(),
+    status: i.status,
+  })),
+});
+
+// Generates the schedule (pure, domain layer) and persists it as a new
+// DRAFT plan. INV-1 is deliberately NOT checked here — a draft may not sum
+// correctly yet while the operator iterates; it is enforced at activation.
+export const createPlan = async (
+  auth: AuthContext,
+  fileId: string,
+  input: CreatePlanInput,
+  trace: TraceContext | undefined,
+  meta: { ip: string | null; userAgent: string | null },
+): Promise<PlanDto> => {
+  assertPlanAccess(auth);
+
+  const file = await prisma.receivableFile.findUnique({ where: { id: fileId } });
+  if (!file) {
+    throw new NotFoundError('Receivable file not found');
+  }
+  if (file.status !== 'DRAFT') {
+    throw new DomainError('FILE_NOT_DRAFT', 'A plan can only be added to a DRAFT file');
+  }
+
+  // LocalDateInput (shared schema) and the domain's LocalDate are
+  // structurally identical ({year, month, day}) — no conversion needed.
+  const customLines: CustomLineInput[] | undefined = input.customLines?.map((l) => ({
+    dueDate: l.dueDate,
+    amount: l.amount,
+  }));
+
+  const scheduleResult = generateSchedule({
+    totalAmount: decimalToMinorUnits(file.totalAmount),
+    downPayment: decimalToMinorUnits(file.downPayment),
+    planType: input.planType,
+    count: input.count,
+    intervalType: input.intervalType,
+    firstDueDate: input.firstDueDate,
+    ...(input.fixedDueDay !== undefined ? { fixedDueDay: input.fixedDueDay } : {}),
+    ...(customLines !== undefined ? { customLines } : {}),
+  });
+
+  if (!scheduleResult.ok) {
+    throw new DomainError(scheduleResult.error.code, scheduleResult.error.message);
+  }
+
+  const plan = await prisma.$transaction(async (tx) => {
+    const maxVersion = await tx.installmentPlan.aggregate({ where: { fileId }, _max: { version: true } });
+    const version = (maxVersion._max.version ?? 0) + 1;
+
+    const created = await tx.installmentPlan.create({
+      data: {
+        fileId,
+        version,
+        planType: input.planType,
+        intervalType: input.intervalType,
+        installmentCount: input.count,
+        ...(input.fixedDueDay !== undefined ? { fixedDueDay: input.fixedDueDay } : {}),
+        installments: {
+          create: scheduleResult.value.map((line) => ({
+            seq: line.seq,
+            dueDate: localDateToJsDate(line.dueDate),
+            amount: minorUnitsToDecimal(line.amount),
+          })),
+        },
+      },
+      include: { installments: { orderBy: { seq: 'asc' } } },
+    });
+
+    await writeAuditLog(tx, trace, {
+      userId: auth.userId,
+      action: 'plan.create',
+      entityType: 'InstallmentPlan',
+      entityId: created.id,
+      newValue: {
+        fileId,
+        version,
+        planType: input.planType,
+        intervalType: input.intervalType,
+        installmentCount: input.count,
+      },
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+    });
+
+    return created;
+  });
+
+  return toPlanDto(plan);
+};
+
+// There was no way to fetch a file's plan+installments after creating it —
+// only POST (create) and POST .../activate existed. The file detail screen
+// needs this to render the installment table (with per-line status/
+// paidAmount, now included in PlanDto above) without re-deriving it from
+// the statement's ledger lines.
+export const getActivePlan = async (auth: AuthContext, fileId: string): Promise<PlanDto> => {
+  assertPlanAccess(auth);
+
+  const file = await prisma.receivableFile.findFirst({ where: { id: fileId, ...fileScopeFilter(auth) } });
+  if (!file) {
+    throw new NotFoundError('Receivable file not found');
+  }
+
+  const plan = await prisma.installmentPlan.findFirst({
+    where: { fileId, status: 'ACTIVE' },
+    include: { installments: { orderBy: { seq: 'asc' } } },
+  });
+  if (!plan) {
+    throw new NotFoundError('No active installment plan for this file');
+  }
+
+  return toPlanDto(plan);
+};
+
+// The highly critical activation transaction — INV-1 gate. §9.1, §10.
+export const activatePlan = async (
+  auth: AuthContext,
+  fileId: string,
+  planId: string,
+  input: ActivatePlanInput,
+  trace: TraceContext | undefined,
+  meta: { ip: string | null; userAgent: string | null },
+  now: Date,
+): Promise<PlanDto> => {
+  assertPlanAccess(auth);
+
+  const plan = await prisma.$transaction(async (tx) => {
+    // Pessimistic row lock — serialises all activation attempts on this
+    // file so two concurrent activations can never both succeed — §9.1.
+    // Explicit ::uuid cast — Prisma binds interpolated params as `text` by
+    // default, and Postgres has no implicit uuid = text operator.
+    await tx.$queryRaw`SELECT id FROM "ReceivableFile" WHERE id = ${fileId}::uuid FOR UPDATE`;
+
+    const file = await tx.receivableFile.findUnique({ where: { id: fileId } });
+    if (!file) {
+      throw new NotFoundError('Receivable file not found');
+    }
+
+    const existing = await tx.installmentPlan.findUnique({
+      where: { id: planId },
+      include: { installments: { orderBy: { seq: 'asc' } } },
+    });
+    if (!existing || existing.fileId !== fileId) {
+      throw new NotFoundError('Installment plan not found');
+    }
+
+    // INV-1: downPayment + Σ installments === totalAmount, exact integer
+    // equality, no tolerance epsilon — §4.1.
+    const installmentTotal = existing.installments.reduce(
+      (sum, i) => sum + decimalToMinorUnits(i.amount),
+      0n,
+    );
+    const downPayment = decimalToMinorUnits(file.downPayment);
+    const totalAmount = decimalToMinorUnits(file.totalAmount);
+    const inv1Satisfied = downPayment + installmentTotal === totalAmount;
+
+    const planCtx: PlanCtx = { inv1Satisfied, balanceIsZero: false, restructureApproved: false };
+    const planDecision = checkTransition(planTransitions, existing.status, 'ACTIVE', planCtx, true);
+    if (!planDecision.allowed) {
+      if (planDecision.reason === 'GUARD_FAILED' && planDecision.guardError) {
+        throw new DomainError(planDecision.guardError.code, planDecision.guardError.message);
+      }
+      throw new DomainError(
+        'PLAN_TRANSITION_DENIED',
+        `Cannot activate plan from status ${existing.status}: ${planDecision.reason}`,
+      );
+    }
+
+    // The file transitions DRAFT -> ACTIVE precisely because this plan is
+    // becoming ACTIVE, so hasActivePlan reflects the post-activation state.
+    const fileCtx: FileCtx = {
+      hasActivePlan: true,
+      balance: totalAmount,
+      collectionsPostedCount: 0,
+      newDebtAdded: false,
+    };
+    const fileDecision = checkTransition(fileTransitions, file.status, 'ACTIVE', fileCtx, true);
+    if (!fileDecision.allowed) {
+      throw new DomainError(
+        'FILE_TRANSITION_DENIED',
+        `Cannot activate file from status ${file.status}: ${fileDecision.reason}`,
+      );
+    }
+
+    let downPaymentCollectionId: string | null = null;
+    if (downPayment > 0n) {
+      if (!input.downPaymentMethod) {
+        throw new DomainError('DOWN_PAYMENT_METHOD_REQUIRED', 'downPaymentMethod is required when downPayment > 0');
+      }
+
+      const receiptNo = await generateReceiptNo(tx, now);
+      const collection = await tx.collection.create({
+        data: {
+          receiptNo,
+          fileId,
+          customerId: file.customerId,
+          amount: minorUnitsToDecimal(downPayment),
+          currency: file.currency,
+          paidAt: now,
+          method: input.downPaymentMethod,
+          isDownPayment: true,
+          description: 'Down payment on plan activation',
+          createdById: auth.userId,
+          ...(input.downPaymentAccountId !== undefined ? { accountId: input.downPaymentAccountId } : {}),
+        },
+      });
+      downPaymentCollectionId = collection.id;
+
+      // Sprint 4 replaces this with the real allocate() engine
+      // (packages/domain/src/allocation). No CollectionAllocation rows are
+      // written for it here — see the stub's own doc comment for why.
+      stubAllocateDownPayment(downPayment);
+
+      await tx.ledgerEntry.create({
+        data: {
+          customerId: file.customerId,
+          fileId,
+          entryDate: now,
+          entryType: 'COLLECTION',
+          credit: minorUnitsToDecimal(downPayment),
+          currency: file.currency,
+          description: 'Down payment',
+          sourceType: 'Collection',
+          sourceId: collection.id,
+        },
+      });
+    }
+
+    const activated = await tx.installmentPlan.update({
+      where: { id: planId },
+      data: { status: 'ACTIVE', activatedAt: now, activatedById: auth.userId },
+      include: { installments: { orderBy: { seq: 'asc' } } },
+    });
+
+    await tx.receivableFile.update({ where: { id: fileId }, data: { status: 'ACTIVE' } });
+
+    // INV-8: audit write inside the same transaction as the mutation.
+    await writeAuditLog(tx, trace, {
+      userId: auth.userId,
+      action: 'plan.activate',
+      entityType: 'InstallmentPlan',
+      entityId: planId,
+      newValue: {
+        fileId,
+        installmentCount: existing.installments.length,
+        downPayment: downPayment.toString(),
+        downPaymentCollectionId,
+      },
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+    });
+
+    // §11.1 — collected here, persisted to DomainEventLog and emitted only
+    // after commit (never inside the transaction — an event for a
+    // rolled-back transaction is a lie). Matches collection.service.ts's
+    // pattern now that the real emitter (Sprint 6) exists.
+    const pendingEvent: DomainEvent = {
+      type: 'PlanActivated',
+      payload: { planId, fileId, installmentCount: existing.installments.length },
+    };
+
+    return { activated, pendingEvent };
+  });
+
+  await prisma.domainEventLog.create({
+    data: {
+      eventType: plan.pendingEvent.type,
+      aggregateId: planId,
+      payload: plan.pendingEvent.payload as Prisma.InputJsonValue,
+      ...(trace?.requestId !== undefined ? { requestId: trace.requestId } : {}),
+    },
+  });
+  events.emit(plan.pendingEvent);
+
+  return toPlanDto(plan.activated);
+};

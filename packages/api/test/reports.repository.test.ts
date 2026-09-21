@@ -1,0 +1,259 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import type { PrismaClient } from '@prisma/client';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+// This suite is a real-database integration test, by design — §16's report
+// queries are raw SQL with GROUPING SETS/FILTER aggregates; no ORM mock or
+// pure-function extraction can verify Postgres actually groups and sums the
+// rows correctly. It runs against the same local dev Postgres every other
+// sprint's live verification has used (see packages/api/.env), not a mock.
+//
+// setup-env.ts (this project's global vitest setup) defaults DATABASE_URL to
+// a fake placeholder so the rest of the suite never needs a live database.
+// This file overrides that default with the real one from .env *before*
+// dynamically importing db.ts, so PrismaClient is constructed against the
+// real database — a plain top-level `import` would run too late (module
+// evaluation happens before this file's own body).
+const envPath = fileURLToPath(new URL('../.env', import.meta.url));
+const envContent = readFileSync(envPath, 'utf-8');
+const match = /^DATABASE_URL="?(.*?)"?$/m.exec(envContent);
+if (!match?.[1]) {
+  throw new Error('reports.repository.test.ts requires a real DATABASE_URL in packages/api/.env to run against');
+}
+process.env['DATABASE_URL'] = match[1];
+
+let prisma: PrismaClient;
+let reports: typeof import('../src/repositories/sql/reports.repository.js');
+
+const FIXTURE_TAG = `RPT-${Date.now()}`;
+const today = new Date();
+const daysAgo = (n: number) => new Date(today.getTime() - n * 86_400_000);
+const daysFromNow = (n: number) => new Date(today.getTime() + n * 86_400_000);
+const dateFrom = daysAgo(90);
+const dateTo = daysFromNow(90);
+
+let branchA: { id: string };
+let branchB: { id: string };
+let userA: { id: string };
+let userB: { id: string };
+let customerA: { id: string };
+let customerB: { id: string };
+let fileA: { id: string };
+let fileB: { id: string };
+let installmentA2Id: string;
+
+beforeAll(async () => {
+  ({ prisma } = await import('../src/db.js'));
+  reports = await import('../src/repositories/sql/reports.repository.js');
+
+  branchA = await prisma.branch.create({ data: { code: `${FIXTURE_TAG}-A`, name: `${FIXTURE_TAG} Branch A` } });
+  branchB = await prisma.branch.create({ data: { code: `${FIXTURE_TAG}-B`, name: `${FIXTURE_TAG} Branch B` } });
+
+  userA = await prisma.user.create({
+    data: { email: `${FIXTURE_TAG}-a@example.com`, passwordHash: 'x', fullName: 'Staff A', role: 'COLLECTION_AGENT', branchId: branchA.id },
+  });
+  userB = await prisma.user.create({
+    data: { email: `${FIXTURE_TAG}-b@example.com`, passwordHash: 'x', fullName: 'Staff B', role: 'COLLECTION_AGENT', branchId: branchB.id },
+  });
+
+  customerA = await prisma.customer.create({
+    data: { customerNo: `${FIXTURE_TAG}-CA`, type: 'INDIVIDUAL', fullName: 'Customer A', phone: '5550000001', branchId: branchA.id, assignedUserId: userA.id },
+  });
+  customerB = await prisma.customer.create({
+    data: { customerNo: `${FIXTURE_TAG}-CB`, type: 'INDIVIDUAL', fullName: 'Customer B', phone: '5550000002', branchId: branchB.id, assignedUserId: userB.id },
+  });
+
+  fileA = await prisma.receivableFile.create({
+    data: {
+      fileNo: `${FIXTURE_TAG}-FA`, customerId: customerA.id, branchId: branchA.id, assignedUserId: userA.id,
+      type: 'PRODUCT', currency: 'TRY', totalAmount: '2400.00', status: 'ACTIVE',
+    },
+  });
+  fileB = await prisma.receivableFile.create({
+    data: {
+      fileNo: `${FIXTURE_TAG}-FB`, customerId: customerB.id, branchId: branchB.id, assignedUserId: userB.id,
+      type: 'PRODUCT', currency: 'TRY', totalAmount: '800.00', status: 'ACTIVE',
+    },
+  });
+
+  const planA = await prisma.installmentPlan.create({
+    data: { fileId: fileA.id, version: 1, planType: 'EQUAL', intervalType: 'MONTHLY', installmentCount: 4, status: 'ACTIVE', activatedAt: today },
+  });
+  const planB = await prisma.installmentPlan.create({
+    data: { fileId: fileB.id, version: 1, planType: 'EQUAL', intervalType: 'MONTHLY', installmentCount: 2, status: 'ACTIVE', activatedAt: today },
+  });
+
+  // Branch A: i1 fully paid (excluded from overdue/cashflow), i2 5 days
+  // overdue -> EARLY bucket, i3 40 days overdue, partially paid -> SERIOUS
+  // bucket, i4 due in 20 days (not yet due) -> cash-flow 0-30 bucket.
+  await prisma.installment.create({ data: { planId: planA.id, seq: 1, dueDate: daysAgo(60), amount: '1000.00', paidAmount: '1000.00', status: 'PAID' } });
+  const i2 = await prisma.installment.create({ data: { planId: planA.id, seq: 2, dueDate: daysAgo(5), amount: '300.00', paidAmount: '0.00', status: 'OVERDUE' } });
+  await prisma.installment.create({ data: { planId: planA.id, seq: 3, dueDate: daysAgo(40), amount: '700.00', paidAmount: '200.00', status: 'PARTIAL_OVERDUE' } });
+  await prisma.installment.create({ data: { planId: planA.id, seq: 4, dueDate: daysFromNow(20), amount: '400.00', paidAmount: '0.00', status: 'PENDING' } });
+
+  // Branch B: j1 65 days overdue -> CRITICAL bucket, j2 due in 45 days ->
+  // cash-flow 31-60 bucket.
+  await prisma.installment.create({ data: { planId: planB.id, seq: 1, dueDate: daysAgo(65), amount: '200.00', paidAmount: '0.00', status: 'OVERDUE' } });
+  await prisma.installment.create({ data: { planId: planB.id, seq: 2, dueDate: daysFromNow(45), amount: '600.00', paidAmount: '0.00', status: 'PENDING' } });
+
+  // Branch A collections: 250 CASH + 150 TRANSFER = 400 by userA.
+  await prisma.collection.create({ data: { receiptNo: `${FIXTURE_TAG}-C1`, fileId: fileA.id, customerId: customerA.id, amount: '250.00', currency: 'TRY', paidAt: daysAgo(3), method: 'CASH', createdById: userA.id } });
+  await prisma.collection.create({ data: { receiptNo: `${FIXTURE_TAG}-C2`, fileId: fileA.id, customerId: customerA.id, amount: '150.00', currency: 'TRY', paidAt: daysAgo(3), method: 'TRANSFER', createdById: userA.id } });
+  // Branch B collection: 500 TRANSFER by userB.
+  await prisma.collection.create({ data: { receiptNo: `${FIXTURE_TAG}-C3`, fileId: fileB.id, customerId: customerB.id, amount: '500.00', currency: 'TRY', paidAt: daysAgo(2), method: 'TRANSFER', createdById: userB.id } });
+
+  installmentA2Id = i2.id;
+}, 30_000);
+
+afterAll(async () => {
+  await prisma.collection.deleteMany({ where: { fileId: { in: [fileA.id, fileB.id] } } });
+  await prisma.installment.deleteMany({ where: { plan: { fileId: { in: [fileA.id, fileB.id] } } } });
+  await prisma.installmentPlan.deleteMany({ where: { fileId: { in: [fileA.id, fileB.id] } } });
+  await prisma.receivableFile.deleteMany({ where: { id: { in: [fileA.id, fileB.id] } } });
+  await prisma.customer.deleteMany({ where: { id: { in: [customerA.id, customerB.id] } } });
+  await prisma.user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
+  await prisma.branch.deleteMany({ where: { id: { in: [branchA.id, branchB.id] } } });
+  await prisma.$disconnect();
+});
+
+describe('reports.repository — getFinancialSummary', () => {
+  it('scopes totals to the requested branch and never leaks other branches in', async () => {
+    const rowsA = await reports.getFinancialSummary(dateFrom, dateTo, branchA.id);
+    expect(rowsA).toHaveLength(2); // one branch row + one grand-total row, both scoped to branchA by the filter
+    const branchRow = rowsA.find((r) => r.branchId === branchA.id);
+    expect(branchRow).toBeDefined();
+    expect(branchRow?.totalOverdue).toBe('80000'); // 300 + 500 = 800.00 TRY = 80000 kuruş
+    expect(branchRow?.totalCollectedInPeriod).toBe('40000'); // 250 + 150 = 400.00 TRY
+    expect(branchRow?.activeFileCount).toBe(1);
+  });
+
+  it('computes independent totals for a different branch', async () => {
+    const rowsB = await reports.getFinancialSummary(dateFrom, dateTo, branchB.id);
+    const branchRow = rowsB.find((r) => r.branchId === branchB.id);
+    expect(branchRow?.totalOverdue).toBe('20000'); // 200.00 TRY
+    expect(branchRow?.totalCollectedInPeriod).toBe('50000'); // 500.00 TRY
+  });
+});
+
+describe('reports.repository — getCollectionReport', () => {
+  it('groups by branch, staff, method and an overall total via GROUPING SETS', async () => {
+    const rows = await reports.getCollectionReport(dateFrom, dateTo, 'DAY', { branchId: branchA.id });
+
+    const total = rows.find((r) => r.dimension === 'TOTAL');
+    expect(total?.totalAmount).toBe('40000'); // 400.00 TRY
+
+    const branchRow = rows.find((r) => r.dimension === 'BRANCH' && r.branchId === branchA.id);
+    expect(branchRow?.totalAmount).toBe('40000');
+
+    const staffRow = rows.find((r) => r.dimension === 'STAFF' && r.staffId === userA.id);
+    expect(staffRow?.totalAmount).toBe('40000');
+
+    const cashRow = rows.find((r) => r.dimension === 'METHOD' && r.method === 'CASH');
+    const transferRow = rows.find((r) => r.dimension === 'METHOD' && r.method === 'TRANSFER');
+    expect(cashRow?.totalAmount).toBe('25000');
+    expect(transferRow?.totalAmount).toBe('15000');
+  });
+
+  it('filters by method and returns only that method’s dimension rows for the requested branch', async () => {
+    const rows = await reports.getCollectionReport(dateFrom, dateTo, 'DAY', { branchId: branchA.id, method: 'CASH' });
+    const total = rows.find((r) => r.dimension === 'TOTAL');
+    expect(total?.totalAmount).toBe('25000');
+    expect(rows.some((r) => r.dimension === 'METHOD' && r.method === 'TRANSFER')).toBe(false);
+  });
+});
+
+describe('reports.repository — getAgingReport / getAgingDrillThrough', () => {
+  it('buckets overdue installments per branch and includes a branch subtotal row', async () => {
+    const rows = await reports.getAgingReport(branchA.id);
+
+    const early = rows.find((r) => r.bucket === 'EARLY');
+    const serious = rows.find((r) => r.bucket === 'SERIOUS');
+    const subtotal = rows.find((r) => r.bucket === null);
+
+    expect(early?.totalOverdueAmount).toBe('30000'); // 300.00 TRY
+    expect(serious?.totalOverdueAmount).toBe('50000'); // 700 - 200 = 500.00 TRY
+    expect(subtotal?.totalOverdueAmount).toBe('80000'); // 300 + 500
+    expect(subtotal?.installmentCount).toBe(2);
+  });
+
+  it('buckets a different branch into CRITICAL independently', async () => {
+    const rows = await reports.getAgingReport(branchB.id);
+    const critical = rows.find((r) => r.bucket === 'CRITICAL');
+    expect(critical?.totalOverdueAmount).toBe('20000'); // 200.00 TRY
+  });
+
+  it('drills through a bucket to the exact installment behind it', async () => {
+    const rows = await reports.getAgingDrillThrough('EARLY', branchA.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.installmentId).toBe(installmentA2Id);
+    expect(rows[0]?.customerName).toBe('Customer A');
+    expect(rows[0]?.overdueAmount).toBe('30000');
+    expect(rows[0]?.daysOverdue).toBe(5);
+  });
+});
+
+describe('reports.repository — getCashFlowProjection', () => {
+  it('places already-overdue and near-term amounts in the 0-30 bucket for branch A', async () => {
+    const rows = await reports.getCashFlowProjection(branchA.id);
+    const branchRow = rows.find((r) => r.branchId === branchA.id);
+    // 300 (overdue) + 500 (overdue remaining) + 400 (due in 20d) = 1200.00 TRY
+    expect(branchRow?.due0To30).toBe('120000');
+    expect(branchRow?.due31To60).toBe('0');
+  });
+
+  it('places a 45-day-out amount in the 31-60 bucket for branch B', async () => {
+    const rows = await reports.getCashFlowProjection(branchB.id);
+    const branchRow = rows.find((r) => r.branchId === branchB.id);
+    expect(branchRow?.due0To30).toBe('20000'); // the 65-day-overdue 200.00
+    expect(branchRow?.due31To60).toBe('60000'); // the 45-day-out 600.00
+  });
+});
+
+describe('reports.repository — getStaffPerformance', () => {
+  it('computes collected/due independently per staff member', async () => {
+    const rows = await reports.getStaffPerformance(dateFrom, dateTo, branchA.id);
+    const rowA = rows.find((r) => r.staffId === userA.id);
+    expect(rowA?.dueAmount).toBe('240000'); // 1000+300+700+400 = 2400.00 TRY
+    expect(rowA?.collectedAmount).toBe('40000'); // 400.00 TRY
+    expect(rowA?.kpi).toBeCloseTo(400 / 2400, 10);
+  });
+
+  it('gives a clean round KPI for staff B (500/800 = 0.625)', async () => {
+    const rows = await reports.getStaffPerformance(dateFrom, dateTo, branchB.id);
+    const rowB = rows.find((r) => r.staffId === userB.id);
+    expect(rowB?.dueAmount).toBe('80000'); // 200+600 = 800.00 TRY
+    expect(rowB?.collectedAmount).toBe('50000'); // 500.00 TRY
+    expect(rowB?.kpi).toBe(0.625);
+  });
+});
+
+describe('reports.repository — getDashboardKpis', () => {
+  it('scopes every indicator to branch A only', async () => {
+    const kpis = await reports.getDashboardKpis(dateFrom, dateTo, { branchId: branchA.id });
+    expect(kpis.totalFileCount).toBe(1);
+    expect(kpis.activeFileCount).toBe(1);
+    expect(kpis.overdueFileCount).toBe(1);
+    expect(kpis.totalOutstandingBalance).toBe('120000'); // (1000-1000)+(300-0)+(700-200)+(400-0) = 1200.00 TRY
+    expect(kpis.totalOverdueAmount).toBe('80000');
+    expect(kpis.totalCollectedInPeriod).toBe('40000');
+    expect(kpis.totalCollectedToday).toBe('0'); // fixture collections are backdated, never "today"
+  });
+
+  it('scopes every indicator to branch B independently', async () => {
+    const kpis = await reports.getDashboardKpis(dateFrom, dateTo, { branchId: branchB.id });
+    expect(kpis.totalFileCount).toBe(1);
+    expect(kpis.overdueFileCount).toBe(1);
+    expect(kpis.totalOutstandingBalance).toBe('80000'); // (200-0)+(600-0) = 800.00 TRY
+    expect(kpis.totalOverdueAmount).toBe('20000');
+    expect(kpis.totalCollectedInPeriod).toBe('50000');
+  });
+
+  it('filters by staffId down to that one file', async () => {
+    const kpis = await reports.getDashboardKpis(dateFrom, dateTo, { branchId: branchA.id, staffId: userA.id });
+    expect(kpis.totalFileCount).toBe(1);
+    const noneForOtherStaff = await reports.getDashboardKpis(dateFrom, dateTo, { branchId: branchA.id, staffId: userB.id });
+    expect(noneForOtherStaff.totalFileCount).toBe(0);
+  });
+});

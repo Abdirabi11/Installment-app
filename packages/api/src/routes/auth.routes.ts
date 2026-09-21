@@ -1,0 +1,27 @@
+import { loginSchema, loginTotpSchema, stepUpSchema } from '@alacak-takip/shared';
+import { Router, type Router as RouterType } from 'express';
+
+import { login, loginTotp, logout, refresh, stepUp } from '../handlers/auth.handlers.js';
+import { authMiddleware } from '../middlewares/auth.middleware.js';
+import { authAccountRateLimiter, authIpRateLimiter, authUserRateLimiter } from '../middlewares/rateLimit.middleware.js';
+import { validate } from '../middlewares/validate.middleware.js';
+
+export const authRouter: RouterType = Router();
+
+// §6.4: "Login / refresh / 2FA — 5 per 15 min per IP + per account". Both
+// limiters must pass; login/totp key on the challenge, not an email, so it
+// relies on the IP limiter plus the account limiter already consumed at
+// /auth/login.
+// Express 5 forwards a rejected async handler's error to next() automatically.
+authRouter.post('/auth/login', authIpRateLimiter, authAccountRateLimiter, validate({ body: loginSchema }), login);
+authRouter.post('/auth/login/totp', authIpRateLimiter, validate({ body: loginTotpSchema }), loginTotp);
+authRouter.post('/auth/refresh', authIpRateLimiter, refresh);
+authRouter.post('/auth/logout', authIpRateLimiter, logout);
+authRouter.post(
+  '/auth/step-up',
+  authIpRateLimiter,
+  authMiddleware,
+  authUserRateLimiter,
+  validate({ body: stepUpSchema }),
+  stepUp,
+);

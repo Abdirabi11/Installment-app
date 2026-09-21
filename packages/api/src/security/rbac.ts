@@ -1,0 +1,143 @@
+import { Permission, Role } from '@prisma/client';
+
+// The exact operation matrix from ARCHITECTURE.md §13.2. "own"/"branch" scope
+// rows (e.g. View file) are data-scope concerns enforced in the repository
+// layer per §13.1 — scopeFilter(ctx) — not here; this module only encodes
+// role eligibility, the specific Permission grant, and the PERM+2FA step-up
+// requirement.
+export type OperationRule = {
+  roles: readonly Role[];
+  permission?: Permission;
+  requireStepUp?: boolean;
+};
+
+export const OPERATIONS = {
+  VIEW_FILE: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+  },
+  // §13.2 has no explicit "View statement" row — same viewing tier as
+  // View file, since a statement is just that file/customer's ledger.
+  VIEW_STATEMENT: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+  },
+  // §13.2 has no explicit "Create file" row. Treated as the same tier as
+  // Post collection — a routine front-line operation, not a privileged one.
+  CREATE_FILE: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+  },
+  // Plan preview/generation and activation are gated at the same tier as
+  // file creation — activation's real protection is the INV-1 math check
+  // in plan.service.ts, not an extra permission.
+  MANAGE_PLAN: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+  },
+  POST_COLLECTION: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+  },
+  // §13.2 has no explicit "Apply advance" row either — same tier as
+  // Post collection, which it's a variant of (a stored-credit payment
+  // rather than a fresh cash one).
+  APPLY_ADVANCE: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+  },
+  ADD_INTERACTION: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+  },
+  REQUEST_RESTRUCTURE: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.GENERAL_MANAGER],
+  },
+  APPROVE_RESTRUCTURE: {
+    roles: [Role.GENERAL_MANAGER],
+    permission: Permission.RESTRUCTURE_APPROVE,
+    requireStepUp: true,
+  },
+  CANCEL_COLLECTION: {
+    roles: [Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+    permission: Permission.COLLECTION_CANCEL,
+    requireStepUp: true,
+  },
+  ISSUE_REFUND: {
+    roles: [Role.ACCOUNTING, Role.GENERAL_MANAGER],
+    permission: Permission.REFUND_ISSUE,
+    requireStepUp: true,
+  },
+  REDUCE_DEBT: {
+    roles: [Role.GENERAL_MANAGER],
+    permission: Permission.DEBT_REDUCE,
+    requireStepUp: true,
+  },
+  WRITE_OFF_DEBT: {
+    roles: [Role.GENERAL_MANAGER],
+    permission: Permission.DEBT_WRITE_OFF,
+    requireStepUp: true,
+  },
+  CHANGE_DUE_DATE: {
+    roles: [Role.BRANCH_MANAGER, Role.GENERAL_MANAGER],
+    permission: Permission.DUE_DATE_CHANGE,
+  },
+  TRANSFER_TO_LEGAL: {
+    roles: [Role.GENERAL_MANAGER],
+    permission: Permission.LEGAL_TRANSFER,
+    requireStepUp: true,
+  },
+  CLOSE_FILE: {
+    roles: [Role.BRANCH_MANAGER, Role.GENERAL_MANAGER],
+    permission: Permission.FILE_CLOSE,
+  },
+  MANAGE_USERS: {
+    roles: [Role.SYSTEM_ADMIN],
+  },
+  // §13.2 has no explicit dashboard/reports row. Treated as the same viewing
+  // tier as View file / View statement — reports surface the same data
+  // those already expose, just aggregated.
+  VIEW_DASHBOARD: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+  },
+  VIEW_REPORTS: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+  },
+  // Exporting is the same data as VIEW_REPORTS, just generated as a file —
+  // gated at the same tier; §12.2/§16's 10-per-hour reportRateLimiter is the
+  // actual throttle on abuse, not a narrower role set.
+  EXPORT_REPORT: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+  },
+} as const satisfies Record<string, OperationRule>;
+
+export type OperationKey = keyof typeof OPERATIONS;
+
+// Step-up auth: privileged operations require TOTP re-entry within the last
+// 5 minutes, tracked per session — §6.1.
+export const STEP_UP_WINDOW_MS = 5 * 60 * 1000;
+
+export type RbacDecisionInput = {
+  role: Role;
+  hasPermission: boolean;
+  stepUpAt: Date | null;
+};
+
+export type RbacDenialReason = 'ROLE_NOT_ELIGIBLE' | 'PERMISSION_MISSING' | 'STEP_UP_REQUIRED';
+
+export type RbacDecision = { allowed: true } | { allowed: false; reason: RbacDenialReason };
+
+// Pure — no I/O, no Date.now() default — so the full §13.2 matrix is testable
+// without a database or an Express request.
+export const evaluateRbac = (operation: OperationKey, input: RbacDecisionInput, now: Date): RbacDecision => {
+  const rule: OperationRule = OPERATIONS[operation];
+
+  if (!rule.roles.includes(input.role)) {
+    return { allowed: false, reason: 'ROLE_NOT_ELIGIBLE' };
+  }
+
+  if (rule.permission && !input.hasPermission) {
+    return { allowed: false, reason: 'PERMISSION_MISSING' };
+  }
+
+  if (rule.requireStepUp) {
+    if (!input.stepUpAt || now.getTime() - input.stepUpAt.getTime() > STEP_UP_WINDOW_MS) {
+      return { allowed: false, reason: 'STEP_UP_REQUIRED' };
+    }
+  }
+
+  return { allowed: true };
+};

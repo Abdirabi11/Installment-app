@@ -1,0 +1,71 @@
+import type { LocalDateInput, PaymentMethodInput } from '@alacak-takip/shared';
+
+// allocationModeSchema/remainderDispositionSchema (packages/shared) with
+// their MANUAL split amounts and everything else already a plain
+// string/uuid — no bigint fields to re-type here, unlike CreateFileRequest.
+export type AllocationModeRequest =
+  | { kind: 'AUTO' }
+  | { kind: 'TARGETED'; installmentId: string }
+  | { kind: 'MANUAL'; splits: Array<{ installmentId: string; amount: string }> };
+
+export type RemainderDispositionRequest = { kind: 'ADVANCE' } | { kind: 'REFUND' } | { kind: 'OFFSET'; targetFileId: string };
+
+export type PostCollectionRequest = {
+  amount: string;
+  paidAt: LocalDateInput;
+  method: PaymentMethodInput;
+  accountId?: string;
+  description?: string;
+  mode: AllocationModeRequest;
+  remainderDisposition?: RemainderDispositionRequest;
+  targetedAcknowledged?: boolean;
+};
+
+// Mirrors packages/api/src/services/collection.service.ts's CollectionDto.
+export type CollectionDto = {
+  id: string;
+  receiptNo: string;
+  fileId: string;
+  customerId: string;
+  amount: string;
+  currency: string;
+  paidAt: string;
+  method: PaymentMethodInput;
+  isDownPayment: boolean;
+  cancelledAt: string | null;
+  replacesId: string | null;
+  allocations: Array<{ installmentId: string; amount: string }>;
+  remainder: string;
+  warnings: Array<{ code: string; message: string }>;
+};
+
+export type CancelCollectionResult = { collectionId: string; cancelledAt: string };
+
+// Mirrors packages/api/src/services/collection.service.ts's
+// CollectionListItem — a leaner shape than CollectionDto above (no
+// allocations/remainder/warnings, which are transient results of the
+// allocation computed at post time, not stored columns).
+export type CollectionListItem = {
+  id: string;
+  receiptNo: string;
+  fileId: string;
+  customerId: string;
+  amount: string;
+  currency: string;
+  paidAt: string;
+  method: PaymentMethodInput;
+  isDownPayment: boolean;
+  description: string | null;
+  cancelledAt: string | null;
+  replacesId: string | null;
+};
+
+export type CollectionSearchResult = { items: CollectionListItem[]; total: number; page: number; pageSize: number };
+
+export type CollectionSearchParams = {
+  fileId?: string;
+  customerId?: string;
+  cancelled?: boolean;
+  page?: number;
+  pageSize?: number;
+};

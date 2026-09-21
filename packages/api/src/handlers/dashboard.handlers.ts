@@ -1,0 +1,19 @@
+import type { DashboardFilterInput } from '@alacak-takip/shared';
+import type { Request, Response } from 'express';
+
+import { UnauthorizedError } from '../security/errors.js';
+import { getDashboard } from '../services/dashboard.service.js';
+
+const requireAuth = (req: Request) => {
+  if (!req.auth) {
+    throw new UnauthorizedError('Authentication required');
+  }
+  return req.auth;
+};
+
+export const getDashboardHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const query = req.query as unknown as DashboardFilterInput;
+  const kpis = await getDashboard(auth, query, new Date());
+  res.status(200).json(kpis);
+};
