@@ -8,8 +8,9 @@ import { ReportTable } from './_components/report-table';
 import type { ToastItem } from '../_components/toast';
 import { ToastStack } from '../_components/toast';
 import { getApiErrorMessage } from '@/lib/errors';
+import { useKeyedIdempotency } from '@/lib/idempotency';
 import { getReport, requestExport } from '@/lib/report-api';
-import type { ExportReadyPayload, ReportFilters } from '@/lib/report-types';
+import type { ExportReadyPayload, ReportFilters, RequestExportInput } from '@/lib/report-types';
 import { useExportReadyNotifications } from '@/lib/socket';
 import { useAuthStore } from '@/store/auth.store';
 
@@ -84,8 +85,15 @@ export default function ReportsPage() {
   }, []);
   useExportReadyNotifications(onExportReady);
 
+  // A key per distinct export request while it is in flight: a double-click
+  // on the same export queues one job, not two (INV-13).
+  const { keyFor, release } = useKeyedIdempotency();
+
   const exportMutation = useMutation({
-    mutationFn: requestExport,
+    mutationFn: (input: RequestExportInput) => requestExport(input, keyFor(JSON.stringify(input))),
+    onSettled: (_data, _error, input) => {
+      release(JSON.stringify(input));
+    },
     onSuccess: () => {
       setToasts((prev) => [
         ...prev,

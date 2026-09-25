@@ -154,6 +154,9 @@ INV-11	Customer and receivable file are distinct entities	Separate tables	§41
 INV-12	A file in legal follow-up still accepts collections	legalStatus orthogonal to status	§41
 INV-13	Every write endpoint is idempotent under retry	Idempotency-Key + unique constraint	new
 INV-14	Cached balances always reconcile to the ledger	Nightly reconciliation job + alert	new
+
+INV-13 mechanics: the Idempotency-Key is claimed (IN_PROGRESS row, primary key on the key) before the handler runs, so of two concurrent duplicates exactly one executes; the other gets 409 IDEMPOTENCY_REQUEST_IN_PROGRESS with Retry-After, and later retries get the stored response replayed. A 2xx response is stored before it is sent; any other outcome releases the claim so the action can be retried. Request hashes are HMACs (bodies carry national IDs); responses carrying secrets are stored encrypted. Every POST/PUT/PATCH/DELETE route carries the middleware except a short, reasoned list of auth-flow routes — enforced by a test that walks the router. Records expire after 24 h and are purged by idempotency-gc (03:00). Residual gap: the business commit and the response store are not one transaction; if the process dies between them, a retry after the 2-minute claim lease can re-run the action — Collection's unique idempotencyKey column is the DB backstop for money.
+
 4.1 Money
 numeric(18,2) in Postgres, bigint minor units (kuruş) in application code. Never float, never JS number. Every amount is paired with a currency; no bare amounts exist anywhere in the codebase.
 
@@ -183,7 +186,7 @@ Balances are derived by aggregation, never stored as mutable truth. Installment.
 The spec calls this a financial system; it is treated as one.
 
 6.1 Authentication
-Passwords: Argon2id, m=65536, t=3, p=4. Never bcrypt, never a bare hash.
+Passwords: Argon2id, m=65536, t=3, p=4. Never bcrypt, never a bare hash. Minimum 12 characters; must differ from the current one and not contain the email name. Accounts created by an administrator start on a one-time temporary password (User.mustChangePassword): every route but POST /auth/password, and the socket, refuse them until it is replaced. A password change ends every other session of the user. Deactivation (isActive = false, SYSTEM_ADMIN) is instant and total — sessions revoked, sockets cut, login refused — and reversible; nothing is deleted.
 Tokens: short-lived JWT access token (15 min, RS256) + opaque refresh token stored hashed in Postgres with rotation and reuse detection. A reused refresh token revokes the entire family and alerts.
 Transport: refresh token in an httpOnly; Secure; SameSite=Strict cookie scoped to .domain.com. Access token in memory on the client only — never localStorage.
 2FA: TOTP mandatory for ACCOUNTING, GENERAL_MANAGER, SYSTEM_ADMIN. Recovery codes hashed, single-use.

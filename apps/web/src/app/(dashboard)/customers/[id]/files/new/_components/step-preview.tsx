@@ -11,6 +11,7 @@ import type { PlanStepValues } from './step-plan-config';
 import { createFile, type CreateFileRequest } from '@/lib/file-api';
 import type { ReceivableFileItem } from '@/lib/file-types';
 import { getApiErrorMessage } from '@/lib/errors';
+import { newIdempotencyKey } from '@/lib/idempotency';
 import { dateInputToLocalDate, formatLocalDate } from '@/lib/local-date';
 import { formatMinorUnits } from '@/lib/money-format';
 import { parseMajorAmountToMinorUnits } from '@/lib/money-input';
@@ -73,6 +74,11 @@ export function StepPreview({ customerId, fileValues, planValues, onBack }: Step
   const inv1Satisfied = scheduleResult.ok && downPayment + installmentTotal === totalAmount;
   const needsDownPaymentMethod = downPayment > 0n;
 
+  // One key per wizard step for this wizard's lifetime (INV-13): retrying
+  // "Activate" after a network failure re-sends each step with the same key,
+  // so the server replays rather than creating a second file or plan.
+  const [idempotencyKeys] = useState(() => ({ file: newIdempotencyKey(), plan: newIdempotencyKey(), activate: newIdempotencyKey() }));
+
   const activationMutation = useMutation({
     mutationFn: async () => {
       let file = createdFile;
@@ -87,7 +93,7 @@ export function StepPreview({ customerId, fileValues, planValues, onBack }: Step
           ...(fileValues.description ? { description: fileValues.description } : {}),
           ...(fileValues.assignedUserId ? { assignedUserId: fileValues.assignedUserId } : {}),
         };
-        file = await createFile(request);
+        file = await createFile(request, idempotencyKeys.file);
         setCreatedFile(file);
       }
 
@@ -108,13 +114,18 @@ export function StepPreview({ customerId, fileValues, planValues, onBack }: Step
           ...(planValues.fixedDueDay ? { fixedDueDay: Number(planValues.fixedDueDay) } : {}),
           ...(customLines ? { customLines } : {}),
         };
-        plan = await createPlan(file.id, request);
+        plan = await createPlan(file.id, request, idempotencyKeys.plan);
         setCreatedPlan(plan);
       }
 
-      return activatePlan(file.id, plan.id, {
-        ...(downPaymentMethod ? { downPaymentMethod } : {}),
-      });
+      return activatePlan(
+        file.id,
+        plan.id,
+        {
+          ...(downPaymentMethod ? { downPaymentMethod } : {}),
+        },
+        idempotencyKeys.activate,
+      );
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['files', { customerId }] });

@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { EnrollForm } from './_components/enroll-form';
 import { LoginForm } from './_components/login-form';
 import { TotpForm } from './_components/totp-form';
+import { useAuthStore } from '@/store/auth.store';
 
 type Step = { kind: 'CREDENTIALS' } | { kind: 'TOTP'; mfaToken: string } | { kind: 'ENROLL'; enrollmentToken: string };
 
@@ -14,7 +15,7 @@ export default function LoginPage() {
   const [step, setStep] = useState<Step>({ kind: 'CREDENTIALS' });
 
   const handleAuthenticated = (): void => {
-    router.push('/');
+    router.push(useAuthStore.getState().user?.mustChangePassword ? '/change-password' : '/');
   };
 
   return (

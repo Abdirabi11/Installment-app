@@ -384,12 +384,12 @@ describe('§13.1 scope — plans', () => {
       count: 2,
       intervalType: 'MONTHLY',
       firstDueDate: today,
-    });
+    }, true);
     expectOutOfScope(res);
   });
 
   it('agent in branch A cannot activate a branch B plan; the plan stays DRAFT', async () => {
-    const res = await api(agentA, 'POST', `/files/${draftFileB.fileId}/plans/${draftFileB.planId}/activate`, {});
+    const res = await api(agentA, 'POST', `/files/${draftFileB.fileId}/plans/${draftFileB.planId}/activate`, {}, true);
     expectOutOfScope(res);
     const plan = await prisma.installmentPlan.findUniqueOrThrow({ where: { id: draftFileB.planId } });
     expect(plan.status).toBe('DRAFT');
@@ -440,8 +440,8 @@ describe('§13.1 scope — statements', () => {
 describe('§13.1 scope — documents', () => {
   it('agent in branch A cannot get an upload URL for a branch B file or customer', async () => {
     const base = { type: 'ID_CARD', fileName: 'id.pdf', mimeType: 'application/pdf' };
-    expectOutOfScope(await api(agentA, 'POST', '/documents/upload-url', { ...base, fileId: fileB.fileId }));
-    expectOutOfScope(await api(agentA, 'POST', '/documents/upload-url', { ...base, customerId: customerB.id }));
+    expectOutOfScope(await api(agentA, 'POST', '/documents/upload-url', { ...base, fileId: fileB.fileId }, true));
+    expectOutOfScope(await api(agentA, 'POST', '/documents/upload-url', { ...base, customerId: customerB.id }, true));
   });
 
   it('agent in branch A cannot register a document against a branch B customer', async () => {
@@ -455,7 +455,7 @@ describe('§13.1 scope — documents', () => {
       sizeBytes: 1,
       mimeType: 'application/pdf',
       sha256: '0'.repeat(64),
-    });
+    }, true);
     expectOutOfScope(res);
   });
 
@@ -469,7 +469,7 @@ describe('§13.1 scope — documents', () => {
       sizeBytes: 1,
       mimeType: 'application/pdf',
       sha256: '0'.repeat(64),
-    });
+    }, true);
     expect(res.status, JSON.stringify(res.body)).toBe(422);
     expect(res.body.error?.code).toBe('DOCUMENT_STORAGE_KEY_MISMATCH');
   });

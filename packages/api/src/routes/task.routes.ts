@@ -3,6 +3,7 @@ import { Router, type Router as RouterType } from 'express';
 
 import { createTaskHandler, searchTasksHandler, updateTaskHandler } from '../handlers/task.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
+import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
 import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
@@ -26,6 +27,7 @@ taskRouter.post(
   authMiddleware,
   globalApiRateLimiter,
   rbacMiddleware('ADD_INTERACTION'),
+  idempotencyMiddleware,
   validate({ body: createTaskSchema }),
   createTaskHandler,
 );
@@ -35,6 +37,8 @@ taskRouter.patch(
   authMiddleware,
   globalApiRateLimiter,
   rbacMiddleware('ADD_INTERACTION'),
-  validate({ params: idParamSchema, body: updateTaskSchema }),
+  validate({ params: idParamSchema }),
+  idempotencyMiddleware,
+  validate({ body: updateTaskSchema }),
   updateTaskHandler,
 );

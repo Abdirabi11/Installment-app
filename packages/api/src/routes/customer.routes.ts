@@ -8,6 +8,7 @@ import {
   updateCustomerHandler,
 } from '../handlers/customer.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
+import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
 
@@ -19,6 +20,7 @@ customerRouter.post(
   '/customers',
   authMiddleware,
   globalApiRateLimiter,
+  idempotencyMiddleware,
   validate({ body: createCustomerSchema }),
   createCustomerHandler,
 );
@@ -40,6 +42,8 @@ customerRouter.patch(
   '/customers/:id',
   authMiddleware,
   globalApiRateLimiter,
-  validate({ params: idParamSchema, body: updateCustomerSchema }),
+  validate({ params: idParamSchema }),
+  idempotencyMiddleware,
+  validate({ body: updateCustomerSchema }),
   updateCustomerHandler,
 );

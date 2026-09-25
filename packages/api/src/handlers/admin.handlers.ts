@@ -14,10 +14,12 @@ import { getTraceContext } from '../middlewares/traceContext.js';
 import { UnauthorizedError } from '../security/errors.js';
 import {
   createUser,
+  deactivateUser,
   grantPermission,
   listActiveSessions,
   listBranches,
   listUsers,
+  reactivateUser,
   resetTotp,
   revokePermission,
   terminateSessions,
@@ -99,4 +101,18 @@ export const resetTotpHandler = async (req: Request, res: Response): Promise<voi
   const { userId } = req.params as unknown as UserIdParamInput;
   const { reason } = req.body as AdminReasonInput;
   res.status(200).json(await resetTotp(auth, userId, reason, new Date(), getTraceContext(), requestMeta(req)));
+};
+
+export const deactivateUserHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const { userId } = req.params as unknown as UserIdParamInput;
+  const { reason } = req.body as AdminReasonInput;
+  res.status(200).json(await deactivateUser(auth, userId, reason, new Date(), getTraceContext(), requestMeta(req)));
+};
+
+export const reactivateUserHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const { userId } = req.params as unknown as UserIdParamInput;
+  const { reason } = req.body as AdminReasonInput;
+  res.status(200).json(await reactivateUser(auth, userId, reason, getTraceContext(), requestMeta(req)));
 };

@@ -3,6 +3,7 @@ import { Router, type Router as RouterType } from 'express';
 
 import { createPromiseHandler, searchPromisesHandler, updatePromiseHandler } from '../handlers/promise.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
+import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
 import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
@@ -25,6 +26,7 @@ promiseRouter.post(
   authMiddleware,
   globalApiRateLimiter,
   rbacMiddleware('ADD_INTERACTION'),
+  idempotencyMiddleware,
   validate({ body: createPromiseSchema }),
   createPromiseHandler,
 );
@@ -34,6 +36,8 @@ promiseRouter.patch(
   authMiddleware,
   globalApiRateLimiter,
   rbacMiddleware('ADD_INTERACTION'),
-  validate({ params: idParamSchema, body: updatePromiseSchema }),
+  validate({ params: idParamSchema }),
+  idempotencyMiddleware,
+  validate({ body: updatePromiseSchema }),
   updatePromiseHandler,
 );

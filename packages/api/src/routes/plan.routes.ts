@@ -3,6 +3,7 @@ import { Router, type Router as RouterType } from 'express';
 
 import { activatePlanHandler, createPlanHandler, getActivePlanHandler } from '../handlers/plan.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
+import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
 import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
@@ -24,7 +25,9 @@ planRouter.post(
   authMiddleware,
   globalApiRateLimiter,
   rbacMiddleware('MANAGE_PLAN'),
-  validate({ params: fileIdParamSchema, body: createPlanSchema }),
+  validate({ params: fileIdParamSchema }),
+  idempotencyMiddleware,
+  validate({ body: createPlanSchema }),
   createPlanHandler,
 );
 
@@ -33,6 +36,8 @@ planRouter.post(
   authMiddleware,
   globalApiRateLimiter,
   rbacMiddleware('MANAGE_PLAN'),
-  validate({ params: filePlanIdParamSchema, body: activatePlanSchema }),
+  validate({ params: filePlanIdParamSchema }),
+  idempotencyMiddleware,
+  validate({ body: activatePlanSchema }),
   activatePlanHandler,
 );

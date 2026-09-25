@@ -1,4 +1,5 @@
 import { apiClient } from './api-client';
+import { idempotencyHeaders } from './idempotency';
 import type { ActivatePlanRequest, CreatePlanRequest, Plan } from './plan-types';
 
 export const getActivePlan = async (fileId: string): Promise<Plan> => {
@@ -6,12 +7,17 @@ export const getActivePlan = async (fileId: string): Promise<Plan> => {
   return response.data;
 };
 
-export const createPlan = async (fileId: string, input: CreatePlanRequest): Promise<Plan> => {
-  const response = await apiClient.post<Plan>(`/files/${fileId}/plans`, input);
+export const createPlan = async (fileId: string, input: CreatePlanRequest, idempotencyKey: string): Promise<Plan> => {
+  const response = await apiClient.post<Plan>(`/files/${fileId}/plans`, input, idempotencyHeaders(idempotencyKey));
   return response.data;
 };
 
-export const activatePlan = async (fileId: string, planId: string, input: ActivatePlanRequest): Promise<Plan> => {
-  const response = await apiClient.post<Plan>(`/files/${fileId}/plans/${planId}/activate`, input);
+export const activatePlan = async (
+  fileId: string,
+  planId: string,
+  input: ActivatePlanRequest,
+  idempotencyKey: string,
+): Promise<Plan> => {
+  const response = await apiClient.post<Plan>(`/files/${fileId}/plans/${planId}/activate`, input, idempotencyHeaders(idempotencyKey));
   return response.data;
 };

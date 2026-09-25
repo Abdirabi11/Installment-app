@@ -12,6 +12,9 @@ export type AuthUser = {
   fullName: string;
   role: Role;
   branchId: string | null;
+  // Still on an administrator-issued temporary password: the API refuses
+  // everything except POST /auth/password until it is changed.
+  mustChangePassword: boolean;
 };
 
 export type AuthSuccessResponse = {

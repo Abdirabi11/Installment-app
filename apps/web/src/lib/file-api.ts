@@ -1,6 +1,7 @@
 import type { CreateFileInput } from '@alacak-takip/shared';
 
 import { apiClient } from './api-client';
+import { idempotencyHeaders } from './idempotency';
 import type { FileSearchParams, FileSearchResult, ReceivableFileItem } from './file-types';
 
 export const searchFiles = async (params: FileSearchParams): Promise<FileSearchResult> => {
@@ -32,7 +33,7 @@ export type CreateFileRequest = Omit<CreateFileInput, 'totalAmount' | 'downPayme
   downPayment?: string;
 };
 
-export const createFile = async (input: CreateFileRequest): Promise<ReceivableFileItem> => {
-  const response = await apiClient.post<ReceivableFileItem>('/files', input);
+export const createFile = async (input: CreateFileRequest, idempotencyKey: string): Promise<ReceivableFileItem> => {
+  const response = await apiClient.post<ReceivableFileItem>('/files', input, idempotencyHeaders(idempotencyKey));
   return response.data;
 };

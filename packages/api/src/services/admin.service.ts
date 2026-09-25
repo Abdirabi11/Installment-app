@@ -31,6 +31,7 @@ export type AdminUserDto = {
   role: Role;
   branchId: string | null;
   isActive: boolean;
+  mustChangePassword: boolean;
   totpEnabled: boolean;
   lastLoginAt: Date | null;
   createdAt: Date;
@@ -44,6 +45,7 @@ const userDtoSelect = {
   role: true,
   branchId: true,
   isActive: true,
+  mustChangePassword: true,
   totpEnabled: true,
   lastLoginAt: true,
   createdAt: true,
@@ -121,7 +123,9 @@ export const createUser = async (
     }
 
     const created = await tx.user.create({
-      data: { email: input.email, fullName: input.fullName, role: input.role, branchId, passwordHash },
+      // mustChangePassword: the administrator has seen this password; the
+      // account can do nothing but replace it until the user has.
+      data: { email: input.email, fullName: input.fullName, role: input.role, branchId, passwordHash, mustChangePassword: true },
       select: userDtoSelect,
     });
 
@@ -361,3 +365,80 @@ export const resetTotp = async (
   disconnectUser(targetUserId);
   return result;
 };
+
+// ── Deactivation ───────────────────────────────────────────────────────────
+
+// Offboarding / suspected compromise. The account can no longer sign in
+// (login checks isActive), and every existing token dies on its next request
+// (assertSessionAlive checks isActive) — its sessions are also revoked here
+// explicitly, and open sockets cut, so nothing depends on that check alone.
+// Data, permissions and history stay: deactivation is reversible and nothing
+// is deleted.
+export const deactivateUser = async (
+  actor: AuthContext,
+  targetUserId: string,
+  reason: string,
+  now: Date,
+  trace: TraceContext | undefined,
+  meta: Meta,
+): Promise<{ user: AdminUserDto; sessionsRevoked: number }> => {
+  // Also what guarantees at least one active SYSTEM_ADMIN always remains: the
+  // actor is one, and cannot be the target.
+  refuseSelf(actor, targetUserId, 'deactivate');
+
+  const result = await prisma.$transaction(async (tx) => {
+    const target = await loadTarget(tx, targetUserId);
+    if (!target.isActive) {
+      throw new DomainError('USER_ALREADY_INACTIVE', 'User is already deactivated');
+    }
+    await tx.user.update({ where: { id: targetUserId }, data: { isActive: false } });
+    const revoked = await tx.session.updateMany({ where: { userId: targetUserId, revokedAt: null }, data: { revokedAt: now } });
+
+    await writeAuditLog(tx, trace, {
+      userId: actor.userId,
+      action: 'user.deactivate',
+      entityType: 'User',
+      entityId: targetUserId,
+      oldValue: { isActive: true },
+      newValue: { isActive: false, sessionsRevoked: revoked.count },
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      note: reason,
+    });
+
+    const user = await tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
+    return { user, sessionsRevoked: revoked.count };
+  });
+
+  disconnectUser(targetUserId);
+  return result;
+};
+
+export const reactivateUser = async (
+  actor: AuthContext,
+  targetUserId: string,
+  reason: string,
+  trace: TraceContext | undefined,
+  meta: Meta,
+): Promise<AdminUserDto> =>
+  prisma.$transaction(async (tx) => {
+    const target = await loadTarget(tx, targetUserId);
+    if (target.isActive) {
+      throw new DomainError('USER_ALREADY_ACTIVE', 'User is already active');
+    }
+    await tx.user.update({ where: { id: targetUserId }, data: { isActive: true } });
+
+    await writeAuditLog(tx, trace, {
+      userId: actor.userId,
+      action: 'user.reactivate',
+      entityType: 'User',
+      entityId: targetUserId,
+      oldValue: { isActive: false },
+      newValue: { isActive: true },
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      note: reason,
+    });
+
+    return tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
+  });

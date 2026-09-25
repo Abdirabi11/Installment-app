@@ -13,6 +13,7 @@ import {
   searchDocumentsHandler,
 } from '../handlers/document.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
+import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
 import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
@@ -36,6 +37,7 @@ documentRouter.post(
   '/documents/upload-url',
   authMiddleware,
   globalApiRateLimiter,
+  idempotencyMiddleware,
   validate({ body: requestUploadUrlSchema }),
   requestUploadUrlHandler,
 );
@@ -44,6 +46,7 @@ documentRouter.post(
   '/documents',
   authMiddleware,
   globalApiRateLimiter,
+  idempotencyMiddleware,
   validate({ body: registerDocumentSchema }),
   registerDocumentHandler,
 );

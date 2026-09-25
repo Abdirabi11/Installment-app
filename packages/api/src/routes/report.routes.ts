@@ -20,6 +20,7 @@ import {
   requestExportHandler,
 } from '../handlers/report.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
+import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter, reportRateLimiter } from '../middlewares/rateLimit.middleware.js';
 import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
@@ -91,6 +92,7 @@ reportRouter.post(
   authMiddleware,
   reportRateLimiter,
   rbacMiddleware('EXPORT_REPORT'),
+  idempotencyMiddleware,
   validate({ body: requestExportSchema }),
   requestExportHandler,
 );

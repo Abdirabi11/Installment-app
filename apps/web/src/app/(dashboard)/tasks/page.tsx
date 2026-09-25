@@ -9,6 +9,7 @@ import { useState } from 'react';
 
 import { Pagination } from '../_components/pagination';
 import { getApiErrorMessage } from '@/lib/errors';
+import { useKeyedIdempotency } from '@/lib/idempotency';
 import { searchTasks, updateTask } from '@/lib/task-api';
 import type { Task } from '@/lib/task-types';
 
@@ -52,10 +53,16 @@ export default function TasksPage() {
     queryFn: () => searchTasks({ ...(status ? { status } : {}), page, pageSize }),
   });
 
+  // A key per task row while its "done" is in flight (INV-13).
+  const { keyFor, release } = useKeyedIdempotency();
+
   const doneMutation = useMutation({
-    mutationFn: (taskId: string) => updateTask(taskId, { status: 'DONE' }),
+    mutationFn: (taskId: string) => updateTask(taskId, { status: 'DONE' }, keyFor(taskId)),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
+    },
+    onSettled: (_data, _error, taskId) => {
+      release(taskId);
     },
   });
 

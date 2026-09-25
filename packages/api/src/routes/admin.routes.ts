@@ -12,18 +12,20 @@ import { Router, type Router as RouterType } from 'express';
 
 import {
   createUserHandler,
+  deactivateUserHandler,
   getAuditLogsHandler,
   grantPermissionHandler,
   listBranchesHandler,
   listSessionsHandler,
   listUsersHandler,
+  reactivateUserHandler,
   resetTotpHandler,
   revokePermissionHandler,
   terminateAllSessionsHandler,
   terminateSessionHandler,
 } from '../handlers/admin.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
-import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
+import { idempotencyMiddleware, idempotent } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter, writeRateLimiter } from '../middlewares/rateLimit.middleware.js';
 import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
@@ -42,42 +44,68 @@ adminRouter.get('/admin/audit-logs', ...admin, validate({ query: securityAuditLo
 
 adminRouter.get('/admin/branches', ...admin, listBranchesHandler);
 adminRouter.get('/admin/users', ...admin, validate({ query: listUsersQuerySchema }), listUsersHandler);
-adminRouter.post('/admin/users', ...adminWrite, validate({ body: createUserSchema }), idempotencyMiddleware, createUserHandler);
+// The response carries the one-time temporary password: cached encrypted.
+adminRouter.post('/admin/users', ...adminWrite, idempotent({ sensitiveResponse: true }), validate({ body: createUserSchema }), createUserHandler);
 
 adminRouter.get('/admin/users/:userId/sessions', ...admin, validate({ params: userIdParamSchema }), listSessionsHandler);
 adminRouter.post(
   '/admin/users/:userId/sessions/revoke',
   ...adminWrite,
-  validate({ params: userIdParamSchema, body: adminReasonSchema }),
+  validate({ params: userIdParamSchema }),
   idempotencyMiddleware,
+  validate({ body: adminReasonSchema }),
   terminateAllSessionsHandler,
 );
 adminRouter.post(
   '/admin/users/:userId/sessions/:sessionId/revoke',
   ...adminWrite,
-  validate({ params: userSessionParamSchema, body: adminReasonSchema }),
+  validate({ params: userSessionParamSchema }),
   idempotencyMiddleware,
+  validate({ body: adminReasonSchema }),
   terminateSessionHandler,
 );
 
 adminRouter.post(
   '/admin/users/:userId/permissions',
   ...adminSecurityWrite,
-  validate({ params: userIdParamSchema, body: grantPermissionSchema }),
+  validate({ params: userIdParamSchema }),
   idempotencyMiddleware,
+  validate({ body: grantPermissionSchema }),
   grantPermissionHandler,
 );
 adminRouter.post(
   '/admin/users/:userId/permissions/:permission/revoke',
   ...adminSecurityWrite,
-  validate({ params: userPermissionParamSchema, body: adminReasonSchema }),
+  validate({ params: userPermissionParamSchema }),
   idempotencyMiddleware,
+  validate({ body: adminReasonSchema }),
   revokePermissionHandler,
 );
 adminRouter.post(
   '/admin/users/:userId/totp/reset',
   ...adminSecurityWrite,
-  validate({ params: userIdParamSchema, body: adminReasonSchema }),
+  validate({ params: userIdParamSchema }),
   idempotencyMiddleware,
+  validate({ body: adminReasonSchema }),
   resetTotpHandler,
+);
+
+// Offboarding: instant, total (sessions revoked, sockets cut, login refused)
+// and reversible. MANAGE_USERS, not the step-up tier: cutting access must be
+// fast in an incident, and it grants nothing.
+adminRouter.post(
+  '/admin/users/:userId/deactivate',
+  ...adminWrite,
+  validate({ params: userIdParamSchema }),
+  idempotencyMiddleware,
+  validate({ body: adminReasonSchema }),
+  deactivateUserHandler,
+);
+adminRouter.post(
+  '/admin/users/:userId/reactivate',
+  ...adminWrite,
+  validate({ params: userIdParamSchema }),
+  idempotencyMiddleware,
+  validate({ body: adminReasonSchema }),
+  reactivateUserHandler,
 );

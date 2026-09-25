@@ -36,8 +36,11 @@ const authenticateSocket = async (socket: Socket): Promise<{ auth: AuthContext; 
   const payload = await verifyAccessToken(token);
   // Same rules as authMiddleware: a live session, and for a mandatory-MFA
   // role, one that passed 2FA.
-  const { familyId } = await assertSessionAlive(payload.sessionId, payload.sub, new Date());
+  const { familyId, mustChangePassword } = await assertSessionAlive(payload.sessionId, payload.sub, new Date());
   assertMfaSatisfied(payload);
+  if (mustChangePassword) {
+    throw new TokenInvalidError('Password change required');
+  }
   return {
     auth: { userId: payload.sub, role: payload.role, branchId: payload.branchId, sessionId: payload.sessionId },
     familyId,

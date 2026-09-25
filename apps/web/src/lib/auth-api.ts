@@ -1,4 +1,4 @@
-import type { LoginEnrollVerifyInput, LoginInput, LoginTotpInput } from '@alacak-takip/shared';
+import type { ChangePasswordInput, LoginEnrollVerifyInput, LoginInput, LoginTotpInput } from '@alacak-takip/shared';
 
 import { apiClient } from './api-client';
 import type { AuthSuccessResponse, EnrollmentCompleteResponse, LoginResponse, TotpEnrollmentStart } from './auth-types';
@@ -38,5 +38,11 @@ export const logout = async (): Promise<void> => {
 // hook that prompts for this and retries the action that needed it.
 export const stepUp = async (code: string): Promise<{ stepUpAt: string }> => {
   const response = await apiClient.post<{ stepUpAt: string }>('/auth/step-up', { code });
+  return response.data;
+};
+
+// Ends every other session of this user; this one continues.
+export const changePassword = async (input: ChangePasswordInput): Promise<{ otherSessionsRevoked: number }> => {
+  const response = await apiClient.post<{ otherSessionsRevoked: number }>('/auth/password', input);
   return response.data;
 };

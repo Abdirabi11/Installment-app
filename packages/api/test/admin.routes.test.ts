@@ -242,6 +242,8 @@ describe('only a SYSTEM_ADMIN can reach user management', () => {
       body: { reason: 'deny test' },
     },
     { name: 'reset 2FA', method: 'POST', path: `/admin/users/${gm.id}/totp/reset`, body: { reason: 'deny test' } },
+    { name: 'deactivate user', method: 'POST', path: `/admin/users/${agent.id}/deactivate`, body: { reason: 'deny test' } },
+    { name: 'reactivate user', method: 'POST', path: `/admin/users/${agent.id}/reactivate`, body: { reason: 'deny test' } },
     { name: 'security audit log', method: 'GET', path: '/admin/audit-logs' },
   ];
 
@@ -267,6 +269,7 @@ describe('only a SYSTEM_ADMIN can reach user management', () => {
       expect(await prisma.userPermission.count({ where: { userId: manager.id } })).toBe(0);
       expect(await prisma.userPermission.count({ where: { userId: gm.id } })).toBe(Object.values(Permission).length);
       expect((await prisma.session.findUniqueOrThrow({ where: { id: agent.sessionId } })).revokedAt).toBeNull();
+      expect((await prisma.user.findUniqueOrThrow({ where: { id: agent.id } })).isActive).toBe(true);
       expect(await prisma.user.count({ where: { email: { startsWith: `${TAG.toLowerCase()}-denied` } } })).toBe(0);
     },
   );
@@ -308,7 +311,18 @@ describe('creating users', () => {
 
     const signIn = await login(newEmail, temporaryPassword);
     expect(signIn.status).toBe(200);
-    expect((await call('GET', '/files', { token: signIn.body['accessToken'] as string })).status).toBe(200);
+    expect((signIn.body['user'] as { mustChangePassword: boolean }).mustChangePassword).toBe(true);
+    const tempToken = signIn.body['accessToken'] as string;
+    // The temporary password opens exactly one door: replacing itself.
+    const blocked = await call('GET', '/files', { token: tempToken });
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.error?.code).toBe('PASSWORD_CHANGE_REQUIRED');
+    const changed = await call('POST', '/auth/password', {
+      token: tempToken,
+      body: { currentPassword: temporaryPassword, newPassword: 'A-brand-new-passphrase-42' },
+    });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    expect((await call('GET', '/files', { token: tempToken })).status).toBe(200);
 
     const [row] = await auditRows('user.create', user.id);
     expectCompleteAuditRow(row);
@@ -531,6 +545,10 @@ describe('resetting 2FA', () => {
     const { secret } = (await call('POST', '/auth/login/enroll/start', { body: { enrollmentToken } })).body as { secret: string };
     const enrolled = await call('POST', '/auth/login/enroll/verify', { body: { enrollmentToken, code: generateTotpCode(secret) } });
     const gmToken = enrolled.body['accessToken'] as string;
+    const newPassword = 'Gm-own-passphrase-2026';
+    expect(
+      (await call('POST', '/auth/password', { token: gmToken, body: { currentPassword: tempPassword, newPassword } })).status,
+    ).toBe(200);
     expect((await call('GET', '/dashboard', { token: gmToken })).status).toBe(200);
     expect(await prisma.recoveryCode.count({ where: { userId: targetId, usedAt: null } })).toBe(10);
     await resetAuthRateLimits();
@@ -549,7 +567,7 @@ describe('resetting 2FA', () => {
     expect(user.totpSecret).toBeNull();
     expect(await prisma.recoveryCode.count({ where: { userId: targetId, usedAt: null } })).toBe(0);
 
-    const again = await login(targetEmail, tempPassword);
+    const again = await login(targetEmail, newPassword);
     expect(again.body['enrollmentRequired']).toBe(true);
     expect(again.body['accessToken']).toBeUndefined();
 

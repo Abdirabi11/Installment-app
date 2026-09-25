@@ -9,6 +9,7 @@ import { useForm, type Resolver } from 'react-hook-form';
 import { MaskedPiiInput } from '../../_components/masked-pii-input';
 import { getCustomer, updateCustomer } from '@/lib/customer-api';
 import { getApiErrorMessage } from '@/lib/errors';
+import { useIdempotencyKey } from '@/lib/idempotency';
 
 const CUSTOMER_TYPE_LABELS: Record<'INDIVIDUAL' | 'COMPANY', string> = {
   INDIVIDUAL: 'Bireysel',
@@ -99,9 +100,15 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
     },
   });
 
+  // New key after each successful save: the next edit is a new action.
+  const { key: idempotencyKey, renew: renewIdempotencyKey } = useIdempotencyKey();
+
   const mutation = useMutation({
-    mutationFn: (values: UpdateCustomerInput) => updateCustomer(customerId, values),
-    onSuccess: onSaved,
+    mutationFn: (values: UpdateCustomerInput) => updateCustomer(customerId, values, idempotencyKey),
+    onSuccess: () => {
+      renewIdempotencyKey();
+      onSaved();
+    },
   });
 
   const onSubmit = handleSubmit((values) => {

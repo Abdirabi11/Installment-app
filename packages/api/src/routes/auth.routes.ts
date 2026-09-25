@@ -3,6 +3,7 @@ import {
   loginEnrollVerifySchema,
   loginRecoveryCodeSchema,
   loginSchema,
+  changePasswordSchema,
   loginTotpSchema,
   stepUpSchema,
   totpEnrollVerifySchema,
@@ -10,6 +11,7 @@ import {
 import { Router, type Router as RouterType } from 'express';
 
 import {
+  changePasswordHandler,
   login,
   loginEnrollStart,
   loginEnrollVerify,
@@ -21,7 +23,7 @@ import {
   totpEnrollStart,
   totpEnrollVerify,
 } from '../handlers/auth.handlers.js';
-import { authMiddleware } from '../middlewares/auth.middleware.js';
+import { authMiddleware, authMiddlewareAllowingPasswordChange } from '../middlewares/auth.middleware.js';
 import {
   authAccountRateLimiter,
   authChallengeRateLimiter,
@@ -75,4 +77,13 @@ authRouter.post(
   authUserRateLimiter,
   validate({ body: totpEnrollVerifySchema }),
   totpEnrollVerify,
+);
+// Self-service password change; the one route open to an account that still
+// holds its administrator-issued temporary password.
+authRouter.post(
+  '/auth/password',
+  authMiddlewareAllowingPasswordChange,
+  authUserRateLimiter,
+  validate({ body: changePasswordSchema }),
+  changePasswordHandler,
 );

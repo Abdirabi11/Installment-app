@@ -54,7 +54,14 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (checking || !user) {
+  // A temporary password must be replaced before anything else.
+  useEffect(() => {
+    if (!checking && user?.mustChangePassword) {
+      router.replace('/change-password');
+    }
+  }, [checking, user, router]);
+
+  if (checking || !user || user.mustChangePassword) {
     return <FullScreenLoading />;
   }
 

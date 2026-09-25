@@ -3,6 +3,7 @@ import { Router, type Router as RouterType } from 'express';
 
 import { createFileHandler, getFileHandler, searchFilesHandler } from '../handlers/file.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
+import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
 import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
@@ -16,6 +17,7 @@ fileRouter.post(
   authMiddleware,
   globalApiRateLimiter,
   rbacMiddleware('CREATE_FILE'),
+  idempotencyMiddleware,
   validate({ body: createFileSchema }),
   createFileHandler,
 );

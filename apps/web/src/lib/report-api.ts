@@ -1,6 +1,7 @@
 import type { ReportTypeInput } from '@alacak-takip/shared';
 
 import { apiClient } from './api-client';
+import { idempotencyHeaders } from './idempotency';
 import type { ExportStatusResult, ReportFilters, ReportRow, RequestExportInput, RequestExportResult } from './report-types';
 
 // financial-summary/collections/staff-performance require dateFrom+dateTo
@@ -20,8 +21,8 @@ export const getReport = async (reportType: ReportTypeInput, filters: ReportFilt
   return response.data;
 };
 
-export const requestExport = async (input: RequestExportInput): Promise<RequestExportResult> => {
-  const response = await apiClient.post<RequestExportResult>('/reports/exports', input);
+export const requestExport = async (input: RequestExportInput, idempotencyKey: string): Promise<RequestExportResult> => {
+  const response = await apiClient.post<RequestExportResult>('/reports/exports', input, idempotencyHeaders(idempotencyKey));
   return response.data;
 };
 

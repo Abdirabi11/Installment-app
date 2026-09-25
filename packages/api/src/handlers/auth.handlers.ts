@@ -3,6 +3,7 @@ import type {
   LoginEnrollVerifyInput,
   LoginInput,
   LoginRecoveryCodeInput,
+  ChangePasswordInput,
   LoginTotpInput,
   StepUpInput,
   TotpEnrollVerifyInput,
@@ -31,6 +32,7 @@ import {
   startTotpEnrollment,
   verifyTotpForUser,
 } from '../services/mfa.service.js';
+import { changePassword } from '../services/password.service.js';
 import {
   createSession,
   RefreshTokenInvalidError,
@@ -66,6 +68,9 @@ const toAuthResponse = (user: User, accessToken: string) => ({
     fullName: user.fullName,
     role: user.role,
     branchId: user.branchId,
+    // true for an account still on its administrator-issued temporary
+    // password: every route but POST /auth/password refuses it until changed.
+    mustChangePassword: user.mustChangePassword,
   },
 });
 
@@ -359,4 +364,26 @@ export const totpEnrollVerify = async (req: Request, res: Response): Promise<voi
   const { recoveryCodes } = await completeTotpEnrollment(req.auth.userId, code, now, getTraceContext(), sessionMetaFrom(req));
   await prisma.session.update({ where: { id: req.auth.sessionId }, data: { mfaAt: now } });
   res.status(200).json({ recoveryCodes });
+};
+
+// §6.1 self-service password change — and the only route an account on a
+// temporary password may use (authMiddlewareAllowingPasswordChange).
+// Deliberately not behind idempotencyMiddleware: its request hash would be
+// computed over a body holding two passwords, and a double-submit is already
+// harmless (the second fails CURRENT_PASSWORD_INCORRECT and changes nothing).
+export const changePasswordHandler = async (req: Request, res: Response): Promise<void> => {
+  if (!req.auth) {
+    throw new UnauthorizedError('Authentication required');
+  }
+  const { currentPassword, newPassword } = req.body as ChangePasswordInput;
+  const result = await changePassword(
+    req.auth.userId,
+    req.auth.sessionId,
+    currentPassword,
+    newPassword,
+    new Date(),
+    getTraceContext(),
+    sessionMetaFrom(req),
+  );
+  res.status(200).json(result);
 };

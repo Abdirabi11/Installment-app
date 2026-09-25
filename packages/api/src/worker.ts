@@ -3,6 +3,7 @@ import { Worker, type Job } from 'bullmq';
 import { prisma } from './db.js';
 import { runExport } from './exports/export.service.js';
 import { bullConnection } from './jobs/connection.js';
+import { SWEEP_SCHEDULE } from './jobs/schedule.js';
 import { closeEmitter, emitToUser } from './realtime/emitter.js';
 import {
   sweepQueue,
@@ -17,6 +18,7 @@ import {
 } from './jobs/queues.js';
 import { logWithContext } from './observability/logger.js';
 import { agingTaskGenerator, dailyStatusSweep } from './services/aging.service.js';
+import { purgeExpiredIdempotencyRecords } from './services/idempotency.service.js';
 import { toLocalDate } from './services/localDate.util.js';
 import { evaluatePromises } from './services/promise.service.js';
 import { runNightlyReconciliation } from './services/reconciliation.service.js';
@@ -122,6 +124,13 @@ const sweepWorker = new Worker<SweepJob>(
         logWithContext('info', 'nightly reconciliation job finished', { jobId: job.id, totalMismatches: result.totalMismatches });
         return;
       }
+      case 'idempotency-gc': {
+        // §12.2 03:00 — expired Idempotency-Key records (24 h TTL) would
+        // otherwise accumulate forever.
+        const purged = await purgeExpiredIdempotencyRecords(now);
+        logWithContext('info', 'idempotency gc complete', { jobId: job.id, purged });
+        return;
+      }
       default:
         logWithContext('error', `sweep worker received unknown job name: ${job.name}`, { jobId: job.id });
     }
@@ -172,10 +181,9 @@ for (const worker of workers) {
 // upserts the repeatable job definition by name+pattern+data rather than
 // piling up duplicates on every worker restart.
 const registerSweepSchedule = async (): Promise<void> => {
-  await sweepQueue.add('daily-status-sweep', {}, { repeat: { pattern: '5 0 * * *' } });
-  await sweepQueue.add('aging-task-generator', {}, { repeat: { pattern: '15 0 * * *' } });
-  await sweepQueue.add('promise-evaluator', {}, { repeat: { pattern: '20 0 * * *' } });
-  await sweepQueue.add('nightly-reconciliation', {}, { repeat: { pattern: '0 2 * * *' } });
+  for (const { name, pattern } of SWEEP_SCHEDULE) {
+    await sweepQueue.add(name, {}, { repeat: { pattern } });
+  }
 };
 
 registerSweepSchedule()

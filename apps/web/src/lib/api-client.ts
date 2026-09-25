@@ -78,6 +78,13 @@ apiClient.interceptors.response.use(
       useAuthStore.getState().clearSession();
       return Promise.reject(error);
     }
+    // An account on a temporary password can do nothing but change it.
+    if (status === 403 && errorCode === 'PASSWORD_CHANGE_REQUIRED') {
+      if (typeof window !== 'undefined' && window.location.pathname !== '/change-password') {
+        window.location.assign('/change-password');
+      }
+      return Promise.reject(error);
+    }
 
     if (!originalRequest || status !== 401 || originalRequest._retry || isRefreshCall) {
       if (status === 401) {

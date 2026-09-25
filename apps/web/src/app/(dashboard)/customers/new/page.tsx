@@ -4,11 +4,14 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { createCustomerSchema, customerTypeSchema, type CreateCustomerInput } from '@alacak-takip/shared';
 import { useMutation } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
+import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 
 import { MaskedPiiInput } from '../_components/masked-pii-input';
+
 import { createCustomer } from '@/lib/customer-api';
 import { getApiErrorMessage } from '@/lib/errors';
+import { newIdempotencyKey } from '@/lib/idempotency';
 import { useAuthStore } from '@/store/auth.store';
 
 const CUSTOMER_TYPE_LABELS: Record<'INDIVIDUAL' | 'COMPANY', string> = {
@@ -34,8 +37,11 @@ export default function NewCustomerPage() {
     defaultValues: { type: 'INDIVIDUAL', branchId: user?.branchId ?? '' },
   });
 
+  // One key for this form: a double-click or retry creates one customer.
+  const [idempotencyKey] = useState(newIdempotencyKey);
+
   const mutation = useMutation({
-    mutationFn: createCustomer,
+    mutationFn: (values: CreateCustomerInput) => createCustomer(values, idempotencyKey),
     onSuccess: (customer) => {
       router.push(`/customers/${customer.id}`);
     },

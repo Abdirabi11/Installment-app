@@ -31,10 +31,10 @@ export const assertSessionAlive = async (
   sessionId: string,
   userId: string,
   now: Date,
-): Promise<{ familyId: string }> => {
+): Promise<{ familyId: string; mustChangePassword: boolean }> => {
   const session = await prisma.session.findUnique({
     where: { id: sessionId },
-    select: { userId: true, familyId: true, user: { select: { isActive: true } } },
+    select: { userId: true, familyId: true, user: { select: { isActive: true, mustChangePassword: true } } },
   });
   if (!session || session.userId !== userId || !session.user.isActive) {
     throw new UnauthorizedError('Session is no longer valid');
@@ -45,7 +45,7 @@ export const assertSessionAlive = async (
   if (live === 0) {
     throw new UnauthorizedError('Session is no longer valid');
   }
-  return { familyId: session.familyId };
+  return { familyId: session.familyId, mustChangePassword: session.user.mustChangePassword };
 };
 
 // mfaAt: when this session passed 2FA, or null for a password-only session.
