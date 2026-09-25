@@ -23,9 +23,9 @@ const requestMeta = (req: Request) => ({
 });
 
 export const requestUploadUrlHandler = async (req: Request, res: Response): Promise<void> => {
-  requireAuth(req);
+  const auth = requireAuth(req);
   const input = req.body as RequestUploadUrlInput;
-  const result = await requestUploadUrl(input);
+  const result = await requestUploadUrl(auth, input);
   res.status(200).json(result);
 };
 

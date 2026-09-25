@@ -7,10 +7,11 @@ import { prisma } from '../db.js';
 import { buildStorageKey, getDownloadUrl as getS3DownloadUrl, getUploadUrl as getS3UploadUrl, verifyStoredObject } from '../files/s3.service.js';
 import type { TraceContext } from '../middlewares/traceContext.js';
 import type { AuthContext } from '../security/authContext.js';
-import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
+import { DomainError, ForbiddenError, NotFoundError, ScopeDeniedError } from '../security/errors.js';
 import { writeAuditLog } from './audit.service.js';
 import { customerScopeFilter } from './customer.service.js';
 import { fileScopeFilter } from './file.service.js';
+import { assertCustomerInScope, assertFileInScope } from './scopeGuard.js';
 
 const UPLOAD_URL_TTL_SECONDS = 300;
 const DOWNLOAD_URL_TTL_SECONDS = 300;
@@ -28,27 +29,32 @@ const extractExt = (fileName: string): string => {
 
 // The storage key is always rooted at the customer — §18. If the caller only
 // gave a fileId, the owning customer is resolved from the receivable file.
-const resolveCustomerId = async (input: { customerId?: string | undefined; fileId?: string | undefined }): Promise<string> => {
-  if (input.customerId) {
-    return input.customerId;
-  }
+// §13.1: the owner must be in the caller's scope — the file's scope when a
+// fileId is given (stricter than the customer's: a customer's other files may
+// be assigned elsewhere), otherwise the customer's.
+const resolveOwnerInScope = async (
+  auth: AuthContext,
+  input: { customerId?: string | undefined; fileId?: string | undefined },
+): Promise<string> => {
   if (input.fileId) {
-    const file = await prisma.receivableFile.findUnique({
-      where: { id: input.fileId },
-      select: { customerId: true },
-    });
-    if (!file) {
-      throw new NotFoundError('Receivable file not found');
+    const file = await assertFileInScope(prisma, auth, input.fileId);
+    if (input.customerId !== undefined && input.customerId !== file.customerId) {
+      throw new DomainError('DOCUMENT_OWNER_MISMATCH', 'fileId does not belong to the given customerId');
     }
     return file.customerId;
+  }
+  if (input.customerId) {
+    await assertCustomerInScope(prisma, auth, input.customerId);
+    return input.customerId;
   }
   throw new DomainError('DOCUMENT_MISSING_OWNER', 'Either customerId or fileId is required');
 };
 
 export type UploadUrlResult = { documentId: string; storageKey: string; uploadUrl: string; expiresInSeconds: number };
 
-export const requestUploadUrl = async (input: RequestUploadUrlInput): Promise<UploadUrlResult> => {
-  const customerId = await resolveCustomerId(input);
+export const requestUploadUrl = async (auth: AuthContext, input: RequestUploadUrlInput): Promise<UploadUrlResult> => {
+  assertDocumentAccess(auth);
+  const customerId = await resolveOwnerInScope(auth, input);
   const documentId = randomUUID();
   const storageKey = buildStorageKey(customerId, documentId, extractExt(input.fileName));
   const uploadUrl = await getS3UploadUrl(storageKey, input.mimeType);
@@ -79,6 +85,16 @@ export const registerDocument = async (
   meta: { ip: string | null; userAgent: string | null },
 ): Promise<DocumentDto> => {
   assertDocumentAccess(auth);
+
+  // §13.1 — the owner must be in scope, and the storage key must be exactly
+  // the one requestUploadUrl issues for that owner and document id. The key
+  // comes from the client, so without this an agent could register a
+  // document on their own customer that points at another customer's
+  // object, then download it through a scope check that passes.
+  const customerId = await resolveOwnerInScope(auth, input);
+  if (input.storageKey !== buildStorageKey(customerId, input.id, extractExt(input.fileName))) {
+    throw new DomainError('DOCUMENT_STORAGE_KEY_MISMATCH', 'storageKey does not match the key issued for this document');
+  }
 
   const verified = await verifyStoredObject(input.storageKey);
   if (verified.sha256 !== input.sha256) {
@@ -196,6 +212,16 @@ export const getDownloadUrl = async (
   const document = await prisma.document.findUnique({ where: { id: documentId } });
   if (!document) {
     throw new NotFoundError('Document not found');
+  }
+  // §13.1 — before any URL is signed or DocumentAccess row written. File
+  // scope when the document hangs off a file, else its customer's; a
+  // document with neither owner is visible only to all-branch roles.
+  if (document.fileId) {
+    await assertFileInScope(prisma, auth, document.fileId);
+  } else if (document.customerId) {
+    await assertCustomerInScope(prisma, auth, document.customerId);
+  } else if (Object.keys(fileScopeFilter(auth)).length > 0) {
+    throw new ScopeDeniedError('Document', documentId);
   }
 
   const downloadUrl = await getS3DownloadUrl(document.storageKey);

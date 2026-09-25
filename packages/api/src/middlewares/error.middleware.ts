@@ -2,19 +2,20 @@ import type { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
 
 import { logWithContext } from '../observability/logger.js';
-import { DomainError, ForbiddenError, NotFoundError, UnauthorizedError } from '../security/errors.js';
+import { writeSecurityEvent } from '../services/audit.service.js';
+import { DomainError, ForbiddenError, NotFoundError, ScopeDeniedError, UnauthorizedError } from '../security/errors.js';
 import { TokenInvalidError } from '../security/jwt.js';
 
 type ErrorBody = { error: { code: string; message: string; details?: unknown } };
 
 // Never leaks a stack trace or raw SQL to the client — ARCHITECTURE.md §6.3.
-export const errorMiddleware = (
+export const errorMiddleware = async (
   err: unknown,
   req: Request,
   res: Response,
   // Express requires all four params to recognise this as an error handler.
   _next: NextFunction,
-): void => {
+): Promise<void> => {
   const requestId = res.getHeader('X-Request-Id');
 
   if (err instanceof ZodError) {
@@ -34,6 +35,31 @@ export const errorMiddleware = (
     const body: ErrorBody = { error: { code: 'UNAUTHORIZED', message: err.message } };
     res.status(401).json(body);
     return;
+  }
+
+  // §14 "failed authorization attempts" / §14.1 "permission denials". A scope
+  // denial is thrown from inside the business transaction, which has rolled
+  // back by the time we get here — so this is the earliest point an audit
+  // row for it can actually persist. Awaited, not fire-and-forget; if the
+  // audit write itself fails, that is logged and the client still gets 403.
+  if (err instanceof ScopeDeniedError) {
+    try {
+      await writeSecurityEvent({
+        eventType: 'PERMISSION_DENIED',
+        userId: req.auth?.userId ?? null,
+        entityType: err.entityType,
+        entityId: err.entityId,
+        ip: req.ip ?? null,
+        userAgent: req.header('user-agent') ?? null,
+        requestId: typeof requestId === 'string' ? requestId : null,
+        note: `OUT_OF_SCOPE ${req.method} ${req.route?.path ?? req.path}`,
+      });
+    } catch (auditErr: unknown) {
+      logWithContext('error', 'failed to write scope-denial security event', {
+        requestId,
+        error: auditErr instanceof Error ? auditErr.message : auditErr,
+      });
+    }
   }
 
   if (err instanceof ForbiddenError) {

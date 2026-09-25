@@ -12,8 +12,8 @@ const requireAuth = (req: Request) => {
 };
 
 export const getStatementHandler = async (req: Request, res: Response): Promise<void> => {
-  requireAuth(req);
+  const auth = requireAuth(req);
   const { customerId, fileId } = req.query as unknown as StatementQueryInput;
-  const lines = await getAccountStatement(customerId, fileId);
+  const lines = await getAccountStatement(auth, customerId, fileId);
   res.status(200).json({ customerId, fileId: fileId ?? null, lines });
 };

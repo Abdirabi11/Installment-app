@@ -19,6 +19,7 @@ import { writeAuditLog } from './audit.service.js';
 import { fileScopeFilter } from './file.service.js';
 import { localDateToJsDate, toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
+import { assertFileInScope } from './scopeGuard.js';
 import { generateReceiptNo } from './sequence.util.js';
 
 const assertCollectionAccess = (auth: AuthContext): void => {
@@ -94,6 +95,7 @@ const createAdvanceFromRemainder = async (
 const applyRemainderDisposition = async (
   tx: Prisma.TransactionClient,
   params: {
+    auth: AuthContext;
     customerId: string;
     fileId: string;
     currency: string;
@@ -120,6 +122,11 @@ const applyRemainderDisposition = async (
           'targetFileId must be an ACTIVE file belonging to the same customer',
         );
       }
+      // The target is a second file this posting writes to (its ledger), so
+      // it must be in the caller's scope too — same customer is not enough:
+      // that customer's other files may sit in another branch or be assigned
+      // to another agent.
+      await assertFileInScope(tx, params.auth, params.disposition.targetFileId);
       await tx.ledgerEntry.create({
         data: {
           customerId: params.customerId,
@@ -364,6 +371,9 @@ const postCollectionCore = async (
 
   // 1. Serialise all posting on this file — see lockFileForFinancialMutation.
   await lockFileForFinancialMutation(tx, fileId);
+  // §13.1 — checked after the lock, so a concurrent reassignment of the file
+  // can't slip between this check and the writes below.
+  await assertFileInScope(tx, auth, fileId);
 
   const file = await tx.receivableFile.findUnique({ where: { id: fileId } });
   if (!file) {
@@ -464,6 +474,7 @@ const postCollectionCore = async (
 
   if (remainder > 0n && input.remainderDisposition) {
     await applyRemainderDisposition(tx, {
+      auth,
       customerId: file.customerId,
       fileId,
       currency: file.currency,
@@ -585,6 +596,8 @@ const cancelCollectionCore = async (
   // lockFileForFinancialMutation. Re-locking an already-locked row in the
   // same tx (correctCollection runs cancel then post) is a harmless no-op.
   await lockFileForFinancialMutation(tx, existing.fileId);
+  // §13.1 — scope is judged by the collection's own file, after the lock.
+  await assertFileInScope(tx, auth, existing.fileId);
   // Lock the collection itself too (last in the hierarchy), to serialise
   // concurrent cancel attempts.
   await tx.$queryRaw`SELECT id FROM "Collection" WHERE id = ${collectionId}::uuid FOR UPDATE`;

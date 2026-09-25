@@ -19,6 +19,7 @@ import { writeAuditLog } from './audit.service.js';
 import { fileScopeFilter } from './file.service.js';
 import { localDateToJsDate } from './localDate.util.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
+import { assertFileInScope } from './scopeGuard.js';
 import { generateReceiptNo } from './sequence.util.js';
 
 const assertPlanAccess = (auth: AuthContext): void => {
@@ -92,6 +93,9 @@ export const createPlan = async (
   meta: { ip: string | null; userAgent: string | null },
 ): Promise<PlanDto> => {
   assertPlanAccess(auth);
+  // §13.1. Not under a lock: this only writes a DRAFT plan — no money moves
+  // until activatePlan, which re-checks scope under the file lock.
+  await assertFileInScope(prisma, auth, fileId);
 
   const file = await prisma.receivableFile.findUnique({ where: { id: fileId } });
   if (!file) {
@@ -210,6 +214,8 @@ export const activatePlan = async (
     // Explicit ::uuid cast — Prisma binds interpolated params as `text` by
     // default, and Postgres has no implicit uuid = text operator.
     await tx.$queryRaw`SELECT id FROM "ReceivableFile" WHERE id = ${fileId}::uuid FOR UPDATE`;
+    // §13.1 — after the lock, so the scope checked is the scope that commits.
+    await assertFileInScope(tx, auth, fileId);
 
     const file = await tx.receivableFile.findUnique({ where: { id: fileId } });
     if (!file) {

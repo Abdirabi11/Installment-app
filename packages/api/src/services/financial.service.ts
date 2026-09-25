@@ -9,6 +9,7 @@ import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { writeAuditLog } from './audit.service.js';
 import { lockFileForFinancialMutation, recomputeInstallmentsAndFile } from './collection.service.js';
+import { assertFileInScope } from './scopeGuard.js';
 import { toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
 import { generateReceiptNo } from './sequence.util.js';
@@ -72,6 +73,10 @@ export const issueRefund = async (
       if (!file || file.customerId !== input.customerId) {
         throw new NotFoundError('Receivable file not found for this customer');
       }
+      // §13.1. ISSUE_REFUND is ACCOUNTING/GENERAL_MANAGER only today — both
+      // all-branch — so this never denies yet; it is here so the rule holds
+      // if the operation matrix ever grants a branch-scoped role.
+      await assertFileInScope(tx, auth, input.fileId);
 
       const advances = await tx.customerAdvance.findMany({
         where: { customerId: input.customerId, currency: input.currency },
@@ -218,6 +223,8 @@ export const applyAdvance = async (
       // which this races, since recomputeInstallmentsAndFile writes the file
       // row) — see lockFileForFinancialMutation.
       await lockFileForFinancialMutation(tx, input.fileId);
+      // §13.1 — after the lock, so the scope checked is the scope that commits.
+      await assertFileInScope(tx, auth, input.fileId);
 
       const file = await tx.receivableFile.findUnique({ where: { id: input.fileId } });
       if (!file) {

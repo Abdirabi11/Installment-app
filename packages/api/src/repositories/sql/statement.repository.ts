@@ -2,7 +2,10 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 
 import { prisma } from '../../db.js';
+import type { AuthContext } from '../../security/authContext.js';
+import { DomainError } from '../../security/errors.js';
 import { decimalToMinorUnits } from '../../services/money.util.js';
+import { assertCustomerInScope, assertFileInScope, scopedFileIdsForCustomer } from '../../services/scopeGuard.js';
 
 // Prisma maps NUMERIC/DECIMAL columns coming back from $queryRaw to
 // Prisma.Decimal instances, not plain strings or numbers — decimal.js
@@ -56,8 +59,34 @@ export type StatementLine = {
 // function so the arithmetic never leaves Postgres's exact NUMERIC domain.
 // Cancelled collections' REVERSAL entries are never filtered out here —
 // hiding them would make the statement disagree with the audit trail.
-export const getAccountStatement = async (customerId: string, fileId?: string): Promise<StatementLine[]> => {
-  const fileFilter = fileId ? Prisma.sql`AND "fileId" = ${fileId}::uuid` : Prisma.empty;
+//
+// §13.1 scope: the customer must be in the caller's scope, and so must the
+// file when one is asked for. A customer-wide statement for a branch-scoped
+// role (agent / branch manager) shows only lines for files that role can see,
+// plus customer-level lines with no file — the customer's files in other
+// branches or assigned to other agents are excluded, and the running balance
+// is computed over exactly the lines returned.
+export const getAccountStatement = async (
+  auth: AuthContext,
+  customerId: string,
+  fileId?: string,
+): Promise<StatementLine[]> => {
+  await assertCustomerInScope(prisma, auth, customerId);
+
+  let fileFilter: Prisma.Sql;
+  if (fileId) {
+    const file = await assertFileInScope(prisma, auth, fileId);
+    if (file.customerId !== customerId) {
+      throw new DomainError('STATEMENT_FILE_CUSTOMER_MISMATCH', 'fileId does not belong to the given customerId');
+    }
+    fileFilter = Prisma.sql`AND "fileId" = ${fileId}::uuid`;
+  } else {
+    const visibleFileIds = await scopedFileIdsForCustomer(prisma, auth, customerId);
+    fileFilter =
+      visibleFileIds === null
+        ? Prisma.empty
+        : Prisma.sql`AND ("fileId" IS NULL OR "fileId" = ANY(${visibleFileIds}::uuid[]))`;
+  }
 
   const rows = await prisma.$queryRaw`
     SELECT

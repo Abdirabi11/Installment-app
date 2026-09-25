@@ -23,6 +23,21 @@ export class ForbiddenError extends Error {
   }
 }
 
+// §13.1 — the target row exists but lies outside the caller's branch /
+// assignment scope. Distinct from a plain ForbiddenError so the error
+// middleware can write the §14 "failed authorization attempt" security
+// event *after* the business transaction has rolled back (an audit row
+// written inside that transaction would roll back with it).
+export class ScopeDeniedError extends ForbiddenError {
+  constructor(
+    public readonly entityType: string,
+    public readonly entityId: string,
+  ) {
+    super(`${entityType} is outside your authorized scope`, 'OUT_OF_SCOPE');
+    this.name = 'ScopeDeniedError';
+  }
+}
+
 export class NotFoundError extends Error {
   constructor(message: string) {
     super(message);
