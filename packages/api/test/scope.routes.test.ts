@@ -72,10 +72,13 @@ const makeActor = async (role: RoleType, branchId: string | null, name: string, 
       refreshTokenHash: `${TAG}-${name}-${randomUUID()}`,
       familyId: randomUUID(),
       expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      // MFA-verified sessions: these tests are about §13.1 scope, and
+      // mandatory-MFA roles (ACCOUNTING here) are refused outright without it.
+      mfaAt: new Date(),
       ...(stepUp ? { stepUpAt: new Date() } : {}),
     },
   });
-  const token = await signAccessToken({ sub: user.id, role, branchId, sessionId: session.id });
+  const token = await signAccessToken({ sub: user.id, role, branchId, sessionId: session.id, mfa: true });
   return { id: user.id, token };
 };
 

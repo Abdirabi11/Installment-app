@@ -19,15 +19,34 @@ export type AuthSuccessResponse = {
   user: AuthUser;
 };
 
-// login returns this instead of AuthSuccessResponse when the account's role
-// requires TOTP (ACCOUNTING / GENERAL_MANAGER / SYSTEM_ADMIN) and has it
-// enabled — §6.1.
+// login returns this instead of AuthSuccessResponse when the account has
+// TOTP enabled (any role) — §6.1.
 export type MfaRequiredResponse = {
   mfaRequired: true;
   mfaToken: string;
 };
 
-export type LoginResponse = AuthSuccessResponse | MfaRequiredResponse;
+// ...and this when the role requires TOTP (ACCOUNTING / GENERAL_MANAGER /
+// SYSTEM_ADMIN) but it isn't set up yet: no session until enrollment is done.
+export type EnrollmentRequiredResponse = {
+  enrollmentRequired: true;
+  enrollmentToken: string;
+};
+
+export type LoginResponse = AuthSuccessResponse | MfaRequiredResponse | EnrollmentRequiredResponse;
 
 export const isMfaRequired = (response: LoginResponse): response is MfaRequiredResponse =>
   'mfaRequired' in response && response.mfaRequired === true;
+
+export const isEnrollmentRequired = (response: LoginResponse): response is EnrollmentRequiredResponse =>
+  'enrollmentRequired' in response && response.enrollmentRequired === true;
+
+export type TotpEnrollmentStart = {
+  secret: string;
+  otpauthUrl: string;
+};
+
+// Recovery codes are returned exactly once, here — the server keeps only hashes.
+export type EnrollmentCompleteResponse = AuthSuccessResponse & {
+  recoveryCodes: string[];
+};

@@ -3,13 +3,24 @@ import './setup-env.js';
 import { Role } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { signAccessToken, signMfaChallenge, TokenInvalidError, verifyAccessToken, verifyMfaChallenge } from '../src/security/jwt.js';
+import { importPKCS8, SignJWT } from 'jose';
+
+import {
+  signAccessToken,
+  signMfaChallenge,
+  signTotpEnrollmentToken,
+  TokenInvalidError,
+  verifyAccessToken,
+  verifyMfaChallenge,
+  verifyTotpEnrollmentToken,
+} from '../src/security/jwt.js';
 
 const samplePayload = {
   sub: '11111111-1111-4111-8111-111111111111',
   role: Role.COLLECTION_AGENT,
   branchId: '22222222-2222-4222-8222-222222222222',
   sessionId: '33333333-3333-4333-8333-333333333333',
+  mfa: true,
 };
 
 describe('access token', () => {
@@ -73,5 +84,41 @@ describe('mfa challenge token', () => {
   it('an access token is rejected as an mfa challenge', async () => {
     const token = await signAccessToken(samplePayload);
     await expect(verifyMfaChallenge(token)).rejects.toThrow(TokenInvalidError);
+  });
+});
+
+describe('mfa claim', () => {
+  it('a token minted before the claim existed decodes as mfa: false', async () => {
+    const key = await importPKCS8(process.env['JWT_ACCESS_PRIVATE_KEY'] as string, 'RS256');
+    const legacy = await new SignJWT({ role: samplePayload.role, branchId: samplePayload.branchId, sessionId: samplePayload.sessionId })
+      .setProtectedHeader({ alg: 'RS256' })
+      .setSubject(samplePayload.sub)
+      .setExpirationTime('15m')
+      .sign(key);
+    expect((await verifyAccessToken(legacy)).mfa).toBe(false);
+  });
+
+  it('any token carrying a purpose is refused as an access token, even with a full access-token payload', async () => {
+    const key = await importPKCS8(process.env['JWT_ACCESS_PRIVATE_KEY'] as string, 'RS256');
+    const smuggled = await new SignJWT({ ...samplePayload, purpose: 'mfa_challenge' })
+      .setProtectedHeader({ alg: 'RS256' })
+      .setSubject(samplePayload.sub)
+      .setExpirationTime('15m')
+      .sign(key);
+    await expect(verifyAccessToken(smuggled)).rejects.toThrow(TokenInvalidError);
+  });
+});
+
+describe('totp enrollment token', () => {
+  it('round-trips, and is refused as an access token and as an mfa challenge', async () => {
+    const token = await signTotpEnrollmentToken({ sub: samplePayload.sub });
+    expect((await verifyTotpEnrollmentToken(token)).sub).toBe(samplePayload.sub);
+    await expect(verifyAccessToken(token)).rejects.toThrow(TokenInvalidError);
+    await expect(verifyMfaChallenge(token)).rejects.toThrow(TokenInvalidError);
+  });
+
+  it('an mfa challenge token is refused as an enrollment token', async () => {
+    const token = await signMfaChallenge({ sub: samplePayload.sub });
+    await expect(verifyTotpEnrollmentToken(token)).rejects.toThrow(TokenInvalidError);
   });
 });

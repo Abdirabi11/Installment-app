@@ -40,8 +40,10 @@ model User {
   role          Role
   branchId      String? @db.Uuid
   branch        Branch? @relation(fields: [branchId], references: [id])
-  totpSecret    String?            // encrypted
+  totpSecret    String?            // encrypted; pending (not yet usable) until totpEnabled
   totpEnabled   Boolean @default(false)
+  totpLastStep  Int?               // last accepted TOTP time step — rejects code replay
+  recoveryCodes RecoveryCode[]
   isActive      Boolean @default(true)
   lastLoginAt   DateTime?
   permissions   UserPermission[]
@@ -66,6 +68,7 @@ model Session {
   ip               String?
   userAgent        String?
   stepUpAt         DateTime?           // last TOTP re-entry
+  mfaAt            DateTime?           // when this session passed 2FA (TOTP / recovery code / enrollment); carried across rotation
   expiresAt        DateTime
   revokedAt        DateTime?
   createdAt        DateTime @default(now())
@@ -664,4 +667,19 @@ model SystemSetting {
   value     Json
   updatedAt DateTime @updatedAt
   updatedBy String? @db.Uuid
+}
+
+// §6.1 — "Recovery codes hashed, single-use." SHA-256 of the normalised
+// code: the codes carry 80 bits of entropy, so like Session.refreshTokenHash
+// this is a lookup key, not a password hash. usedAt is set by an atomic
+// compare-and-swap; rows are never deleted while unused codes are valid.
+model RecoveryCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  user      User      @relation(fields: [userId], references: [id])
+  codeHash  String    @unique
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, usedAt])
 }

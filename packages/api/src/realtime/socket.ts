@@ -10,6 +10,7 @@ import { prisma } from '../db.js';
 import { logWithContext } from '../observability/logger.js';
 import type { AuthContext } from '../security/authContext.js';
 import { TokenInvalidError, verifyAccessToken } from '../security/jwt.js';
+import { assertMfaSatisfied } from '../security/mfaPolicy.js';
 import { fileScopeFilter } from '../services/file.service.js';
 
 // §21 — "Socket.IO with the Redis adapter so instances can scale
@@ -31,6 +32,9 @@ const authenticateSocket = async (socket: Socket): Promise<AuthContext> => {
     throw new TokenInvalidError('Missing token');
   }
   const payload = await verifyAccessToken(token);
+  // Same §6.1 rule as authMiddleware: no socket for a mandatory-MFA role
+  // unless its session passed 2FA.
+  assertMfaSatisfied(payload);
   return { userId: payload.sub, role: payload.role, branchId: payload.branchId, sessionId: payload.sessionId };
 };
 

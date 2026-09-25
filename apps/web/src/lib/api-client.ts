@@ -69,6 +69,16 @@ apiClient.interceptors.response.use(
     const status = error.response?.status;
     const isRefreshCall = originalRequest?.url?.includes('/auth/refresh') ?? false;
 
+    // §6.1: a mandatory-MFA role holding a session that never passed 2FA
+    // (e.g. signed in before enforcement) gets 403 MFA_REQUIRED on every
+    // request. Refreshing can't fix that — only signing in again, which now
+    // routes through TOTP or enrollment — so treat it like a dead session.
+    const errorCode = (error.response?.data as { error?: { code?: string } } | undefined)?.error?.code;
+    if (status === 403 && errorCode === 'MFA_REQUIRED') {
+      useAuthStore.getState().clearSession();
+      return Promise.reject(error);
+    }
+
     if (!originalRequest || status !== 401 || originalRequest._retry || isRefreshCall) {
       if (status === 401) {
         // The refresh itself failed (or this request was already a retry) —

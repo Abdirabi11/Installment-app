@@ -15,6 +15,8 @@ const EVENT_TYPE_LABELS: Record<SecurityEventTypeInput, string> = {
   STEP_UP_FAILED: 'Başarısız Kimlik Doğrulama (2FA)',
   PERMISSION_DENIED: 'Yetki Reddi',
   SESSION_REVOKED: 'Oturum İptali',
+  MFA_ENROLLMENT_FAILED: 'Başarısız 2FA Kaydı',
+  RECOVERY_CODE_USED: 'Kurtarma Kodu Kullanıldı',
 };
 
 const EVENT_TYPE_STYLES: Record<SecurityEventTypeInput, string> = {
@@ -22,6 +24,8 @@ const EVENT_TYPE_STYLES: Record<SecurityEventTypeInput, string> = {
   STEP_UP_FAILED: 'bg-orange-100 text-orange-800',
   PERMISSION_DENIED: 'bg-red-100 text-red-800',
   SESSION_REVOKED: 'bg-slate-100 text-slate-700',
+  MFA_ENROLLMENT_FAILED: 'bg-orange-100 text-orange-800',
+  RECOVERY_CODE_USED: 'bg-purple-100 text-purple-800',
 };
 
 export default function AuditLogsPage() {

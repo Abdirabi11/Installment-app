@@ -47,13 +47,23 @@ export const writeAuditLog = async (
 // failed login has no business row to commit alongside it, so INV-8 (audit
 // row lives or dies with its transaction) doesn't apply here — hence no
 // `tx` parameter, unlike writeAuditLog above.
-export type SecurityEventType = 'LOGIN_FAILED' | 'STEP_UP_FAILED' | 'PERMISSION_DENIED' | 'SESSION_REVOKED';
+export type SecurityEventType =
+  | 'LOGIN_FAILED'
+  | 'STEP_UP_FAILED'
+  | 'PERMISSION_DENIED'
+  | 'SESSION_REVOKED'
+  | 'MFA_ENROLLMENT_FAILED'
+  | 'RECOVERY_CODE_USED';
 
 const SECURITY_EVENT_ACTIONS: Record<SecurityEventType, string> = {
   LOGIN_FAILED: 'auth.login_failed',
   STEP_UP_FAILED: 'auth.step_up_failed',
   PERMISSION_DENIED: 'authz.permission_denied',
   SESSION_REVOKED: 'auth.session_revoked',
+  MFA_ENROLLMENT_FAILED: 'auth.mfa_enrollment_failed',
+  // Not a failure, but always worth a look: a recovery code means the
+  // user's authenticator was unavailable — or someone else has the codes.
+  RECOVERY_CODE_USED: 'auth.recovery_code_used',
 };
 
 const ACTION_TO_SECURITY_EVENT_TYPE: Record<string, SecurityEventType> = Object.fromEntries(

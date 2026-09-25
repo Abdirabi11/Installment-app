@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import type { Request } from 'express';
 import rateLimit, { type RateLimitRequestHandler as RateLimitHandler } from 'express-rate-limit';
 import { RedisStore, type RedisReply } from 'rate-limit-redis';
@@ -44,6 +46,28 @@ export const authAccountRateLimiter: RateLimitHandler = rateLimit({
   legacyHeaders: false,
   keyGenerator: emailKey,
   store: storeFor('auth-account'),
+});
+
+// Second-factor endpoints that run before a session exists (TOTP / recovery
+// code at login, enrollment verify) key on the challenge token itself: 5
+// guesses per token. A new token costs a password attempt, which
+// authAccountRateLimiter already caps — so guessing a second factor from
+// many IPs is still bounded per account, not just per IP.
+const challengeKey = (req: Request): string => {
+  const body = req.body as { mfaToken?: unknown; enrollmentToken?: unknown } | undefined;
+  const token = typeof body?.mfaToken === 'string' ? body.mfaToken : body?.enrollmentToken;
+  return typeof token === 'string' && token.length > 0
+    ? `chal:${createHash('sha256').update(token).digest('hex')}`
+    : `ip:${req.ip}`;
+};
+
+export const authChallengeRateLimiter: RateLimitHandler = rateLimit({
+  windowMs: 15 * MINUTE_MS,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: challengeKey,
+  store: storeFor('auth-challenge'),
 });
 
 // Same "5 per 15 min per account" tier, for step-up re-entry — the account

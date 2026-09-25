@@ -15,9 +15,13 @@ export class RefreshTokenReuseError extends Error {}
 export type SessionMeta = { ip: string | null; userAgent: string | null };
 export type IssuedSession = { session: Session; refreshToken: string };
 
+// mfaAt: when this session passed 2FA, or null for a password-only session.
+// Only the login/enrollment handlers that actually verified a second factor
+// pass a date; assertMfaSatisfied reads it back via the access token claim.
 export const createSession = async (
   userId: string,
   meta: SessionMeta,
+  mfaAt: Date | null,
   familyId: string = randomUUID(),
 ): Promise<IssuedSession> => {
   const refreshToken = generateRefreshToken();
@@ -29,6 +33,7 @@ export const createSession = async (
       ip: meta.ip,
       userAgent: meta.userAgent,
       expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
+      mfaAt,
     },
   });
   return { session, refreshToken };
@@ -121,7 +126,9 @@ export const rotateSession = async (
     throw new RefreshTokenReuseError('Refresh token reuse detected');
   }
 
-  const { session, refreshToken } = await createSession(existing.userId, meta, existing.familyId);
+  // mfaAt carries over: rotation proves possession of the refresh token,
+  // not of a second factor, so it can keep but never grant MFA status.
+  const { session, refreshToken } = await createSession(existing.userId, meta, existing.mfaAt, existing.familyId);
   if (existing.stepUpAt) {
     await prisma.session.update({ where: { id: session.id }, data: { stepUpAt: existing.stepUpAt } });
     session.stepUpAt = existing.stepUpAt;

@@ -2,6 +2,8 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express';
 
 import { UnauthorizedError } from '../security/errors.js';
 import { verifyAccessToken } from '../security/jwt.js';
+import { assertMfaSatisfied } from '../security/mfaPolicy.js';
+import { writeSecurityEvent } from '../services/audit.service.js';
 import { getTraceContext } from './traceContext.js';
 
 const BEARER_PREFIX = 'Bearer ';
@@ -23,6 +25,22 @@ export const authMiddleware: RequestHandler = async (
 
   try {
     const payload = await verifyAccessToken(token);
+    // §6.1 — mandatory-MFA roles act only through MFA-verified sessions,
+    // on every request, not just at login.
+    try {
+      assertMfaSatisfied(payload);
+    } catch (mfaErr) {
+      await writeSecurityEvent({
+        eventType: 'PERMISSION_DENIED',
+        userId: payload.sub,
+        entityType: 'Session',
+        entityId: payload.sessionId,
+        ip: req.ip ?? null,
+        userAgent: req.header('user-agent') ?? null,
+        note: 'mfa_required',
+      });
+      throw mfaErr;
+    }
     req.auth = {
       userId: payload.sub,
       role: payload.role,

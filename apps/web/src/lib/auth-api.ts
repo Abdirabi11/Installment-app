@@ -1,7 +1,7 @@
-import type { LoginInput, LoginTotpInput } from '@alacak-takip/shared';
+import type { LoginEnrollVerifyInput, LoginInput, LoginTotpInput } from '@alacak-takip/shared';
 
 import { apiClient } from './api-client';
-import type { AuthSuccessResponse, LoginResponse } from './auth-types';
+import type { AuthSuccessResponse, EnrollmentCompleteResponse, LoginResponse, TotpEnrollmentStart } from './auth-types';
 
 export const login = async (input: LoginInput): Promise<LoginResponse> => {
   const response = await apiClient.post<LoginResponse>('/auth/login', input);
@@ -10,6 +10,18 @@ export const login = async (input: LoginInput): Promise<LoginResponse> => {
 
 export const loginTotp = async (input: LoginTotpInput): Promise<AuthSuccessResponse> => {
   const response = await apiClient.post<AuthSuccessResponse>('/auth/login/totp', input);
+  return response.data;
+};
+
+// §6.1 forced enrollment. start generates a NEW secret on every call
+// (replacing any pending one), so call it once per enrollment attempt.
+export const loginEnrollStart = async (enrollmentToken: string): Promise<TotpEnrollmentStart> => {
+  const response = await apiClient.post<TotpEnrollmentStart>('/auth/login/enroll/start', { enrollmentToken });
+  return response.data;
+};
+
+export const loginEnrollVerify = async (input: LoginEnrollVerifyInput): Promise<EnrollmentCompleteResponse> => {
+  const response = await apiClient.post<EnrollmentCompleteResponse>('/auth/login/enroll/verify', input);
   return response.data;
 };
 

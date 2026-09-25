@@ -6,12 +6,13 @@ import { useMutation } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 
 import { login } from '@/lib/auth-api';
-import { isMfaRequired } from '@/lib/auth-types';
+import { isEnrollmentRequired, isMfaRequired } from '@/lib/auth-types';
 import { getApiErrorMessage } from '@/lib/errors';
 import { useAuthStore } from '@/store/auth.store';
 
 type LoginFormProps = {
   onMfaRequired: (mfaToken: string) => void;
+  onEnrollmentRequired: (enrollmentToken: string) => void;
   onLoginSuccess: () => void;
 };
 
@@ -19,7 +20,7 @@ type LoginFormProps = {
 // packages/api/src/handlers/auth.handlers.ts validates the request body
 // against, so client and server can never disagree about what a valid
 // login payload looks like.
-export function LoginForm({ onMfaRequired, onLoginSuccess }: LoginFormProps) {
+export function LoginForm({ onMfaRequired, onEnrollmentRequired, onLoginSuccess }: LoginFormProps) {
   const setSession = useAuthStore((s) => s.setSession);
 
   const {
@@ -33,6 +34,10 @@ export function LoginForm({ onMfaRequired, onLoginSuccess }: LoginFormProps) {
     onSuccess: (data) => {
       if (isMfaRequired(data)) {
         onMfaRequired(data.mfaToken);
+        return;
+      }
+      if (isEnrollmentRequired(data)) {
+        onEnrollmentRequired(data.enrollmentToken);
         return;
       }
       setSession(data.user, data.accessToken);
