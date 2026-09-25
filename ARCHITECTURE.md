@@ -190,7 +190,7 @@ Transport: refresh token in an httpOnly; Secure; SameSite=Strict cookie scoped t
 2FA enforcement: for those three roles a correct password never yields a session. Without TOTP, login returns only a 10-minute enrollment token (purpose-scoped; refused as an access token) whose single use is enrolling; with TOTP, a challenge token. Sessions record when 2FA was passed (Session.mfaAt, kept across refresh rotation), access tokens carry it as an mfa claim, and every HTTP request and Socket.IO handshake from these roles without it is refused (403 MFA_REQUIRED) — so sessions from before enforcement are dead, not grandfathered. Any user with TOTP enabled is challenged at login regardless of role. A TOTP code is accepted only for a time step later than the last accepted one (no replay). Recovery codes: 10 per enrollment, 80-bit, stored as SHA-256 (high-entropy lookup keys, like refresh tokens), consumed atomically; every use is a security event.
 Step-up auth: privileged operations (§35) require TOTP re-entry within the last 5 minutes, tracked per session. Posting a collection does not; writing off debt does.
 Lockout: exponential backoff per account and per IP, backed by Redis. Failed attempts are audited.
-Sessions: revocable server-side; admin can terminate any session; all terminations audited.
+Sessions: revocable server-side; admin can terminate any session; all terminations audited. Revocation takes effect on the next request, not at JWT expiry: every authenticated request and socket handshake checks that the token's session rotation family still has a live row and the user is active (refresh rotation keeps the family alive; logout, admin termination, reuse detection and 2FA reset do not), and a terminated session's open sockets are disconnected.
 6.2 Data protection
 TCKN, passport number and tax number encrypted at rest with AES-256-GCM, key from environment (KMS in production), separate from database backups. Searchable via a blind index (HMAC of the normalised value) so lookup by TCKN still works without decrypting the column.
 Documents (§37) in a private S3 bucket, no public URLs ever. Access via short-lived signed URLs (5 min) issued only after an authorization check. Every download is audited with user, document, timestamp and IP.
@@ -924,7 +924,8 @@ Change due date	✘	PERM	✘	PERM	✘
 Transfer to legal	✘	✘	✘	PERM+2FA	✘
 Close file	✘	PERM	✘	PERM	✘
 Manage users / settings	✘	✘	✘	✘	✔
-PERM+2FA = role eligible, explicit permission granted, and TOTP re-entry within 5 minutes.
+Grant/revoke permission, reset another user's 2FA	✘	✘	✘	✘	2FA
+PERM+2FA = role eligible, explicit permission granted, and TOTP re-entry within 5 minutes. 2FA = role eligible and TOTP re-entry within 5 minutes (MANAGE_USER_SECURITY) — the actions a hijacked admin session would reach for first. An admin can never target their own account with them, and a permission can only be granted to a role the matrix lets use it. Every user-management action requires a stated reason, recorded in the audit row.
 
 14. Audit system
 Audit is written inside the business transaction (INV-8). If the transaction rolls back so does the audit row; if it commits the audit row is guaranteed present. No post-hoc logging, no middleware-only auditing, no fire-and-forget.

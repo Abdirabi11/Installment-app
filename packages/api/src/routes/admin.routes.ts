@@ -1,22 +1,83 @@
-import { securityAuditLogQuerySchema } from '@alacak-takip/shared';
+import {
+  adminReasonSchema,
+  createUserSchema,
+  grantPermissionSchema,
+  listUsersQuerySchema,
+  securityAuditLogQuerySchema,
+  userIdParamSchema,
+  userPermissionParamSchema,
+  userSessionParamSchema,
+} from '@alacak-takip/shared';
 import { Router, type Router as RouterType } from 'express';
 
-import { getAuditLogsHandler } from '../handlers/admin.handlers.js';
+import {
+  createUserHandler,
+  getAuditLogsHandler,
+  grantPermissionHandler,
+  listBranchesHandler,
+  listSessionsHandler,
+  listUsersHandler,
+  resetTotpHandler,
+  revokePermissionHandler,
+  terminateAllSessionsHandler,
+  terminateSessionHandler,
+} from '../handlers/admin.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
-import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
+import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
+import { globalApiRateLimiter, writeRateLimiter } from '../middlewares/rateLimit.middleware.js';
 import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
 
 export const adminRouter: RouterType = Router();
 
-// §14.1 — highly restricted: SYSTEM_ADMIN only, via the same MANAGE_USERS
-// operation that gates user/role/settings management (§13.2's "Manage
-// users / settings" row).
-adminRouter.get(
-  '/admin/audit-logs',
-  authMiddleware,
-  globalApiRateLimiter,
-  rbacMiddleware('MANAGE_USERS'),
-  validate({ query: securityAuditLogQuerySchema }),
-  getAuditLogsHandler,
+// All SYSTEM_ADMIN only (§13.2 "Manage users / settings"). MANAGE_USERS for
+// reads, onboarding and session termination; MANAGE_USER_SECURITY — the same
+// role plus a fresh TOTP step-up — for permission grants/revokes and 2FA
+// resets. Writes carry Idempotency-Key (INV-13) and the write rate limit.
+const admin = [authMiddleware, globalApiRateLimiter, rbacMiddleware('MANAGE_USERS')];
+const adminWrite = [authMiddleware, globalApiRateLimiter, writeRateLimiter, rbacMiddleware('MANAGE_USERS')];
+const adminSecurityWrite = [authMiddleware, globalApiRateLimiter, writeRateLimiter, rbacMiddleware('MANAGE_USER_SECURITY')];
+
+adminRouter.get('/admin/audit-logs', ...admin, validate({ query: securityAuditLogQuerySchema }), getAuditLogsHandler);
+
+adminRouter.get('/admin/branches', ...admin, listBranchesHandler);
+adminRouter.get('/admin/users', ...admin, validate({ query: listUsersQuerySchema }), listUsersHandler);
+adminRouter.post('/admin/users', ...adminWrite, validate({ body: createUserSchema }), idempotencyMiddleware, createUserHandler);
+
+adminRouter.get('/admin/users/:userId/sessions', ...admin, validate({ params: userIdParamSchema }), listSessionsHandler);
+adminRouter.post(
+  '/admin/users/:userId/sessions/revoke',
+  ...adminWrite,
+  validate({ params: userIdParamSchema, body: adminReasonSchema }),
+  idempotencyMiddleware,
+  terminateAllSessionsHandler,
+);
+adminRouter.post(
+  '/admin/users/:userId/sessions/:sessionId/revoke',
+  ...adminWrite,
+  validate({ params: userSessionParamSchema, body: adminReasonSchema }),
+  idempotencyMiddleware,
+  terminateSessionHandler,
+);
+
+adminRouter.post(
+  '/admin/users/:userId/permissions',
+  ...adminSecurityWrite,
+  validate({ params: userIdParamSchema, body: grantPermissionSchema }),
+  idempotencyMiddleware,
+  grantPermissionHandler,
+);
+adminRouter.post(
+  '/admin/users/:userId/permissions/:permission/revoke',
+  ...adminSecurityWrite,
+  validate({ params: userPermissionParamSchema, body: adminReasonSchema }),
+  idempotencyMiddleware,
+  revokePermissionHandler,
+);
+adminRouter.post(
+  '/admin/users/:userId/totp/reset',
+  ...adminSecurityWrite,
+  validate({ params: userIdParamSchema, body: adminReasonSchema }),
+  idempotencyMiddleware,
+  resetTotpHandler,
 );

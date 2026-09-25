@@ -1,7 +1,7 @@
-import { Role } from '@prisma/client';
+import { Permission, Role } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 
-import { evaluateRbac, STEP_UP_WINDOW_MS, type OperationKey } from '../src/security/rbac.js';
+import { evaluateRbac, rolesEligibleForPermission, STEP_UP_WINDOW_MS, type OperationKey } from '../src/security/rbac.js';
 
 const NOW = new Date('2026-09-17T12:00:00Z');
 const FRESH_STEP_UP = new Date(NOW.getTime() - 60_000); // 1 min ago
@@ -141,6 +141,37 @@ describe('SYSTEM_ADMIN separation of duties', () => {
     ];
     for (const operation of financialOps) {
       expect(allow(operation, Role.SYSTEM_ADMIN)).toEqual({ allowed: false, reason: 'ROLE_NOT_ELIGIBLE' });
+    }
+  });
+});
+
+describe('user management', () => {
+  it('MANAGE_USERS: SYSTEM_ADMIN only, no step-up', () => {
+    for (const role of ALL_ROLES) {
+      expect(allow('MANAGE_USERS', role, { stepUpAt: null }).allowed).toBe(role === Role.SYSTEM_ADMIN);
+    }
+  });
+
+  it('MANAGE_USER_SECURITY: SYSTEM_ADMIN only, and only with a fresh step-up', () => {
+    for (const role of ALL_ROLES.filter((r) => r !== Role.SYSTEM_ADMIN)) {
+      expect(allow('MANAGE_USER_SECURITY', role)).toEqual({ allowed: false, reason: 'ROLE_NOT_ELIGIBLE' });
+    }
+    expect(allow('MANAGE_USER_SECURITY', Role.SYSTEM_ADMIN).allowed).toBe(true);
+    expect(allow('MANAGE_USER_SECURITY', Role.SYSTEM_ADMIN, { stepUpAt: null })).toEqual({ allowed: false, reason: 'STEP_UP_REQUIRED' });
+    expect(allow('MANAGE_USER_SECURITY', Role.SYSTEM_ADMIN, { stepUpAt: STALE_STEP_UP })).toEqual({
+      allowed: false,
+      reason: 'STEP_UP_REQUIRED',
+    });
+  });
+
+  it('rolesEligibleForPermission follows the matrix, and never includes SYSTEM_ADMIN', () => {
+    expect([...rolesEligibleForPermission(Permission.DEBT_WRITE_OFF)]).toEqual([Role.GENERAL_MANAGER]);
+    expect([...rolesEligibleForPermission(Permission.COLLECTION_CANCEL)].sort()).toEqual(
+      [Role.ACCOUNTING, Role.BRANCH_MANAGER, Role.GENERAL_MANAGER].sort(),
+    );
+    for (const permission of Object.values(Permission)) {
+      expect(rolesEligibleForPermission(permission)).not.toContain(Role.SYSTEM_ADMIN);
+      expect(rolesEligibleForPermission(permission)).not.toContain(Role.COLLECTION_AGENT);
     }
   });
 });

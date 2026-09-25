@@ -38,6 +38,17 @@ export const emitToFile = (fileId: string, event: string, payload: unknown): voi
 // worker.ts (export:ready emits), each closing its own copy of this module's
 // connection on the way out. quit() (not disconnect()) so any in-flight
 // PUBLISH has a chance to be acknowledged first.
+// Session termination — sockets authenticate once at the handshake, so a
+// terminated session's open sockets must be cut explicitly, on whichever API
+// instance holds them (hence the Redis emitter, not a local io handle).
+export const disconnectUser = (userId: string): void => {
+  emitter.in(`user:${userId}`).disconnectSockets(true);
+};
+
+export const disconnectSessionFamily = (familyId: string): void => {
+  emitter.in(`session-family:${familyId}`).disconnectSockets(true);
+};
+
 export const closeEmitter = async (): Promise<void> => {
   await emitterConnection.quit();
 };

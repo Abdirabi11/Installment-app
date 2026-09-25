@@ -1,11 +1,102 @@
-import type { SecurityAuditLogQueryInput } from '@alacak-takip/shared';
+import type {
+  AdminReasonInput,
+  CreateUserInput,
+  GrantPermissionInput,
+  ListUsersQueryInput,
+  SecurityAuditLogQueryInput,
+  UserIdParamInput,
+  UserPermissionParamInput,
+  UserSessionParamInput,
+} from '@alacak-takip/shared';
 import type { Request, Response } from 'express';
 
+import { getTraceContext } from '../middlewares/traceContext.js';
+import { UnauthorizedError } from '../security/errors.js';
+import {
+  createUser,
+  grantPermission,
+  listActiveSessions,
+  listBranches,
+  listUsers,
+  resetTotp,
+  revokePermission,
+  terminateSessions,
+} from '../services/admin.service.js';
 import { getSecurityAuditLog } from '../services/audit.service.js';
 
-// §14.1 — the admin security screen. rbacMiddleware('MANAGE_USERS') already
-// restricts this to SYSTEM_ADMIN before the handler ever runs.
+// Every route in admin.routes.ts runs rbacMiddleware (MANAGE_USERS or
+// MANAGE_USER_SECURITY) before these handlers — SYSTEM_ADMIN only.
+
+const requireAuth = (req: Request) => {
+  if (!req.auth) {
+    throw new UnauthorizedError('Authentication required');
+  }
+  return req.auth;
+};
+
+const requestMeta = (req: Request) => ({
+  ip: req.ip ?? null,
+  userAgent: req.header('user-agent') ?? null,
+});
+
+// §14.1 — the admin security screen.
 export const getAuditLogsHandler = async (req: Request, res: Response): Promise<void> => {
   const query = req.query as unknown as SecurityAuditLogQueryInput;
   res.status(200).json(await getSecurityAuditLog(query));
+};
+
+export const listUsersHandler = async (req: Request, res: Response): Promise<void> => {
+  res.status(200).json(await listUsers(req.query as unknown as ListUsersQueryInput));
+};
+
+export const listBranchesHandler = async (_req: Request, res: Response): Promise<void> => {
+  res.status(200).json({ items: await listBranches() });
+};
+
+// The temporary password is in this response and nowhere else — not in the
+// audit row, not in the logs.
+export const createUserHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const result = await createUser(auth, req.body as CreateUserInput, getTraceContext(), requestMeta(req));
+  res.status(201).json(result);
+};
+
+export const grantPermissionHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const { userId } = req.params as unknown as UserIdParamInput;
+  const user = await grantPermission(auth, userId, req.body as GrantPermissionInput, new Date(), getTraceContext(), requestMeta(req));
+  res.status(200).json(user);
+};
+
+export const revokePermissionHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const { userId, permission } = req.params as unknown as UserPermissionParamInput;
+  const { reason } = req.body as AdminReasonInput;
+  res.status(200).json(await revokePermission(auth, userId, permission, reason, getTraceContext(), requestMeta(req)));
+};
+
+export const listSessionsHandler = async (req: Request, res: Response): Promise<void> => {
+  const { userId } = req.params as unknown as UserIdParamInput;
+  res.status(200).json({ items: await listActiveSessions(userId, new Date()) });
+};
+
+export const terminateAllSessionsHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const { userId } = req.params as unknown as UserIdParamInput;
+  const { reason } = req.body as AdminReasonInput;
+  res.status(200).json(await terminateSessions(auth, userId, undefined, reason, new Date(), getTraceContext(), requestMeta(req)));
+};
+
+export const terminateSessionHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const { userId, sessionId } = req.params as unknown as UserSessionParamInput;
+  const { reason } = req.body as AdminReasonInput;
+  res.status(200).json(await terminateSessions(auth, userId, sessionId, reason, new Date(), getTraceContext(), requestMeta(req)));
+};
+
+export const resetTotpHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const { userId } = req.params as unknown as UserIdParamInput;
+  const { reason } = req.body as AdminReasonInput;
+  res.status(200).json(await resetTotp(auth, userId, reason, new Date(), getTraceContext(), requestMeta(req)));
 };

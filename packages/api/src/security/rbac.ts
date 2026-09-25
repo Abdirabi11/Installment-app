@@ -87,6 +87,15 @@ export const OPERATIONS = {
   MANAGE_USERS: {
     roles: [Role.SYSTEM_ADMIN],
   },
+  // The subset of user management an intruder holding a hijacked admin
+  // session would reach for first: granting/revoking sensitive permissions
+  // and resetting another user's 2FA. Same role, plus TOTP re-entry within
+  // the last 5 minutes (§6.1 step-up) — stricter than §13.2's plain ✔ for
+  // "Manage users", deliberately.
+  MANAGE_USER_SECURITY: {
+    roles: [Role.SYSTEM_ADMIN],
+    requireStepUp: true,
+  },
   // §13.2 has no explicit dashboard/reports row. Treated as the same viewing
   // tier as View file / View statement — reports surface the same data
   // those already expose, just aggregated.
@@ -140,4 +149,17 @@ export const evaluateRbac = (operation: OperationKey, input: RbacDecisionInput, 
   }
 
   return { allowed: true };
+};
+
+// §13: "Permission grants individual sensitive operations per user on top of
+// the role" — a grant only means something for a role the matrix lets use it.
+// Derived from OPERATIONS so it can never drift from the matrix itself.
+export const rolesEligibleForPermission = (permission: Permission): readonly Role[] => {
+  const roles = new Set<Role>();
+  for (const rule of Object.values(OPERATIONS) as OperationRule[]) {
+    if (rule.permission === permission) {
+      for (const role of rule.roles) roles.add(role);
+    }
+  }
+  return [...roles];
 };

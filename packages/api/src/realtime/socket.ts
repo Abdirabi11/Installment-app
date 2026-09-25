@@ -11,6 +11,7 @@ import { logWithContext } from '../observability/logger.js';
 import type { AuthContext } from '../security/authContext.js';
 import { TokenInvalidError, verifyAccessToken } from '../security/jwt.js';
 import { assertMfaSatisfied } from '../security/mfaPolicy.js';
+import { assertSessionAlive } from '../services/session.service.js';
 import { fileScopeFilter } from '../services/file.service.js';
 
 // §21 — "Socket.IO with the Redis adapter so instances can scale
@@ -23,19 +24,24 @@ import { fileScopeFilter } from '../services/file.service.js';
 declare module 'socket.io' {
   interface Socket {
     auth?: AuthContext;
+    sessionFamilyId?: string;
   }
 }
 
-const authenticateSocket = async (socket: Socket): Promise<AuthContext> => {
+const authenticateSocket = async (socket: Socket): Promise<{ auth: AuthContext; familyId: string }> => {
   const token = socket.handshake.auth['token'] as unknown;
   if (typeof token !== 'string' || token.length === 0) {
     throw new TokenInvalidError('Missing token');
   }
   const payload = await verifyAccessToken(token);
-  // Same §6.1 rule as authMiddleware: no socket for a mandatory-MFA role
-  // unless its session passed 2FA.
+  // Same rules as authMiddleware: a live session, and for a mandatory-MFA
+  // role, one that passed 2FA.
+  const { familyId } = await assertSessionAlive(payload.sessionId, payload.sub, new Date());
   assertMfaSatisfied(payload);
-  return { userId: payload.sub, role: payload.role, branchId: payload.branchId, sessionId: payload.sessionId };
+  return {
+    auth: { userId: payload.sub, role: payload.role, branchId: payload.branchId, sessionId: payload.sessionId },
+    familyId,
+  };
 };
 
 // Same eligibility as fileScopeFilter's role switch, restated for a branch
@@ -83,8 +89,9 @@ export const initSocketServer = (httpServer: HttpServer): SocketServerHandle => 
 
   io.use((socket, next) => {
     authenticateSocket(socket)
-      .then((auth) => {
+      .then(({ auth, familyId }) => {
         socket.auth = auth;
+        socket.sessionFamilyId = familyId;
         next();
       })
       .catch(() => next(new Error('Unauthorized')));
@@ -100,6 +107,13 @@ export const initSocketServer = (httpServer: HttpServer): SocketServerHandle => 
     // Every connection automatically gets its own notification room —
     // there's nothing to authorize, it's always their own user id.
     void socket.join(`user:${auth.userId}`);
+    // Lets a terminated session's sockets be disconnected without touching
+    // the same user's other devices (realtime/emitter.ts
+    // disconnectSessionFamily). Family, not session id: rotation moves the
+    // live row within the family while this socket stays connected.
+    if (socket.sessionFamilyId) {
+      void socket.join(`session-family:${socket.sessionFamilyId}`);
+    }
 
     socket.on('join:branch', (branchId: unknown, ack?: (ok: boolean) => void) => {
       const ok = typeof branchId === 'string' && canJoinBranch(auth, branchId);

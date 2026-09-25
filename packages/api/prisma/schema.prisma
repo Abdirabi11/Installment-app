@@ -73,6 +73,7 @@ model Session {
   revokedAt        DateTime?
   createdAt        DateTime @default(now())
   @@index([userId, revokedAt])
+  @@index([familyId, revokedAt]) // per-request liveness check (session.service assertSessionAlive)
 }
 
 model UserPermission {

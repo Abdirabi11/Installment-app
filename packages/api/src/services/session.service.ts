@@ -5,6 +5,7 @@ import type { Session } from '@prisma/client';
 import { prisma } from '../db.js';
 import { logWithContext } from '../observability/logger.js';
 import { generateRefreshToken, hashRefreshToken } from '../security/refreshToken.js';
+import { UnauthorizedError } from '../security/errors.js';
 import { writeSecurityEvent } from './audit.service.js';
 
 const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -14,6 +15,38 @@ export class RefreshTokenReuseError extends Error {}
 
 export type SessionMeta = { ip: string | null; userAgent: string | null };
 export type IssuedSession = { session: Session; refreshToken: string };
+
+// ══════════ Per-request session liveness — §6.1 "revocable server-side" ══════════
+// An access token is a 15-minute JWT; without this, terminating a session
+// (admin, logout, reuse detection, 2FA reset) left its access tokens working
+// until they expired. Checked on every authenticated request and socket
+// handshake.
+//
+// Liveness is judged per rotation *family*, not per row: refresh rotation
+// consumes the current row and issues its successor in the same family, and
+// an access token minted just before a rotation must keep working. Every
+// real termination — logout, admin termination, reuse detection — leaves the
+// family with no live row, so its tokens die immediately.
+export const assertSessionAlive = async (
+  sessionId: string,
+  userId: string,
+  now: Date,
+): Promise<{ familyId: string }> => {
+  const session = await prisma.session.findUnique({
+    where: { id: sessionId },
+    select: { userId: true, familyId: true, user: { select: { isActive: true } } },
+  });
+  if (!session || session.userId !== userId || !session.user.isActive) {
+    throw new UnauthorizedError('Session is no longer valid');
+  }
+  const live = await prisma.session.count({
+    where: { familyId: session.familyId, revokedAt: null, expiresAt: { gt: now } },
+  });
+  if (live === 0) {
+    throw new UnauthorizedError('Session is no longer valid');
+  }
+  return { familyId: session.familyId };
+};
 
 // mfaAt: when this session passed 2FA, or null for a password-only session.
 // Only the login/enrollment handlers that actually verified a second factor

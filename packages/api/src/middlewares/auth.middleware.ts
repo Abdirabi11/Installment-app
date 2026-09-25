@@ -4,6 +4,7 @@ import { UnauthorizedError } from '../security/errors.js';
 import { verifyAccessToken } from '../security/jwt.js';
 import { assertMfaSatisfied } from '../security/mfaPolicy.js';
 import { writeSecurityEvent } from '../services/audit.service.js';
+import { assertSessionAlive } from '../services/session.service.js';
 import { getTraceContext } from './traceContext.js';
 
 const BEARER_PREFIX = 'Bearer ';
@@ -25,6 +26,9 @@ export const authMiddleware: RequestHandler = async (
 
   try {
     const payload = await verifyAccessToken(token);
+    // Terminated sessions (logout, admin, reuse detection, 2FA reset) and
+    // deactivated users stop here — not 15 minutes later when the JWT expires.
+    await assertSessionAlive(payload.sessionId, payload.sub, new Date());
     // §6.1 — mandatory-MFA roles act only through MFA-verified sessions,
     // on every request, not just at login.
     try {
