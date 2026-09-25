@@ -28,16 +28,6 @@ const assertPlanAccess = (auth: AuthContext): void => {
   }
 };
 
-export type StubAllocationResult = { readonly allocations: readonly never[]; readonly remainder: bigint };
-
-// STUB — the real allocation engine (packages/domain/src/allocation) lands
-// in Sprint 4: allocate(amount, installments, mode, today). A down payment
-// isn't matched against any generated installment (installments only cover
-// totalAmount - downPayment), so until the real engine defines that rule,
-// this deliberately allocates nothing and reports the full amount as
-// remainder rather than guessing.
-const stubAllocateDownPayment = (amount: bigint): StubAllocationResult => ({ allocations: [], remainder: amount });
-
 export type PlanDto = {
   id: string;
   fileId: string;
@@ -292,10 +282,11 @@ export const activatePlan = async (
       });
       downPaymentCollectionId = collection.id;
 
-      // Sprint 4 replaces this with the real allocate() engine
-      // (packages/domain/src/allocation). No CollectionAllocation rows are
-      // written for it here — see the stub's own doc comment for why.
-      stubAllocateDownPayment(downPayment);
+      // No CollectionAllocation rows, by design and permanently: installments
+      // only cover totalAmount - downPayment (INV-1), so there is no
+      // installment for a down payment to be allocated to. It is a real
+      // Collection (isDownPayment) plus its COLLECTION ledger credit, and
+      // nightly reconciliation expects exactly zero allocations for it.
 
       await tx.ledgerEntry.create({
         data: {

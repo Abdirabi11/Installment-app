@@ -1,5 +1,6 @@
 import { Worker, type Job } from 'bullmq';
 
+import { env } from './config/env.js';
 import { prisma } from './db.js';
 import { runExport } from './exports/export.service.js';
 import { bullConnection } from './jobs/connection.js';
@@ -17,6 +18,7 @@ import {
   type WebhookDispatchJob,
 } from './jobs/queues.js';
 import { logWithContext } from './observability/logger.js';
+import { startMetricsServer } from './observability/metrics.js';
 import { agingTaskGenerator, dailyStatusSweep } from './services/aging.service.js';
 import { purgeExpiredIdempotencyRecords } from './services/idempotency.service.js';
 import { toLocalDate } from './services/localDate.util.js';
@@ -120,7 +122,7 @@ const sweepWorker = new Worker<SweepJob>(
         // §12.3 — the ultimate safety net. Logged inside the function at
         // 'fatal' when mismatches are found; this line just records that the
         // job itself ran to completion.
-        const result = await runNightlyReconciliation();
+        const result = await runNightlyReconciliation(now);
         logWithContext('info', 'nightly reconciliation job finished', { jobId: job.id, totalMismatches: result.totalMismatches });
         return;
       }
@@ -186,6 +188,10 @@ const registerSweepSchedule = async (): Promise<void> => {
   }
 };
 
+// §20 — internal Prometheus endpoint (reconciliation_mismatches_total and
+// friends live in this process, where the jobs run).
+const metricsServer = startMetricsServer(env.METRICS_PORT);
+
 registerSweepSchedule()
   .then(() => {
     logWithContext('info', 'worker entrypoint started — sweep schedule registered', {
@@ -222,6 +228,7 @@ const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
 
   try {
     await Promise.all(workers.map((worker) => worker.close()));
+    await new Promise<void>((resolve) => metricsServer.close(() => resolve()));
     await prisma.$disconnect();
     await Promise.all([bullConnection.quit(), closeEmitter()]);
     logWithContext('info', 'worker shutdown complete');

@@ -1,18 +1,20 @@
+import { deriveInstallmentStatus, type LocalDate } from '@alacak-takip/domain';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 
 import { prisma } from '../db.js';
 import { logWithContext } from '../observability/logger.js';
+import { reconciliationLastRunTimestamp, reconciliationMismatchesTotal } from '../observability/metrics.js';
+import { toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits } from './money.util.js';
 
 // §12.3 — "the single most important job. Independently recomputes from
 // immutable source data and compares against every cache. Any mismatch: do
 // not auto-repair. Write a ReconciliationFinding ... and alert immediately."
 //
-// This sprint implements the 5 checks the sprint brief calls out explicitly
-// (a subset of §12.3's fuller list — it also names "cancelled collections
-// net to zero", "exactly one ACTIVE plan per file", and "installment status
-// matches the derivation function", which are not part of this pass).
+// All seven §12.3 checks. ("Cancelled collections net to zero" is covered by
+// check 1: an installment's cache is compared against the sum of *all* its
+// allocation rows, originals and reversals alike.)
 const decimalLikeSchema = z
   .custom<Prisma.Decimal | string | number>(
     (val) => val instanceof Prisma.Decimal || typeof val === 'string' || typeof val === 'number',
@@ -25,7 +27,19 @@ export type CheckName =
   | 'COLLECTION_ALLOCATION_SUM'
   | 'FILE_LEDGER_BALANCE'
   | 'PLAN_INV1'
-  | 'ADVANCE_USED_AMOUNT';
+  | 'ADVANCE_USED_AMOUNT'
+  | 'ACTIVE_PLAN_COUNT'
+  | 'INSTALLMENT_STATUS';
+
+const CHECK_NAMES: readonly CheckName[] = [
+  'INSTALLMENT_PAID_AMOUNT',
+  'COLLECTION_ALLOCATION_SUM',
+  'FILE_LEDGER_BALANCE',
+  'PLAN_INV1',
+  'ADVANCE_USED_AMOUNT',
+  'ACTIVE_PLAN_COUNT',
+  'INSTALLMENT_STATUS',
+];
 
 const minor = (d: Prisma.Decimal): bigint => decimalToMinorUnits(d);
 
@@ -36,8 +50,8 @@ const recordFinding = async (
   checkName: CheckName,
   entityType: string,
   entityId: string,
-  expected: bigint,
-  actual: bigint,
+  expected: bigint | string,
+  actual: bigint | string,
   note?: string,
 ): Promise<void> => {
   await prisma.reconciliationFinding.create({
@@ -85,17 +99,25 @@ export const checkInstallmentPaidAmount = async (): Promise<number> => {
 // — INV-2. Cancelled collections are excluded: a cancelled collection's
 // "true" allocated amount is zero (original + reversal net out), not its
 // original amount field, so comparing them here would be a false positive
-// on every single cancellation rather than a real mismatch. ══════════
+// on every single cancellation rather than a real mismatch.
+//
+// Down payments (isDownPayment) are real collections that by design have NO
+// allocations: installments only cover totalAmount - downPayment (INV-1), so
+// there is nothing for a down payment to be allocated to. Comparing their
+// amount against Σ allocations flagged every file with a down payment, every
+// night. They are not skipped outright, though: their expected allocation is
+// zero, so a down payment that somehow *did* get allocation rows — money
+// counted twice against the installments — is still caught. ══════════
 const collectionRowSchema = z.object({ id: z.string().uuid(), amount: decimalLikeSchema, allocated: decimalLikeSchema });
 
 export const checkCollectionAllocationSum = async (): Promise<number> => {
   const rows = z.array(collectionRowSchema).parse(await prisma.$queryRaw`
-    SELECT c.id, c.amount, COALESCE(SUM(ca.amount), 0) AS allocated
+    SELECT c.id, CASE WHEN c."isDownPayment" THEN 0 ELSE c.amount END AS amount, COALESCE(SUM(ca.amount), 0) AS allocated
     FROM "Collection" c
     LEFT JOIN "CollectionAllocation" ca ON ca."collectionId" = c.id AND ca."isReversal" = false
     WHERE c."cancelledAt" IS NULL
-    GROUP BY c.id, c.amount
-    HAVING c.amount <> COALESCE(SUM(ca.amount), 0)
+    GROUP BY c.id, c.amount, c."isDownPayment"
+    HAVING CASE WHEN c."isDownPayment" THEN 0 ELSE c.amount END <> COALESCE(SUM(ca.amount), 0)
   `);
 
   for (const row of rows) {
@@ -213,6 +235,122 @@ export const checkAdvanceUsedAmount = async (): Promise<number> => {
   return rows.length;
 };
 
+// ══════════ Check 6 (INV-5): active-plan count per file ══════════
+// The partial unique index already makes a second ACTIVE plan impossible, so
+// in practice this catches the other half of "exactly one":
+//   - an ACTIVE file with no ACTIVE plan (activation half-applied, or a plan
+//     moved out of ACTIVE without its file following) — nothing can be
+//     posted against it;
+//   - a DRAFT file that already has an ACTIVE plan (activation flips both in
+//     one transaction, so this is never a legitimate in-between state);
+//   - more than one on any file, should the index ever be dropped.
+// COMPLETED / WRITTEN_OFF / CANCELLED files may keep their last plan ACTIVE
+// (no plan transition is required when a file closes), so only the upper
+// bound applies to them.
+const planCountRowSchema = z.object({ fileId: z.string().uuid(), fileStatus: z.string(), activePlans: z.number().int() });
+
+export const checkActivePlanCount = async (): Promise<number> => {
+  const rows = z.array(planCountRowSchema).parse(await prisma.$queryRaw`
+    SELECT f.id AS "fileId", f.status::text AS "fileStatus",
+      (COUNT(p.id) FILTER (WHERE p.status = 'ACTIVE'))::int AS "activePlans"
+    FROM "ReceivableFile" f
+    LEFT JOIN "InstallmentPlan" p ON p."fileId" = f.id
+    GROUP BY f.id, f.status
+    HAVING (f.status = 'ACTIVE' AND COUNT(p.id) FILTER (WHERE p.status = 'ACTIVE') <> 1)
+        OR (f.status = 'DRAFT' AND COUNT(p.id) FILTER (WHERE p.status = 'ACTIVE') <> 0)
+        OR COUNT(p.id) FILTER (WHERE p.status = 'ACTIVE') > 1
+  `);
+
+  for (const row of rows) {
+    const expected = row.fileStatus === 'ACTIVE' ? 1n : row.fileStatus === 'DRAFT' ? 0n : 1n;
+    await recordFinding('ACTIVE_PLAN_COUNT', 'ReceivableFile', row.fileId, expected, BigInt(row.activePlans), `fileStatus=${row.fileStatus}`);
+  }
+  return rows.length;
+};
+
+// ══════════ Check 7: Installment.status vs deriveInstallmentStatus ══════════
+// The status column is a cache of a pure function (§8) of amount,
+// paidAmount, dueDate, the first allocation's date and today. Recomputed
+// here for every installment of every ACTIVE plan with exactly the inputs
+// the posting path uses (recomputeInstallmentsAndFile): firstAllocationDate
+// is the earliest paidAt among non-reversal allocations of non-cancelled
+// collections.
+//
+// §12.3: "Statuses are the one exception — those are recomputed, since they
+// legitimately change with the date." So a mismatch is both recorded (it
+// means the 00:05 daily-status-sweep or a posting left a stale status — worth
+// knowing) and repaired. The repair is a compare-and-swap on the exact
+// status and paidAmount read here, so a posting that lands between the read
+// and the write is never overwritten with a status computed from stale data.
+//
+// A CANCELLED installment is taken as cancelled — cancellation is an input to
+// the derivation, not something it can infer from amounts.
+const STATUS_BATCH_SIZE = 1_000;
+
+export const checkInstallmentStatus = async (today: LocalDate): Promise<number> => {
+  let mismatches = 0;
+  let cursor: string | undefined;
+
+  for (;;) {
+    const batch = await prisma.installment.findMany({
+      where: { plan: { status: 'ACTIVE' } },
+      select: { id: true, amount: true, paidAmount: true, dueDate: true, status: true },
+      orderBy: { id: 'asc' },
+      take: STATUS_BATCH_SIZE,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    });
+    if (batch.length === 0) {
+      return mismatches;
+    }
+    cursor = batch[batch.length - 1]?.id;
+
+    const allocations = await prisma.collectionAllocation.findMany({
+      where: { installmentId: { in: batch.map((i) => i.id) }, isReversal: false, collection: { cancelledAt: null } },
+      select: { installmentId: true, collection: { select: { paidAt: true } } },
+    });
+    const firstPaidAt = new Map<string, Date>();
+    for (const a of allocations) {
+      const seen = firstPaidAt.get(a.installmentId);
+      if (!seen || a.collection.paidAt < seen) {
+        firstPaidAt.set(a.installmentId, a.collection.paidAt);
+      }
+    }
+
+    for (const installment of batch) {
+      const first = firstPaidAt.get(installment.id);
+      const derived = deriveInstallmentStatus({
+        amount: minor(installment.amount),
+        paidAmount: minor(installment.paidAmount),
+        dueDate: toLocalDate(installment.dueDate),
+        firstAllocationDate: first ? toLocalDate(first) : null,
+        today,
+        cancelled: installment.status === 'CANCELLED',
+      });
+      if (derived === installment.status) {
+        continue;
+      }
+
+      mismatches += 1;
+      const repaired = await prisma.installment.updateMany({
+        where: { id: installment.id, status: installment.status, paidAmount: installment.paidAmount },
+        data: { status: derived },
+      });
+      await recordFinding(
+        'INSTALLMENT_STATUS',
+        'Installment',
+        installment.id,
+        derived,
+        installment.status,
+        repaired.count === 1 ? 'status recomputed (§12.3)' : 'not repaired: row changed concurrently',
+      );
+    }
+
+    if (batch.length < STATUS_BATCH_SIZE) {
+      return mismatches;
+    }
+  }
+};
+
 export type NightlyReconciliationResult = {
   totalMismatches: number;
   byCheck: Record<CheckName, number>;
@@ -221,20 +359,41 @@ export type NightlyReconciliationResult = {
 // §12.2's `nightly-reconciliation` (02:00) job body. Every check runs
 // regardless of whether an earlier one found mismatches — a bad
 // Installment cache shouldn't hide an unrelated CustomerAdvance overuse.
-export const runNightlyReconciliation = async (): Promise<NightlyReconciliationResult> => {
+// `now` is injected (the status check needs "today"), never read here.
+export const runNightlyReconciliation = async (now: Date): Promise<NightlyReconciliationResult> => {
   const byCheck: Record<CheckName, number> = {
     INSTALLMENT_PAID_AMOUNT: await checkInstallmentPaidAmount(),
     COLLECTION_ALLOCATION_SUM: await checkCollectionAllocationSum(),
     FILE_LEDGER_BALANCE: await checkFileLedgerBalance(),
     PLAN_INV1: await checkPlanInv1(),
     ADVANCE_USED_AMOUNT: await checkAdvanceUsedAmount(),
+    ACTIVE_PLAN_COUNT: await checkActivePlanCount(),
+    INSTALLMENT_STATUS: await checkInstallmentStatus(toLocalDate(now)),
   };
   const totalMismatches = Object.values(byCheck).reduce((sum, n) => sum + n, 0);
 
-  logWithContext(totalMismatches > 0 ? 'fatal' : 'info', 'nightly reconciliation complete', {
-    totalMismatches,
-    ...byCheck,
-  });
+  // §20 metric. inc(…, 0) for clean checks too, so every check's series
+  // exists from the first run and an alert on increase() has data to read.
+  for (const check of CHECK_NAMES) {
+    reconciliationMismatchesTotal.inc({ check }, byCheck[check]);
+  }
+  reconciliationLastRunTimestamp.set(Math.floor(now.getTime() / 1000));
+
+  if (totalMismatches > 0) {
+    // The alert line. One per run, stable message and fields, so a log-based
+    // alert rule can key on `alert: 'RECONCILIATION_MISMATCH'`; the per-row
+    // detail is in the individual 'fatal' lines above and in
+    // ReconciliationFinding.
+    logWithContext('fatal', `RECONCILIATION ALERT: ${totalMismatches} mismatch(es) found`, {
+      alert: 'RECONCILIATION_MISMATCH',
+      severity: 'CRITICAL',
+      totalMismatches,
+      checksFailing: CHECK_NAMES.filter((c) => byCheck[c] > 0),
+      byCheck,
+    });
+  } else {
+    logWithContext('info', 'nightly reconciliation complete: no mismatches', { totalMismatches, byCheck });
+  }
 
   return { totalMismatches, byCheck };
 };
