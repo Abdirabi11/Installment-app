@@ -39,7 +39,7 @@ Runtime	Node.js 22 LTS
 Language	TypeScript, strict
 HTTP	Express 5
 Validation	Zod (shared with frontend)
-ORM	Prisma 6 + raw SQL for reports and locking
+ORM	Prisma 5.22.0 (exact pin) + raw SQL for reports and locking — see §25.3
 Database	PostgreSQL 16
 Cache / queue backend	Redis 7
 Jobs	BullMQ (queues + repeatable schedules)
@@ -109,8 +109,10 @@ alacak-takip/
 │        ├─ schema.prisma
 │        └─ migrations/
 │
-└─ apps/web/                   # Next.js — imports packages/shared only
+└─ apps/web/                   # Next.js — imports packages/shared and packages/domain (pure functions only)
 The rule that makes this work: packages/domain has no I/O and no dependency on api. Current date is always a parameter, never new Date() inside a domain function. This is what makes the money logic testable and reproducible.
+
+apps/web may import packages/domain because domain is pure: the same allocate() and generateSchedule() that the API runs power the UI's live previews (collection allocation, plan preview), so the preview never drifts from the posted result. The server stays authoritative — a web-side result is a preview only and is never trusted as input. The dependency points one way: domain and shared must never import from apps/web or packages/api.
 
 3. Runtime topology
 Two Node processes from the same image, different entrypoints.
@@ -1073,3 +1075,10 @@ node-cron → BullMQ repeatable jobs. node-cron fires in whichever process holds
 JavaScript → TypeScript, no exceptions. Listed as an option in the brief; it is not a real one for a system that moves money. strict: true throughout.
 
 Two things in the requested stack that are right and worth stating: domain events as an in-process emitter with side effects on BullMQ is exactly correct here — it gives decoupling without the operational weight of a broker, and without the trap of event sourcing. And idempotency is not "if needed": every write endpoint gets it (INV-13), because a collection agent double-clicking on a bad connection is a routine event, and recording the payment twice is a real financial error.
+
+25.3 From this document's own earlier decisions
+Two amendments made after Sprint 0 infrastructure work:
+
+Prisma 6 → Prisma 5.22.0. prisma and @prisma/client are pinned to exactly 5.22.0 (no caret) and must always be the same version. The CLI is only ever run through the workspace (pnpm exec / pnpm --filter @alacak-takip/api exec), never pnpm dlx or npx, which bypass the lockfile and pulled a newer CLI whose generated client didn't match the installed runtime. Moving to a newer major is a dedicated change of its own — both packages bumped together to one exact version, integration and concurrency suites as the gate — never bundled with feature work.
+
+apps/web → packages/domain. §2 originally allowed apps/web to import packages/shared only. It now also imports packages/domain, for the reasons given in §2. packages/domain's purity rules are unchanged, and are what make this safe.

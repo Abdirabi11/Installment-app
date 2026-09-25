@@ -71,8 +71,17 @@ services:
   # uploads/downloads and MinIO's console are never reachable over plain
   # HTTP from the internet — see the README's "Object storage in
   # production" note.
+  #
+  # Image: Chainguard's free MinIO build — quay.io/minio and bitnami/minio
+  # both stopped serving free pulls (401/404). Chainguard's free tier only
+  # publishes the moving `latest` tag, so it is pinned by digest here: a
+  # floating tag is the same class of non-determinism as the `pnpm dlx
+  # prisma` bug. To upgrade, resolve a new digest for `latest` and bump it
+  # deliberately. Runs as uid 65532 (not root); the image's /data is 0777 so
+  # a fresh minio_data volume is writable, and it ships `mc`, which the
+  # healthcheck below relies on.
   minio:
-    image: quay.io/minio/minio:latest
+    image: cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 # latest as of 2026-09-25
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
@@ -93,8 +102,10 @@ services:
   # One-shot: creates S3_BUCKET if it doesn't exist yet, then exits.
   # Unlike a real S3 bucket, MinIO never creates one on first PutObject —
   # s3.service.ts has no bucket-creation logic of its own (§18).
+  # `-dev` variant because the entrypoint below needs /bin/sh, which the
+  # plain minio-client image does not ship. Pinned by digest, same as minio.
   minio-init:
-    image: quay.io/minio/mc:latest
+    image: cgr.dev/chainguard/minio-client@sha256:f0dd93b48af1f8a641edcd3c64661c8dbe05189bd2ef2f8cea216eb18af10bf8 # latest-dev as of 2026-09-25
     restart: "no"
     depends_on:
       minio:

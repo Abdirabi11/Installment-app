@@ -1,12 +1,18 @@
 generator client {
-  provider      = "prisma-client-js"
-  // "native" keeps local dev working (macOS/Linux, whatever generates it);
-  // the other two cover Docker builds under both a real Linux host and
-  // QEMU-emulated cross-arch builds (e.g. `docker buildx build --platform
-  // linux/amd64` from an Apple Silicon Mac) — Prisma's own engine-detection
-  // has had bugs specifically under emulation, so listing both explicitly
-  // is cheap insurance against a wrong-engine-selected-at-runtime failure.
-  binaryTargets = ["native", "linux-arm64-openssl-3.0.x", "debian-openssl-3.0.x"]
+  provider = "prisma-client-js"
+  // Deliberately no explicit binaryTargets: every `prisma generate` in this
+  // repo runs inside the exact container it'll be used in (the build and
+  // prod-deps stages of packages/api/Dockerfile each generate fresh on the
+  // same node:22-bookworm-slim base the runner uses) or on the developer's
+  // own machine, and the implicit default, "native", resolves correctly for
+  // each of those.
+  // Tried adding extra cross-platform targets here (arm64 + debian-openssl)
+  // as insurance against QEMU cross-arch builds; reverted — it forces
+  // `prisma generate` to fetch an engine binary from binaries.prisma.sh for
+  // a platform this pipeline never actually runs on, which is a hard
+  // network dependency this build doesn't otherwise have and failed in
+  // testing. Revisit only if this repo actually adopts
+  // `docker buildx build --platform`.
 }
 
 datasource db {
