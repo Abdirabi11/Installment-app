@@ -18,7 +18,8 @@ const positiveAmountArb = fc.bigInt({ min: 1n, max: 1_000_000n });
 
 // remaining is always in [0, amount] — a snapshot invariant enforced by the
 // caller (installment.paidAmount can never legitimately exceed its amount).
-const installmentArb: fc.Arbitrary<InstallmentSnapshot> = fc
+// ids are assigned per array below (they must be unique within a set).
+const installmentArb: fc.Arbitrary<Omit<InstallmentSnapshot, 'id'>> = fc
   .record({
     seq: fc.integer({ min: 1, max: 1000 }),
     dueDate: localDateArb,
