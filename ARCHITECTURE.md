@@ -760,7 +760,10 @@ REFUND	Flagged; actual Refund requires REFUND_ISSUE permission separately
 OFFSET	Applied to another open file of the same customer; ADVANCE_APPLIED entry
 9.1 Posting transaction
 await prisma.$transaction(async (tx) => {
-  // 1. serialise all posting on this file
+  // 1. serialise all posting on this file — file row first, then plan
+  await tx.$queryRaw`
+    SELECT id FROM receivable_files WHERE id = ${fileId}
+    FOR NO KEY UPDATE`;
   await tx.$queryRaw`
     SELECT id FROM installment_plans
     WHERE file_id = ${fileId} AND status = 'ACTIVE'
@@ -789,7 +792,9 @@ await prisma.$transaction(async (tx) => {
 }, { isolationLevel: 'ReadCommitted', timeout: 10_000 });
 
 pending.forEach(e => events.emit(e));   // post-commit
-Isolation READ COMMITTED with the explicit row lock. Contention is per-file, not global. Idempotency-Key on the endpoint prevents a double-submitted payment from being recorded twice.
+Isolation READ COMMITTED with the explicit row lock. Contention is per-file, not global.
+
+Lock hierarchy: every transaction that mutates a file's installments or status (posting, cancellation, correction, advance application, plan activation) locks ReceivableFile → ACTIVE InstallmentPlan → Collection, in that order, and never the reverse. Posting writes the file row late (the COMPLETED flip) while cancellation needs it early, so any path that locks the plan before the file deadlocks against the other. The file lock is FOR NO KEY UPDATE, so it doesn't block the FOR KEY SHARE locks that foreign-key checks take (an OFFSET disposition writes a ledger row against another file). Idempotency-Key on the endpoint prevents a double-submitted payment from being recorded twice.
 
 Cancellation (§16) never deletes: sets the three cancellation fields (the only post-posting writes), inserts negated isReversal allocation rows, inserts a REVERSAL ledger entry, recomputes statuses, writes audit. Correction (§17) is cancel + post-new linked by replacesId.
 

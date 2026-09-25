@@ -21,6 +21,7 @@ process.env['DATABASE_URL'] = match[1];
 let prisma: PrismaClient;
 let Role: typeof RoleType;
 let postCollection: typeof import('../src/services/collection.service.js').postCollection;
+let cancelCollection: typeof import('../src/services/collection.service.js').cancelCollection;
 let DomainError: typeof import('../src/security/errors.js').DomainError;
 
 const FIXTURE_TAG = `CONC-${Date.now()}`;
@@ -68,7 +69,7 @@ const deleteFileFixture = async (fixture: { file: { id: string }; plan: { id: st
 beforeAll(async () => {
   ({ prisma } = await import('../src/db.js'));
   ({ Role } = await import('@prisma/client'));
-  ({ postCollection } = await import('../src/services/collection.service.js'));
+  ({ postCollection, cancelCollection } = await import('../src/services/collection.service.js'));
   ({ DomainError } = await import('../src/security/errors.js'));
 
   branch = await prisma.branch.create({ data: { code: `${FIXTURE_TAG}-B`, name: `${FIXTURE_TAG} Branch` } });
@@ -229,5 +230,81 @@ describe('extreme concurrency — N parallel postCollection against one Receivab
       await deleteFileFixture({ file, plan, installment });
     },
     30_000,
+  );
+});
+
+describe('lock ordering — postCollection racing cancelCollection on one ReceivableFile', () => {
+  it(
+    'payoff vs cancel: both commit in either order, never deadlock, and the installment cache matches its allocations',
+    async () => {
+      // The deadlock this guards against: posting used to lock
+      // InstallmentPlan first and only touch ReceivableFile at the end (the
+      // COMPLETED flip in recomputeInstallmentsAndFile), while cancellation
+      // locked ReceivableFile first and then InstallmentPlan. A payoff and a
+      // cancel racing on one file each held the lock the other needed next —
+      // Postgres aborts one with 40P01. Every path now locks ReceivableFile
+      // → InstallmentPlan in that order, so one simply waits for the other.
+      //
+      // The interleaving is timing-dependent, so it is run for several
+      // rounds on a fresh file each time rather than trusted to one attempt.
+      const ROUNDS = 15;
+      const auth = { userId: agent.id, role: Role.COLLECTION_AGENT, branchId: branch.id, sessionId: randomUUID() };
+      const today = { year: new Date().getUTCFullYear(), month: new Date().getUTCMonth() + 1, day: new Date().getUTCDate() };
+
+      for (let round = 0; round < ROUNDS; round++) {
+        const fixture = await createFileWithOneInstallment('1000.00');
+        const { file, installment } = fixture;
+
+        // Seed, serially: a 400.00 partial payment — the collection the race cancels.
+        const seed = await postCollection(
+          auth,
+          file.id,
+          { amount: 400_00n, paidAt: today, method: 'CASH', mode: { kind: 'AUTO' } },
+          `${FIXTURE_TAG}-race-seed-${round}`,
+          undefined,
+          { ip: null, userAgent: null },
+          new Date(),
+        );
+
+        // Race: pay off the remaining 600.00 (flips the file to COMPLETED —
+        // the ReceivableFile write) against cancelling the 400.00 seed.
+        // Either serial order is valid and both succeed: payoff-then-cancel
+        // completes the file and cancellation reopens it; cancel-then-payoff
+        // never completes it. Both end at 600.00 paid on an ACTIVE file.
+        const results = await Promise.allSettled([
+          postCollection(
+            auth,
+            file.id,
+            { amount: 600_00n, paidAt: today, method: 'CASH', mode: { kind: 'AUTO' } },
+            `${FIXTURE_TAG}-race-payoff-${round}`,
+            undefined,
+            { ip: null, userAgent: null },
+            new Date(),
+          ),
+          cancelCollection(auth, seed.id, 'lock-order race test', undefined, { ip: null, userAgent: null }, new Date()),
+        ]);
+
+        const failures = results.flatMap((r) => (r.status === 'rejected' ? [r.reason as unknown] : []));
+        expect(failures, `round ${round}: ${failures.map(String).join(' | ')}`).toEqual([]);
+
+        const installmentAfter = await prisma.installment.findUniqueOrThrow({ where: { id: installment.id } });
+        expect(installmentAfter.paidAmount.toString()).toBe('600');
+
+        const fileAfter = await prisma.receivableFile.findUniqueOrThrow({ where: { id: file.id } });
+        expect(fileAfter.status).toBe('ACTIVE');
+
+        // The cache agrees with the append-only allocation rows (reversals
+        // included as negatives) and with the collections still standing.
+        const allocations = await prisma.collectionAllocation.findMany({ where: { installmentId: installment.id } });
+        const allocatedSum = allocations.reduce((sum, a) => sum + minorUnits(a.amount), 0n);
+        const standing = await prisma.collection.findMany({ where: { fileId: file.id, cancelledAt: null } });
+        const standingSum = standing.reduce((sum, c) => sum + minorUnits(c.amount), 0n);
+        expect(allocatedSum).toBe(600_00n);
+        expect(standingSum).toBe(600_00n);
+
+        await deleteFileFixture(fixture);
+      }
+    },
+    120_000,
   );
 });

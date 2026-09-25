@@ -138,6 +138,32 @@ const applyRemainderDisposition = async (
   }
 };
 
+// ══════════ Lock hierarchy for financial mutations on a file — §9.1 ══════════
+// Every transaction that changes a file's installments or status (posting,
+// cancellation, correction, advance application) takes its locks in ONE
+// order: ReceivableFile → ACTIVE InstallmentPlan → (Collection, for cancel).
+// Posting once locked only the plan and wrote ReceivableFile later (the
+// COMPLETED flip in recomputeInstallmentsAndFile) while cancellation locked
+// the file first — racing a payoff against a cancel deadlocked (40P01).
+// Taking the file lock up front, everywhere, removes that cycle.
+//
+// FOR NO KEY UPDATE rather than FOR UPDATE on the file: it still serialises
+// every mutation of this file against each other (and against plan
+// activation's FOR UPDATE), but does not block the FOR KEY SHARE lock that
+// foreign-key checks take. An OFFSET disposition inserts a LedgerEntry
+// against a *different* file; under FOR UPDATE, two files offsetting into
+// each other concurrently would deadlock on those FK checks instead. It is
+// the same lock Postgres takes for the plain UPDATE this row later gets.
+// Explicit ::uuid casts: Prisma binds interpolated params as `text`, and
+// Postgres has no implicit uuid = text operator.
+export const lockFileForFinancialMutation = async (tx: Prisma.TransactionClient, fileId: string): Promise<void> => {
+  await tx.$queryRaw`SELECT id FROM "ReceivableFile" WHERE id = ${fileId}::uuid FOR NO KEY UPDATE`;
+  await tx.$queryRaw`
+    SELECT id FROM "InstallmentPlan"
+    WHERE "fileId" = ${fileId}::uuid AND status = 'ACTIVE'
+    FOR UPDATE`;
+};
+
 // ══════════ Installment / file cache recompute — shared by posting AND
 // cancellation, since a reversal is just a negative delta — §9.1, §8 ══════════
 export const recomputeInstallmentsAndFile = async (
@@ -336,13 +362,8 @@ const postCollectionCore = async (
 ): Promise<{ dto: CollectionDto; pendingEvent: PendingEvent }> => {
   const { auth, fileId, input, idempotencyKey, now } = params;
 
-  // 1. Serialise all posting on this file — pessimistic row lock on the
-  // ACTIVE plan. Explicit ::uuid cast: Prisma binds interpolated params as
-  // `text`, and Postgres has no implicit uuid = text operator.
-  await tx.$queryRaw`
-    SELECT id FROM "InstallmentPlan"
-    WHERE "fileId" = ${fileId}::uuid AND status = 'ACTIVE'
-    FOR UPDATE`;
+  // 1. Serialise all posting on this file — see lockFileForFinancialMutation.
+  await lockFileForFinancialMutation(tx, fileId);
 
   const file = await tx.receivableFile.findUnique({ where: { id: fileId } });
   if (!file) {
@@ -560,16 +581,12 @@ const cancelCollectionCore = async (
     throw new NotFoundError('Collection not found');
   }
 
-  // Lock the file (as instructed) AND the active plan (matches
-  // postCollection's serialisation target — both mutate Installment rows
-  // under the same plan, so both need to be closed against each other).
-  // Re-locking an already-locked row in the same tx is a harmless no-op.
-  await tx.$queryRaw`SELECT id FROM "ReceivableFile" WHERE id = ${existing.fileId}::uuid FOR UPDATE`;
-  await tx.$queryRaw`
-    SELECT id FROM "InstallmentPlan"
-    WHERE "fileId" = ${existing.fileId}::uuid AND status = 'ACTIVE'
-    FOR UPDATE`;
-  // Lock the collection itself too, to serialise concurrent cancel attempts.
+  // Same file + plan locks, in the same order, as posting — see
+  // lockFileForFinancialMutation. Re-locking an already-locked row in the
+  // same tx (correctCollection runs cancel then post) is a harmless no-op.
+  await lockFileForFinancialMutation(tx, existing.fileId);
+  // Lock the collection itself too (last in the hierarchy), to serialise
+  // concurrent cancel attempts.
   await tx.$queryRaw`SELECT id FROM "Collection" WHERE id = ${collectionId}::uuid FOR UPDATE`;
 
   const collection = await tx.collection.findUniqueOrThrow({ where: { id: collectionId } });

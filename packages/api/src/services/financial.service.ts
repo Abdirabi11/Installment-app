@@ -8,7 +8,7 @@ import type { TraceContext } from '../middlewares/traceContext.js';
 import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { writeAuditLog } from './audit.service.js';
-import { recomputeInstallmentsAndFile } from './collection.service.js';
+import { lockFileForFinancialMutation, recomputeInstallmentsAndFile } from './collection.service.js';
 import { toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
 import { generateReceiptNo } from './sequence.util.js';
@@ -214,10 +214,10 @@ export const applyAdvance = async (
         );
       }
 
-      await tx.$queryRaw`
-        SELECT id FROM "InstallmentPlan"
-        WHERE "fileId" = ${input.fileId}::uuid AND status = 'ACTIVE'
-        FOR UPDATE`;
+      // File → plan, the same order as posting and cancellation (both of
+      // which this races, since recomputeInstallmentsAndFile writes the file
+      // row) — see lockFileForFinancialMutation.
+      await lockFileForFinancialMutation(tx, input.fileId);
 
       const file = await tx.receivableFile.findUnique({ where: { id: input.fileId } });
       if (!file) {
