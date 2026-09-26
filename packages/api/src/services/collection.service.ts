@@ -606,6 +606,19 @@ const cancelCollectionCore = async (
   if (collection.cancelledAt) {
     throw new DomainError('COLLECTION_ALREADY_CANCELLED', 'This collection has already been cancelled');
   }
+  // A down payment is part of the plan's own arithmetic: INV-1 says
+  // downPayment + Σ installments = total, and the installments were sized to
+  // cover only total − downPayment. Reversing it would leave that gap
+  // unfunded and unowed at once (and the file's ledger balance disagreeing
+  // with its installments). It has no allocations to reverse either. Undoing
+  // a down payment is a change to the plan — restructuring — not a
+  // cancellation, so it is refused here (which also covers correction).
+  if (collection.isDownPayment) {
+    throw new DomainError(
+      'DOWN_PAYMENT_NOT_CANCELLABLE',
+      'A down payment cannot be cancelled or corrected; changing it requires restructuring the plan',
+    );
+  }
 
   const plan = await tx.installmentPlan.findFirst({ where: { fileId: collection.fileId, status: 'ACTIVE' } });
   if (!plan) {

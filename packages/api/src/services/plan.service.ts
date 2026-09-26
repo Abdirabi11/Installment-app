@@ -1,6 +1,7 @@
 import type { ActivatePlanInput, CreatePlanInput } from '@alacak-takip/shared';
 import {
   checkTransition,
+  deriveInstallmentStatus,
   fileTransitions,
   generateSchedule,
   planTransitions,
@@ -17,7 +18,7 @@ import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { writeAuditLog } from './audit.service.js';
 import { fileScopeFilter } from './file.service.js';
-import { localDateToJsDate } from './localDate.util.js';
+import { localDateToJsDate, toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
 import { assertFileInScope } from './scopeGuard.js';
 import { generateReceiptNo } from './sequence.util.js';
@@ -301,6 +302,27 @@ export const activatePlan = async (
           sourceId: collection.id,
         },
       });
+    }
+
+    // Installments are created PENDING, but the status column is a cache of
+    // deriveInstallmentStatus (§8) — correct from the moment the plan is live,
+    // not only after the next 00:05 sweep. A first due date of today is
+    // DUE_TODAY; a backdated one (migrated debt, a CUSTOM line in the past)
+    // is already OVERDUE. Nothing is paid yet: the down payment is outside
+    // the installments and has no allocations.
+    const today = toLocalDate(now);
+    for (const installment of existing.installments) {
+      const status = deriveInstallmentStatus({
+        amount: decimalToMinorUnits(installment.amount),
+        paidAmount: decimalToMinorUnits(installment.paidAmount),
+        dueDate: toLocalDate(installment.dueDate),
+        firstAllocationDate: null,
+        today,
+        cancelled: false,
+      });
+      if (status !== installment.status) {
+        await tx.installment.update({ where: { id: installment.id }, data: { status } });
+      }
     }
 
     const activated = await tx.installmentPlan.update({
