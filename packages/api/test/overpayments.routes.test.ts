@@ -20,22 +20,13 @@ import {
 // dispositions (INV-7: ADVANCE / REFUND / OFFSET), refunds and applying an
 // advance, through the real routes.
 //
-// KNOWN DEFECTS — pinned with it.fails. Each such test states the correct
-// behaviour and currently fails for exactly the reason noted (verified). It
-// will start *failing the suite* the moment the defect is fixed; flip it to
-// `it(` then. Tracking: the ledger-model fix proposed alongside this suite.
-//   D1 Overpayment double-credits the ledger: COLLECTION is credited with the
-//      full amount AND ADVANCE_IN with the remainder (1100 received → 1200).
-//   D2 The nightly INV-2 check flags every overpayment: it compares
-//      Collection.amount with Σ allocations, ignoring the disposed remainder.
-//   D3 OFFSET never allocates to the target file: only a ledger credit is
-//      written, so the target's installments and ledger disagree.
-//   D4 Applying an advance counts the cash twice at customer level
-//      (ADVANCE_IN when banked + ADVANCE_APPLIED when used, no debit leg).
-//   D5 A refund's REFUND debit is counted against the file it names, so an
-//      ACTIVE file's ledger balance stops matching its installments.
-//   D6 Cancelling an overpaid collection leaves the advance it created
-//      spendable.
+// Ledger conventions under test (ARCHITECTURE.md §5, §9): cash is booked
+// once — COLLECTION for what settled the file, ADVANCE_IN for a banked
+// remainder; applying an advance is a balanced ADVANCE_APPLIED pair; refunds
+// are customer-level; cancelling an overpaid payment voids its untouched
+// advance and is refused once any of it was used. The tests marked D1–D6
+// were written against the previous model and failed for exactly those
+// defects before the fix; they now pass.
 
 let h: Harness;
 
@@ -171,8 +162,8 @@ describe('overpayment (INV-7)', () => {
     await nothingWritten(file.fileId);
   });
 
-  // D1 (fails at the "booked once" assertion: 120000 credited for 110000).
-  it.fails('ADVANCE: the file is paid off, the extra becomes a customer advance, and the cash is booked once', async () => {
+  // D1 (regression test).
+  it('ADVANCE: the file is paid off, the extra becomes a customer advance, and the cash is booked once', async () => {
     const file = await standardFile();
     const res = await post(h, h.agent, file.fileId, { amount: '110000', remainderDisposition: { kind: 'ADVANCE' } });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
@@ -195,8 +186,8 @@ describe('overpayment (INV-7)', () => {
     await expectBooksBalance(h);
   });
 
-  // D2 (fails at the first books-balance check: COLLECTION_ALLOCATION_SUM 110000 vs 100000).
-  it.fails('REFUND: the extra is held for refund, and an accountant can then pay it out', async () => {
+  // D2 (regression test).
+  it('REFUND: the extra is held for refund, and an accountant can then pay it out', async () => {
     const file = await standardFile();
     const res = await post(h, h.agent, file.fileId, { amount: '110000', remainderDisposition: { kind: 'REFUND' } });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
@@ -220,8 +211,8 @@ describe('overpayment (INV-7)', () => {
     await expectBooksBalance(h);
   });
 
-  // D3 (fails: the target installment stays at 0 / PENDING).
-  it.fails('OFFSET: the extra settles another open file of the same customer', async () => {
+  // D3 (regression test).
+  it('OFFSET: the extra settles another open file of the same customer', async () => {
     const source = await standardFile();
     const target = await createActiveFile(h, '50000', { planType: 'EQUAL', count: 1, intervalType: 'MONTHLY', firstDueDate: day(30) });
 
@@ -265,7 +256,7 @@ describe('refunds', () => {
   const refund = (fileId: string, amount: string, currency = 'TRY') =>
     h.call(h.accounting, 'POST', '/refunds', { customerId: h.customer.id, fileId, amount, currency, reason: 'refund', method: 'TRANSFER' });
   const pool = async (): Promise<bigint> =>
-    (await readAdvances(h)).reduce((s, a) => s + BigInt(a.amount) - BigInt(a.usedAmount), 0n);
+    (await readAdvances(h)).filter((a) => a.voidedAt === null).reduce((s, a) => s + BigInt(a.amount) - BigInt(a.usedAmount), 0n);
 
   it('refusing more than the available advance balance, or in another currency, writes nothing', async () => {
     const file = await withAdvance();
@@ -342,18 +333,18 @@ describe('applying an advance to another file', () => {
 
 // ── Isolated probes of the ledger model (see the defect notes) ────────────
 
-describe('ledger model probes (known defects)', () => {
-  // D2 (fails: COLLECTION_ALLOCATION_SUM expected 110000, actual 100000).
-  it.fails('an overpayment banked as ADVANCE passes the nightly INV-2 check', async () => {
+describe('ledger model (D1–D6 regression tests)', () => {
+  // D2 (regression test).
+  it('an overpayment banked as ADVANCE passes the nightly INV-2 check', async () => {
     const file = await standardFile();
     const res = await post(h, h.agent, file.fileId, { amount: '110000', remainderDisposition: { kind: 'ADVANCE' } });
     expect(res.status).toBe(201);
     await expectBooksBalance(h);
   });
 
-  // D4 (fails: applying adds a 10000 credit although no cash arrived).
+  // D4 (regression test).
   // Isolated from D1: measures only what the application itself changes.
-  it.fails('applying an advance moves credit between the customer’s own accounts — it adds no cash', async () => {
+  it('applying an advance moves credit between the customer’s own accounts — it adds no cash', async () => {
     const source = await standardFile();
     await post(h, h.agent, source.fileId, { amount: '110000', remainderDisposition: { kind: 'ADVANCE' } });
     const advance = (await readAdvances(h)).find((a) => a.sourceCollectionId !== null);
@@ -367,8 +358,8 @@ describe('ledger model probes (known defects)', () => {
     expect(await netCredits()).toBe(before);
   });
 
-  // D5 (fails: FILE_LEDGER_BALANCE on the ACTIVE file the refund names).
-  it.fails('a refund paid out of an advance does not change an ACTIVE file’s outstanding balance', async () => {
+  // D5 (regression test).
+  it('a refund paid out of an advance does not change an ACTIVE file’s outstanding balance', async () => {
     const file = await standardFile(); // ACTIVE, nothing paid
     await seedAdvance('50.00');
     const res = await h.call(h.accounting, 'POST', '/refunds', {
@@ -383,8 +374,8 @@ describe('ledger model probes (known defects)', () => {
     await expectBooksBalance(h);
   });
 
-  // D6 (fails: 10000 still spendable after the cancellation).
-  it.fails('cancelling an overpaid collection also voids the advance it created', async () => {
+  // D6 (regression test).
+  it('cancelling an overpaid collection also voids the advance it created', async () => {
     const file = await standardFile();
     const posted = await post(h, h.agent, file.fileId, { amount: '110000', remainderDisposition: { kind: 'ADVANCE' } });
     const collectionId = posted.body['id'] as string;
@@ -392,7 +383,100 @@ describe('ledger model probes (known defects)', () => {
 
     // The payment never happened: no advance from it may remain spendable.
     const fromIt = (await readAdvances(h)).filter((a) => a.sourceCollectionId === collectionId);
-    const spendable = fromIt.reduce((s, a) => s + BigInt(a.amount) - BigInt(a.usedAmount), 0n);
+    expect(fromIt).toHaveLength(1);
+    expect(fromIt[0]?.voidedAt).not.toBeNull();
+    const spendable = fromIt.filter((a) => a.voidedAt === null).reduce((s, a) => s + BigInt(a.amount) - BigInt(a.usedAmount), 0n);
     expect(spendable).toBe(0n);
+
+    // Each reversal mirrors what it reverses: the 1000.00 COLLECTION and the
+    // 100.00 ADVANCE_IN — net zero for a payment that never happened.
+    const ledger = await readLedger(h, { customerId: h.customer.id });
+    expect(ledger.reduce((s, e) => s + BigInt(e.credit) - BigInt(e.debit), 0n)).toBe(0n);
+    const refund = await h.call(h.accounting, 'POST', '/refunds', {
+      customerId: h.customer.id,
+      fileId: file.fileId,
+      amount: '10000',
+      currency: 'TRY',
+      reason: 'should be impossible',
+      method: 'TRANSFER',
+    });
+    expect(refund.body.error?.code).toBe('INSUFFICIENT_ADVANCE_BALANCE');
+    await expectBooksBalance(h);
+  });
+
+  it('cancelling is refused once any of the banked advance was used — nothing changes', async () => {
+    const file = await standardFile();
+    const posted = await post(h, h.agent, file.fileId, { amount: '110000', remainderDisposition: { kind: 'ADVANCE' } });
+    const collectionId = posted.body['id'] as string;
+    const refund = await h.call(h.accounting, 'POST', '/refunds', {
+      customerId: h.customer.id,
+      fileId: file.fileId,
+      amount: '2500',
+      currency: 'TRY',
+      reason: 'part returned',
+      method: 'TRANSFER',
+    });
+    expect(refund.status).toBe(201);
+    const ledgerBefore = await readLedger(h, { customerId: h.customer.id });
+
+    const res = await h.call(h.manager, 'POST', `/collections/${collectionId}/cancel`, { reason: 'too late' });
+    expect(res.status).toBe(422);
+    expect(res.body.error?.code).toBe('COLLECTION_ADVANCE_IN_USE');
+    expect((await h.prisma.collection.findUniqueOrThrow({ where: { id: collectionId } })).cancelledAt).toBeNull();
+    expect((await readAdvances(h)).every((a) => a.voidedAt === null)).toBe(true);
+    expect(await readLedger(h, { customerId: h.customer.id })).toEqual(ledgerBefore);
+    await expectBooksBalance(h);
+  });
+
+  it('a collection funded by an advance cannot be cancelled', async () => {
+    const advance = await seedAdvance('100.00');
+    const target = await createActiveFile(h, '50000', { planType: 'EQUAL', count: 1, intervalType: 'MONTHLY', firstDueDate: day(30) });
+    const applied = await h.call(h.agent, 'POST', '/advances/apply', { advanceId: advance.id, fileId: target.fileId, amount: '10000' });
+    const funded = applied.body['collectionId'] as string;
+
+    const res = await h.call(h.manager, 'POST', `/collections/${funded}/cancel`, { reason: 'undo' });
+    expect(res.status).toBe(422);
+    expect(res.body.error?.code).toBe('ADVANCE_FUNDED_COLLECTION_NOT_CANCELLABLE');
+    expect((await h.prisma.collection.findUniqueOrThrow({ where: { id: funded } })).cancelledAt).toBeNull();
+    await expectBooksBalance(h);
+  });
+
+  it('OFFSET larger than the target owes: the target is settled, the rest stays in the advance', async () => {
+    const source = await standardFile();
+    const target = await createActiveFile(h, '5000', { planType: 'EQUAL', count: 1, intervalType: 'MONTHLY', firstDueDate: day(30) });
+    const res = await post(h, h.agent, source.fileId, {
+      amount: '110000',
+      remainderDisposition: { kind: 'OFFSET', targetFileId: target.fileId },
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect((await readInstallments(h, target.planId)).map((i) => [i.paidAmount, i.status])).toEqual([['5000', 'PAID_EARLY']]);
+    const advance = (await readAdvances(h)).find((a) => a.sourceCollectionId === res.body['id']);
+    expect(advance).toMatchObject({ amount: '10000', usedAmount: '5000' });
+    await expectBooksBalance(h);
+  });
+
+  it('opposite OFFSETs at the same instant (A→B while B→A) never deadlock', async () => {
+    // Both postings lock both files, lower id first (postCollectionCore), so
+    // one simply waits for the other. Possible outcomes: both succeed, or the
+    // second finds its target already settled by the first and is refused
+    // cleanly (OFFSET_TARGET_INVALID). A deadlock would surface as a 500.
+    let succeeded = 0;
+    for (let pair = 0; pair < 5; pair++) {
+      const plan = { planType: 'EQUAL' as const, count: 1, intervalType: 'MONTHLY' as const, firstDueDate: day(30) };
+      const a = await createActiveFile(h, '30000', plan);
+      const b = await createActiveFile(h, '30000', plan);
+      const results = await Promise.all([
+        post(h, h.agent, a.fileId, { amount: '30100', remainderDisposition: { kind: 'OFFSET', targetFileId: b.fileId } }),
+        post(h, h.agent, b.fileId, { amount: '30100', remainderDisposition: { kind: 'OFFSET', targetFileId: a.fileId } }),
+      ]);
+      for (const r of results) {
+        expect([201, 422], JSON.stringify(r.body)).toContain(r.status);
+        if (r.status === 422) expect(r.body.error?.code).toBe('OFFSET_TARGET_INVALID');
+        if (r.status === 201) succeeded += 1;
+      }
+      expect(results.some((r) => r.status === 201)).toBe(true);
+    }
+    expect(succeeded).toBeGreaterThanOrEqual(5);
+    await expectBooksBalance(h);
   });
 });

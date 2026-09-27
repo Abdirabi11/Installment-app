@@ -68,8 +68,8 @@ const createAdvanceFromRemainder = async (
   tx: Prisma.TransactionClient,
   params: { customerId: string; fileId: string; currency: string; amount: bigint; collectionId: string; now: Date },
   description: string,
-): Promise<void> => {
-  await tx.customerAdvance.create({
+): Promise<string> => {
+  const advance = await tx.customerAdvance.create({
     data: {
       customerId: params.customerId,
       amount: minorUnitsToDecimal(params.amount),
@@ -77,6 +77,9 @@ const createAdvanceFromRemainder = async (
       sourceCollectionId: params.collectionId,
     },
   });
+  // Customer-level: this credit is the customer's banked money, not a
+  // reduction of this file's debt (the file's share was booked as the
+  // COLLECTION credit). fileId records where it came from.
   await tx.ledgerEntry.create({
     data: {
       customerId: params.customerId,
@@ -90,6 +93,7 @@ const createAdvanceFromRemainder = async (
       sourceId: params.collectionId,
     },
   });
+  return advance.id;
 };
 
 const applyRemainderDisposition = async (
@@ -103,6 +107,8 @@ const applyRemainderDisposition = async (
     collectionId: string;
     disposition: RemainderDispositionInput;
     now: Date;
+    trace: TraceContext | undefined;
+    meta: { ip: string | null; userAgent: string | null };
   },
 ): Promise<void> => {
   switch (params.disposition.kind) {
@@ -127,18 +133,22 @@ const applyRemainderDisposition = async (
       // that customer's other files may sit in another branch or be assigned
       // to another agent.
       await assertFileInScope(tx, params.auth, params.disposition.targetFileId);
-      await tx.ledgerEntry.create({
-        data: {
-          customerId: params.customerId,
-          fileId: params.disposition.targetFileId,
-          entryDate: params.now,
-          entryType: 'ADVANCE_APPLIED',
-          credit: minorUnitsToDecimal(params.amount),
-          currency: params.currency,
-          description: `Overpayment offset from file ${params.fileId}`,
-          sourceType: 'Collection',
-          sourceId: params.collectionId,
-        },
+      // §9 OFFSET = bank the remainder as an advance, then apply that advance
+      // to the target file — the same bookkeeping as POST /advances/apply
+      // (allocations on the target's installments, a balanced ADVANCE_APPLIED
+      // pair), inside this transaction. Both files were locked up front, in
+      // id order (postCollectionCore), so the target lock taken below is a
+      // no-op. If the target owes less than the remainder, what is left
+      // simply stays in the advance.
+      const advanceId = await createAdvanceFromRemainder(tx, params, `Overpayment offset to file ${params.disposition.targetFileId}`);
+      await applyAdvanceToFile(tx, {
+        auth: params.auth,
+        advanceId,
+        fileId: params.disposition.targetFileId,
+        amount: params.amount,
+        now: params.now,
+        trace: params.trace,
+        meta: params.meta,
       });
       return;
     }
@@ -169,6 +179,173 @@ export const lockFileForFinancialMutation = async (tx: Prisma.TransactionClient,
     SELECT id FROM "InstallmentPlan"
     WHERE "fileId" = ${fileId}::uuid AND status = 'ACTIVE'
     FOR UPDATE`;
+};
+
+// ══════════ Applying a customer advance to a file — §9 ══════════
+// Shared by POST /advances/apply and the OFFSET disposition. The caller must
+// already hold lockFileForFinancialMutation(fileId) and a row lock on the
+// advance (or have created the advance in this same transaction).
+//
+// Ledger (§5 conventions): moving money from a customer's advance to a file
+// adds no cash, so it is a balanced pair —
+//   ADVANCE_APPLIED debit  — the advance account (fileId = the file the
+//                            advance was banked from, or null)
+//   ADVANCE_APPLIED credit — the target file, reducing its debt
+// and nets to zero at customer level. The funding collection is marked
+// fundedByAdvanceId so it can never be "cancelled" like new cash.
+export type AdvanceApplication = {
+  collectionId: string;
+  appliedAmount: bigint;
+  unappliedRemainder: bigint;
+  allocations: ReadonlyArray<{ installmentId: string; amount: bigint }>;
+};
+
+export const applyAdvanceToFile = async (
+  tx: Prisma.TransactionClient,
+  params: {
+    auth: AuthContext;
+    advanceId: string;
+    fileId: string;
+    amount: bigint;
+    now: Date;
+    trace: TraceContext | undefined;
+    meta: { ip: string | null; userAgent: string | null };
+  },
+): Promise<AdvanceApplication> => {
+  const { auth, advanceId, fileId, amount, now } = params;
+
+  const advance = await tx.customerAdvance.findUnique({ where: { id: advanceId } });
+  if (!advance) {
+    throw new NotFoundError('Customer advance not found');
+  }
+  if (advance.voidedAt) {
+    throw new DomainError('ADVANCE_VOIDED', 'This advance was voided when its source collection was cancelled');
+  }
+  const available = decimalToMinorUnits(advance.amount) - decimalToMinorUnits(advance.usedAmount);
+  if (amount > available) {
+    throw new DomainError('INSUFFICIENT_ADVANCE_BALANCE', `Requested application of ${amount} exceeds available balance of ${available}`);
+  }
+
+  const file = await tx.receivableFile.findUnique({ where: { id: fileId } });
+  if (!file) {
+    throw new NotFoundError('Receivable file not found');
+  }
+  if (file.customerId !== advance.customerId) {
+    throw new DomainError('ADVANCE_CUSTOMER_MISMATCH', "The advance does not belong to this file's customer");
+  }
+  if (file.status !== 'ACTIVE') {
+    throw new DomainError('FILE_NOT_ACTIVE', 'An advance can only be applied to an ACTIVE file');
+  }
+  if (file.currency !== advance.currency) {
+    throw new DomainError('CURRENCY_MISMATCH', 'The advance and the file are in different currencies');
+  }
+
+  const plan = await tx.installmentPlan.findFirst({
+    where: { fileId, status: 'ACTIVE' },
+    include: { installments: { orderBy: { seq: 'asc' } } },
+  });
+  if (!plan) {
+    throw new DomainError('NO_ACTIVE_PLAN', 'File has no ACTIVE installment plan');
+  }
+
+  const today = toLocalDate(now);
+  const snapshot: InstallmentSnapshot[] = plan.installments.map((i) => ({
+    id: i.id,
+    seq: i.seq,
+    dueDate: toLocalDate(i.dueDate),
+    amount: decimalToMinorUnits(i.amount),
+    paidAmount: decimalToMinorUnits(i.paidAmount),
+  }));
+  const result = allocate(amount, snapshot, { kind: 'AUTO' }, today);
+  if (!result.ok) {
+    throw new DomainError(result.error.code, result.error.message);
+  }
+  const { allocations, remainder } = result.value;
+  // Only what the file can take is drawn; any excess stays in the advance.
+  const appliedAmount = amount - remainder;
+  if (appliedAmount === 0n) {
+    throw new DomainError('NOTHING_TO_APPLY', 'The file has no open balance to apply the advance to');
+  }
+
+  const receiptNo = await generateReceiptNo(tx, now);
+  const collection = await tx.collection.create({
+    data: {
+      receiptNo,
+      fileId,
+      customerId: file.customerId,
+      amount: minorUnitsToDecimal(appliedAmount),
+      currency: advance.currency,
+      paidAt: localDateToJsDate(today),
+      method: 'OTHER',
+      isDownPayment: false,
+      description: `Applied from customer advance ${advanceId}`,
+      createdById: auth.userId,
+      fundedByAdvanceId: advanceId,
+    },
+  });
+  await tx.collectionAllocation.createMany({
+    data: allocations.map((a) => ({ collectionId: collection.id, installmentId: a.installmentId, amount: minorUnitsToDecimal(a.amount) })),
+  });
+  await tx.customerAdvance.update({
+    where: { id: advanceId },
+    data: { usedAmount: minorUnitsToDecimal(decimalToMinorUnits(advance.usedAmount) + appliedAmount) },
+  });
+
+  const origin = advance.sourceCollectionId
+    ? await tx.collection.findUnique({ where: { id: advance.sourceCollectionId }, select: { fileId: true } })
+    : null;
+  await tx.ledgerEntry.create({
+    data: {
+      customerId: file.customerId,
+      fileId: origin?.fileId ?? null,
+      entryDate: now,
+      entryType: 'ADVANCE_APPLIED',
+      debit: minorUnitsToDecimal(appliedAmount),
+      currency: advance.currency,
+      description: `Advance ${advanceId} drawn for file ${fileId}`,
+      sourceType: 'CustomerAdvance',
+      sourceId: advanceId,
+    },
+  });
+  await tx.ledgerEntry.create({
+    data: {
+      customerId: file.customerId,
+      fileId,
+      entryDate: now,
+      entryType: 'ADVANCE_APPLIED',
+      credit: minorUnitsToDecimal(appliedAmount),
+      currency: advance.currency,
+      description: `Advance ${advanceId} applied to file`,
+      sourceType: 'Collection',
+      sourceId: collection.id,
+    },
+  });
+
+  await recomputeInstallmentsAndFile(tx, {
+    fileId,
+    planId: plan.id,
+    deltas: allocations.map((a) => ({ installmentId: a.installmentId, delta: a.amount })),
+    effectiveDate: now,
+    today,
+    allowFileReopen: false,
+  });
+
+  await writeAuditLog(tx, params.trace, {
+    userId: auth.userId,
+    action: 'advance.apply',
+    entityType: 'CustomerAdvance',
+    entityId: advanceId,
+    newValue: {
+      fileId,
+      collectionId: collection.id,
+      appliedAmount: appliedAmount.toString(),
+      allocations: allocations.map((a) => ({ installmentId: a.installmentId, amount: a.amount.toString() })),
+    },
+    ip: params.meta.ip,
+    userAgent: params.meta.userAgent,
+  });
+
+  return { collectionId: collection.id, appliedAmount, unappliedRemainder: remainder, allocations };
 };
 
 // ══════════ Installment / file cache recompute — shared by posting AND
@@ -370,7 +547,15 @@ const postCollectionCore = async (
   const { auth, fileId, input, idempotencyKey, now } = params;
 
   // 1. Serialise all posting on this file — see lockFileForFinancialMutation.
-  await lockFileForFinancialMutation(tx, fileId);
+  // An OFFSET also writes to a second file: lock both, lower id first, so
+  // two opposite offsets (A→B and B→A) can never hold one lock each.
+  const offsetTarget = input.remainderDisposition?.kind === 'OFFSET' ? input.remainderDisposition.targetFileId : undefined;
+  if (offsetTarget === fileId) {
+    throw new DomainError('OFFSET_TARGET_INVALID', 'An overpayment cannot be offset to the file it was paid on');
+  }
+  for (const id of [fileId, ...(offsetTarget ? [offsetTarget] : [])].sort()) {
+    await lockFileForFinancialMutation(tx, id);
+  }
   // §13.1 — checked after the lock, so a concurrent reassignment of the file
   // can't slip between this check and the writes below.
   await assertFileInScope(tx, auth, fileId);
@@ -458,13 +643,17 @@ const postCollectionCore = async (
     });
   }
 
+  // §5 — cash is booked once. COLLECTION carries what settled this file
+  // (the allocated amount); any remainder is booked by its disposition below
+  // (ADVANCE_IN), never on top of the full amount.
+  const allocated = input.amount - remainder;
   await tx.ledgerEntry.create({
     data: {
       customerId: file.customerId,
       fileId,
       entryDate: localDateToJsDate(input.paidAt),
       entryType: 'COLLECTION',
-      credit: minorUnitsToDecimal(input.amount),
+      credit: minorUnitsToDecimal(allocated),
       currency: file.currency,
       description: input.description ?? 'Collection',
       sourceType: 'Collection',
@@ -482,6 +671,8 @@ const postCollectionCore = async (
       collectionId: collection.id,
       disposition: input.remainderDisposition,
       now,
+      trace: params.trace,
+      meta: params.meta,
     });
   }
 
@@ -620,6 +811,31 @@ const cancelCollectionCore = async (
     );
   }
 
+  // Money moved out of an advance, not new cash: cancelling it would have to
+  // put the money back into the advance and so reach across files. Refused;
+  // an accountant handles it (§9).
+  if (collection.fundedByAdvanceId) {
+    throw new DomainError(
+      'ADVANCE_FUNDED_COLLECTION_NOT_CANCELLABLE',
+      'This collection applied a customer advance; it cannot be cancelled here',
+    );
+  }
+
+  // An overpayment's remainder was banked as an advance. Cancelling the
+  // payment must void that advance — but only if none of it has been used
+  // or refunded; otherwise the reversal would cascade into another file or
+  // a refund that already went out. Refused then (§9). Locked after the
+  // collection: the global order is file → plan → collection → advance.
+  await tx.$queryRaw`SELECT id FROM "CustomerAdvance" WHERE "sourceCollectionId" = ${collectionId}::uuid FOR UPDATE`;
+  const bankedAdvances = await tx.customerAdvance.findMany({ where: { sourceCollectionId: collectionId } });
+  const inUse = bankedAdvances.filter((a) => decimalToMinorUnits(a.usedAmount) > 0n);
+  if (inUse.length > 0) {
+    throw new DomainError(
+      'COLLECTION_ADVANCE_IN_USE',
+      'Part of this payment was banked as an advance that has since been applied or refunded; it cannot be cancelled here',
+    );
+  }
+
   const plan = await tx.installmentPlan.findFirst({ where: { fileId: collection.fileId, status: 'ACTIVE' } });
   if (!plan) {
     throw new DomainError('NO_ACTIVE_PLAN', 'File has no ACTIVE installment plan');
@@ -650,20 +866,50 @@ const cancelCollectionCore = async (
     orderBy: { createdAt: 'asc' },
   });
 
-  await tx.ledgerEntry.create({
-    data: {
-      customerId: collection.customerId,
-      fileId: collection.fileId,
-      entryDate: now,
-      entryType: 'REVERSAL',
-      debit: collection.amount,
-      currency: collection.currency,
-      description: `Reversal of collection ${collection.receiptNo}: ${reason}`,
-      sourceType: 'Collection',
-      sourceId: collectionId,
-      ...(originalLedgerEntry ? { reversesId: originalLedgerEntry.id } : {}),
-    },
+  // Each REVERSAL mirrors exactly the entry it reverses (§5): the COLLECTION
+  // credit (the allocated share), and the ADVANCE_IN credit of each advance
+  // banked from this payment — which is voided, so it can never be spent.
+  if (originalLedgerEntry) {
+    await tx.ledgerEntry.create({
+      data: {
+        customerId: collection.customerId,
+        fileId: collection.fileId,
+        entryDate: now,
+        entryType: 'REVERSAL',
+        debit: originalLedgerEntry.credit,
+        currency: collection.currency,
+        description: `Reversal of collection ${collection.receiptNo}: ${reason}`,
+        sourceType: 'Collection',
+        sourceId: collectionId,
+        reversesId: originalLedgerEntry.id,
+      },
+    });
+  }
+  const advanceInEntries = await tx.ledgerEntry.findMany({
+    where: { sourceType: 'Collection', sourceId: collectionId, entryType: 'ADVANCE_IN' },
   });
+  for (const entry of advanceInEntries) {
+    await tx.ledgerEntry.create({
+      data: {
+        customerId: collection.customerId,
+        fileId: entry.fileId,
+        entryDate: now,
+        entryType: 'REVERSAL',
+        debit: entry.credit,
+        currency: entry.currency,
+        description: `Reversal of advance banked from collection ${collection.receiptNo}: ${reason}`,
+        sourceType: 'Collection',
+        sourceId: collectionId,
+        reversesId: entry.id,
+      },
+    });
+  }
+  if (bankedAdvances.length > 0) {
+    await tx.customerAdvance.updateMany({
+      where: { id: { in: bankedAdvances.map((a) => a.id) } },
+      data: { voidedAt: now },
+    });
+  }
 
   await recomputeInstallmentsAndFile(tx, {
     fileId: collection.fileId,
@@ -684,6 +930,7 @@ const cancelCollectionCore = async (
     entityId: collectionId,
     oldValue: { cancelledAt: null },
     newValue: {
+      voidedAdvances: bankedAdvances.map((a) => ({ id: a.id, amount: decimalToMinorUnits(a.amount).toString() })),
       cancelledAt: now.toISOString(),
       reason,
       reversedAllocations: originalAllocations.map((a) => ({
@@ -743,6 +990,14 @@ export const correctCollection = async (
 
   const result = await prisma.$transaction(
     async (tx) => {
+      // If the replacement offsets to a second file, take both file locks now,
+      // in id order, before the cancellation locks this file — the same rule
+      // postCollectionCore follows, applied to the whole correction.
+      if (input.remainderDisposition?.kind === 'OFFSET' && input.remainderDisposition.targetFileId !== fileId) {
+        for (const id of [fileId, input.remainderDisposition.targetFileId].sort()) {
+          await lockFileForFinancialMutation(tx, id);
+        }
+      }
       const cancellation = await cancelCollectionCore(tx, { auth, collectionId, reason, now, trace, meta });
       if (cancellation.collection.fileId !== fileId) {
         throw new DomainError('COLLECTION_NOT_IN_FILE', 'Collection does not belong to the specified file');

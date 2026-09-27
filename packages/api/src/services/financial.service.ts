@@ -1,5 +1,4 @@
 import type { ApplyAdvanceInput, IssueRefundInput } from '@alacak-takip/shared';
-import { allocate, type InstallmentSnapshot } from '@alacak-takip/domain';
 import { Role, type Prisma } from '@prisma/client';
 
 import { prisma } from '../db.js';
@@ -8,11 +7,9 @@ import type { TraceContext } from '../middlewares/traceContext.js';
 import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { writeAuditLog } from './audit.service.js';
-import { lockFileForFinancialMutation, recomputeInstallmentsAndFile } from './collection.service.js';
+import { applyAdvanceToFile, lockFileForFinancialMutation } from './collection.service.js';
 import { assertFileInScope } from './scopeGuard.js';
-import { toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
-import { generateReceiptNo } from './sequence.util.js';
 
 const assertFinancialAccess = (auth: AuthContext): void => {
   if (auth.role === Role.SYSTEM_ADMIN) {
@@ -67,7 +64,7 @@ export const issueRefund = async (
     async (tx) => {
       // Serialise concurrent refunds/advance-applications against the same
       // customer's advance pool.
-      await tx.$queryRaw`SELECT id FROM "CustomerAdvance" WHERE "customerId" = ${input.customerId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "CustomerAdvance" WHERE "customerId" = ${input.customerId}::uuid AND "voidedAt" IS NULL FOR UPDATE`;
 
       const file = await tx.receivableFile.findUnique({ where: { id: input.fileId } });
       if (!file || file.customerId !== input.customerId) {
@@ -79,7 +76,9 @@ export const issueRefund = async (
       await assertFileInScope(tx, auth, input.fileId);
 
       const advances = await tx.customerAdvance.findMany({
-        where: { customerId: input.customerId, currency: input.currency },
+        // Voided advances (their source payment was cancelled) are not money
+        // the customer has; they are never refunded.
+        where: { customerId: input.customerId, currency: input.currency, voidedAt: null },
         orderBy: { createdAt: 'asc' },
       });
       const available = advances.reduce((sum, a) => sum + (decimalToMinorUnits(a.amount) - decimalToMinorUnits(a.usedAmount)), 0n);
@@ -205,143 +204,31 @@ export const applyAdvance = async (
 
   return prisma.$transaction(
     async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "CustomerAdvance" WHERE id = ${input.advanceId}::uuid FOR UPDATE`;
-
-      const advance = await tx.customerAdvance.findUnique({ where: { id: input.advanceId } });
-      if (!advance) {
-        throw new NotFoundError('Customer advance not found');
-      }
-      const available = decimalToMinorUnits(advance.amount) - decimalToMinorUnits(advance.usedAmount);
-      if (input.amount > available) {
-        throw new DomainError(
-          'INSUFFICIENT_ADVANCE_BALANCE',
-          `Requested application of ${input.amount} exceeds available balance of ${available}`,
-        );
-      }
-
-      // File → plan, the same order as posting and cancellation (both of
-      // which this races, since recomputeInstallmentsAndFile writes the file
-      // row) — see lockFileForFinancialMutation.
+      // Lock order is the global one — file → plan → (collection) → advance —
+      // shared with posting and cancellation, which locks an advance only
+      // after the file and collection it came from.
       await lockFileForFinancialMutation(tx, input.fileId);
       // §13.1 — after the lock, so the scope checked is the scope that commits.
       await assertFileInScope(tx, auth, input.fileId);
+      await tx.$queryRaw`SELECT id FROM "CustomerAdvance" WHERE id = ${input.advanceId}::uuid FOR UPDATE`;
 
-      const file = await tx.receivableFile.findUnique({ where: { id: input.fileId } });
-      if (!file) {
-        throw new NotFoundError('Receivable file not found');
-      }
-      if (file.customerId !== advance.customerId) {
-        throw new DomainError('ADVANCE_CUSTOMER_MISMATCH', 'The advance does not belong to this file\'s customer');
-      }
-      if (file.status !== 'ACTIVE') {
-        throw new DomainError('FILE_NOT_ACTIVE', 'An advance can only be applied to an ACTIVE file');
-      }
-
-      const plan = await tx.installmentPlan.findFirst({
-        where: { fileId: input.fileId, status: 'ACTIVE' },
-        include: { installments: { orderBy: { seq: 'asc' } } },
-      });
-      if (!plan) {
-        throw new DomainError('NO_ACTIVE_PLAN', 'File has no ACTIVE installment plan');
-      }
-
-      const snapshot: InstallmentSnapshot[] = plan.installments.map((i) => ({
-        id: i.id,
-        seq: i.seq,
-        dueDate: toLocalDate(i.dueDate),
-        amount: decimalToMinorUnits(i.amount),
-        paidAmount: decimalToMinorUnits(i.paidAmount),
-      }));
-      const today = toLocalDate(now);
-
-      const allocationResult = allocate(input.amount, snapshot, { kind: 'AUTO' }, today);
-      if (!allocationResult.ok) {
-        throw new DomainError(allocationResult.error.code, allocationResult.error.message);
-      }
-      const { allocations, remainder } = allocationResult.value;
-      // Only draw down what was actually applied — any remainder (the
-      // advance exceeded total open debt) simply stays available in the
-      // advance rather than forcing a disposition decision here.
-      const appliedAmount = input.amount - remainder;
-
-      const receiptNo = await generateReceiptNo(tx, now);
-      const collection = await tx.collection.create({
-        data: {
-          receiptNo,
-          fileId: input.fileId,
-          customerId: file.customerId,
-          amount: minorUnitsToDecimal(appliedAmount),
-          currency: advance.currency,
-          paidAt: now,
-          method: 'OTHER',
-          isDownPayment: false,
-          description: `Applied from customer advance ${input.advanceId}`,
-          createdById: auth.userId,
-        },
-      });
-
-      if (allocations.length > 0) {
-        await tx.collectionAllocation.createMany({
-          data: allocations.map((a) => ({
-            collectionId: collection.id,
-            installmentId: a.installmentId,
-            amount: minorUnitsToDecimal(a.amount),
-          })),
-        });
-      }
-
-      await tx.customerAdvance.update({
-        where: { id: input.advanceId },
-        data: { usedAmount: minorUnitsToDecimal(decimalToMinorUnits(advance.usedAmount) + appliedAmount) },
-      });
-
-      await tx.ledgerEntry.create({
-        data: {
-          customerId: file.customerId,
-          fileId: input.fileId,
-          entryDate: now,
-          entryType: 'ADVANCE_APPLIED',
-          credit: minorUnitsToDecimal(appliedAmount),
-          currency: advance.currency,
-          description: `Advance ${input.advanceId} applied to file`,
-          sourceType: 'CustomerAdvance',
-          sourceId: input.advanceId,
-        },
-      });
-
-      if (appliedAmount > 0n) {
-        await recomputeInstallmentsAndFile(tx, {
-          fileId: input.fileId,
-          planId: plan.id,
-          deltas: allocations.map((a) => ({ installmentId: a.installmentId, delta: a.amount })),
-          effectiveDate: now,
-          today,
-          allowFileReopen: false,
-        });
-      }
-
-      await writeAuditLog(tx, trace, {
-        userId: auth.userId,
-        action: 'advance.apply',
-        entityType: 'CustomerAdvance',
-        entityId: input.advanceId,
-        newValue: {
-          fileId: input.fileId,
-          collectionId: collection.id,
-          appliedAmount: appliedAmount.toString(),
-          allocations: allocations.map((a) => ({ installmentId: a.installmentId, amount: a.amount.toString() })),
-        },
-        ip: meta.ip,
-        userAgent: meta.userAgent,
+      const applied = await applyAdvanceToFile(tx, {
+        auth,
+        advanceId: input.advanceId,
+        fileId: input.fileId,
+        amount: input.amount,
+        now,
+        trace,
+        meta,
       });
 
       return {
-        collectionId: collection.id,
+        collectionId: applied.collectionId,
         advanceId: input.advanceId,
         fileId: input.fileId,
-        appliedAmount: appliedAmount.toString(),
-        unappliedRemainder: remainder.toString(),
-        allocations: allocations.map((a) => ({ installmentId: a.installmentId, amount: a.amount.toString() })),
+        appliedAmount: applied.appliedAmount.toString(),
+        unappliedRemainder: applied.unappliedRemainder.toString(),
+        allocations: applied.allocations.map((a) => ({ installmentId: a.installmentId, amount: a.amount.toString() })),
       };
     },
     { isolationLevel: 'ReadCommitted', timeout: 10_000 },

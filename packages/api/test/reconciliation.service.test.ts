@@ -281,6 +281,17 @@ describe('reconciliation.service — checkPlanInv1', () => {
 });
 
 describe('reconciliation.service — checkAdvanceUsedAmount', () => {
+  it('flags a voided advance that was nevertheless used (only an untouched advance may be voided)', async () => {
+    const advance = await prisma.customerAdvance.create({
+      data: { customerId: customer.id, amount: '100.00', usedAmount: '25.00', currency: 'TRY', voidedAt: new Date() },
+    });
+    await reconciliation.checkAdvanceUsedAmount();
+    const finding = await prisma.reconciliationFinding.findFirst({ where: { checkName: 'ADVANCE_USED_AMOUNT', entityId: advance.id } });
+    expect(finding).not.toBeNull();
+    await prisma.reconciliationFinding.deleteMany({ where: { entityId: advance.id } });
+    await prisma.customerAdvance.delete({ where: { id: advance.id } });
+  });
+
   it('flags a CustomerAdvance whose usedAmount exceeds its amount', async () => {
     const advance = await prisma.customerAdvance.create({
       data: { customerId: customer.id, amount: '100.00', usedAmount: '150.00', currency: 'TRY' },

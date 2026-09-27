@@ -141,7 +141,7 @@ Non-negotiable. Each has a named enforcement mechanism and a test.
 
 ID	Invariant	Enforcement	Spec
 INV-1	downPayment + Σ installments = file total	Checked in transaction; plan cannot leave DRAFT otherwise	§9, §41
-INV-2	A collection's allocations sum exactly to its amount	Service check inside transaction	§12.3
+INV-2	A collection's allocations plus any advance banked from its remainder sum exactly to its amount	Service check inside transaction + nightly reconciliation	§9, §12.3
 INV-3	Allocations per installment never exceed its amount	Check under row lock	§13
 INV-4	Collections are never deleted or updated after posting	DB grant revoked + reversal-only model	§16, §17
 INV-5	At most one ACTIVE plan per file	Partial unique index	§24
@@ -179,6 +179,15 @@ Layer A — Ledger. Chronological record of value movement at customer and file 
 Layer B — Allocation. Which installment each collection paid. Drives installment status, aging, cash-flow projection.
 
 One collection → one ledger entry → one or more allocations. A customer advance → ledger entry, no allocations until applied.
+
+Ledger conventions — cash is booked exactly once; a transfer between a customer's own accounts is a balanced pair.
+- COLLECTION credit (fileId = the file): the part of a payment that settled that file — the allocated amount, never the full amount of an overpayment.
+- ADVANCE_IN credit (customer-level; fileId records where it came from): an overpayment's remainder banked as a CustomerAdvance (dispositions ADVANCE, REFUND and OFFSET all bank it first).
+- ADVANCE_APPLIED pair when an advance is applied to a file (POST /advances/apply, or OFFSET): a debit on the advance account (fileId = the file the advance was banked from, or null) and a credit on the target file. Net zero at customer level; the target's debt goes down. The funding Collection carries fundedByAdvanceId.
+- REFUND debit (customer-level): money paid back out of the advance pool. It does not change any file's debt, whichever file the refund names.
+- REVERSAL debit: mirrors exactly the entry it reverses (reversesId) — the COLLECTION credit of a cancelled payment, and the ADVANCE_IN of any advance banked from it.
+- DEBT, WRITE_OFF, DISCOUNT: as named (write-off and discount credit a file).
+File balance (what a file still owes, per the ledger) therefore counts COLLECTION, ADVANCE_APPLIED credits, WRITE_OFF and DISCOUNT as credits, and only REVERSALs of those as debits; ADVANCE_IN, REFUND, the ADVANCE_APPLIED debit leg and reversals of ADVANCE_IN are customer-level.
 
 Balances are derived by aggregation, never stored as mutable truth. Installment.paidAmount is a cache written in the same transaction and reconciled nightly (INV-14). If cache and ledger disagree, the ledger wins and an alert fires.
 
@@ -759,9 +768,9 @@ MANUAL (§12.3) — reject unless Σ splits === amount exactly (INV-2); reject a
 Remainder (§15, INV-7) — posting cannot proceed without a disposition:
 
 Disposition	Effect
-ADVANCE	CustomerAdvance row + ADVANCE_IN ledger entry
-REFUND	Flagged; actual Refund requires REFUND_ISSUE permission separately
-OFFSET	Applied to another open file of the same customer; ADVANCE_APPLIED entry
+ADVANCE	CustomerAdvance row (sourceCollectionId = this collection) + ADVANCE_IN ledger entry
+REFUND	Same as ADVANCE — banked for refund; the actual Refund requires REFUND_ISSUE permission separately
+OFFSET	Banked as ADVANCE, then applied in the same transaction to another ACTIVE file of the same customer (allocations + ADVANCE_APPLIED pair). Both files are locked up front, lower id first; if the target owes less, the rest stays in the advance
 9.1 Posting transaction
 await prisma.$transaction(async (tx) => {
   // 1. serialise all posting on this file — file row first, then plan
@@ -801,6 +810,14 @@ Isolation READ COMMITTED with the explicit row lock. Contention is per-file, not
 Lock hierarchy: every transaction that mutates a file's installments or status (posting, cancellation, correction, advance application, plan activation) locks ReceivableFile → ACTIVE InstallmentPlan → Collection, in that order, and never the reverse. Posting writes the file row late (the COMPLETED flip) while cancellation needs it early, so any path that locks the plan before the file deadlocks against the other. The file lock is FOR NO KEY UPDATE, so it doesn't block the FOR KEY SHARE locks that foreign-key checks take (an OFFSET disposition writes a ledger row against another file). Idempotency-Key on the endpoint prevents a double-submitted payment from being recorded twice.
 
 Cancellation (§16) never deletes: sets the three cancellation fields (the only post-posting writes), inserts negated isReversal allocation rows, inserts a REVERSAL ledger entry, recomputes statuses, writes audit. Correction (§17) is cancel + post-new linked by replacesId.
+
+Cancellation refusals (no automated cascades across files; an accountant handles these):
+- a down payment (DOWN_PAYMENT_NOT_CANCELLABLE) — undoing it changes the plan (INV-1), which is restructuring;
+- a collection funded by an advance (ADVANCE_FUNDED_COLLECTION_NOT_CANCELLABLE) — it would have to refill the advance;
+- an overpayment whose banked advance has been applied or refunded in any part (COLLECTION_ADVANCE_IN_USE).
+Otherwise cancelling an overpayment voids its untouched advance (CustomerAdvance.voidedAt) and reverses its ADVANCE_IN; voided advances can never be refunded or applied.
+
+Lock order, everywhere: ReceivableFile → ACTIVE InstallmentPlan → Collection → CustomerAdvance. Two files (OFFSET, or a correction that offsets): both locked first, lower id first. Refunds lock only the customer's advances.
 
 10. Plan generation
 function generateSchedule(input: {
@@ -891,7 +908,7 @@ Exactly one ACTIVE plan per file (INV-5).
 CustomerAdvance.usedAmount never exceeds amount.
 Installment status matches the derivation function.
 Any mismatch: do not auto-repair. Write a ReconciliationFinding, emit a Prometheus metric, alert immediately. A silent auto-fix destroys the evidence of the bug that caused it. Statuses are the one exception — those are recomputed, since they legitimately change with the date.
-Implementation notes. Down payments (Collection.isDownPayment) are real collections with, by design, zero allocations — installments only cover totalAmount − downPayment — so the INV-2 check expects 0 allocated for them rather than their amount (a down payment that did get allocations is still caught). "Exactly one ACTIVE plan": an ACTIVE file must have exactly one, a DRAFT file none, any file at most one (the partial unique index already prevents a second); COMPLETED / WRITTEN_OFF / CANCELLED files may keep their last plan ACTIVE. The status check recomputes deriveInstallmentStatus for every installment of an ACTIVE plan with the same inputs as posting (first allocation date = earliest paidAt of non-reversal allocations on non-cancelled collections), records each mismatch, then repairs it with a compare-and-swap on the status and paidAmount it read. Metrics: reconciliation_mismatches_total{check} (counter; alert on any increase) and reconciliation_last_run_timestamp_seconds (dead-man's switch), served by the worker at :METRICS_PORT/metrics on the internal network. One 'fatal' log line with alert = RECONCILIATION_MISMATCH per run that finds anything.
+Implementation notes. INV-2 is checked as: amount = Σ allocations + Σ advances banked from the collection (an overpayment's remainder). Down payments (Collection.isDownPayment) are real collections with, by design, zero allocations — installments only cover totalAmount − downPayment — so the INV-2 check expects 0 allocated for them rather than their amount (a down payment that did get allocations is still caught). The file-balance check follows the §5 ledger conventions (customer-level entries excluded). The advance check also flags a voided advance with any usage. "Exactly one ACTIVE plan": an ACTIVE file must have exactly one, a DRAFT file none, any file at most one (the partial unique index already prevents a second); COMPLETED / WRITTEN_OFF / CANCELLED files may keep their last plan ACTIVE. The status check recomputes deriveInstallmentStatus for every installment of an ACTIVE plan with the same inputs as posting (first allocation date = earliest paidAt of non-reversal allocations on non-cancelled collections), records each mismatch, then repairs it with a compare-and-swap on the status and paidAmount it read. Metrics: reconciliation_mismatches_total{check} (counter; alert on any increase) and reconciliation_last_run_timestamp_seconds (dead-man's switch), served by the worker at :METRICS_PORT/metrics on the internal network. One 'fatal' log line with alert = RECONCILIATION_MISMATCH per run that finds anything.
 
 13. RBAC
 Two levels. Role grants the baseline (§34); Permission grants individual sensitive operations (§35) per user on top of the role. A GENERAL_MANAGER cannot write off debt until someone grants DEBT_WRITE_OFF — and that grant is itself audited.

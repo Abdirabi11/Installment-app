@@ -163,7 +163,7 @@ export const setupHarness = async (tagPrefix: string): Promise<Harness> => {
     await prisma.refund.deleteMany({ where: { id: { in: refundIds } } });
     // Collections that replaced others point at them (replacesId): clear the
     // links before deleting, since delete order within one call is arbitrary.
-    await prisma.collection.updateMany({ where: { id: { in: collectionIds } }, data: { replacesId: null } });
+    await prisma.collection.updateMany({ where: { id: { in: collectionIds } }, data: { replacesId: null, fundedByAdvanceId: null } });
     await prisma.collection.deleteMany({ where: { id: { in: collectionIds } } });
     await prisma.customerAdvance.deleteMany({ where: { id: { in: advanceIds } } });
     await prisma.installment.deleteMany({ where: { id: { in: installmentIds } } });
@@ -299,6 +299,7 @@ export const readAdvances = async (h: Harness) =>
     amount: minor(a.amount),
     usedAmount: minor(a.usedAmount),
     sourceCollectionId: a.sourceCollectionId,
+    voidedAt: a.voidedAt,
   }));
 
 // ── The oracle ─────────────────────────────────────────────────────────────

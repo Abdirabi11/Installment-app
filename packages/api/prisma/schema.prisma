@@ -299,6 +299,12 @@ model Collection {
   cancelledById    String? @db.Uuid
   cancellationNote String?
   replacesId       String? @db.Uuid              // correction chain §17
+  // Set when this collection moves money out of a customer advance (applying
+  // an advance, or an OFFSET) rather than bringing in new cash. Such a
+  // collection cannot be cancelled: that would have to return the money to
+  // the advance — see §9 ledger conventions.
+  fundedByAdvanceId String? @db.Uuid
+  fundedByAdvance   CustomerAdvance? @relation(fields: [fundedByAdvanceId], references: [id], onDelete: Restrict)
 
   allocations CollectionAllocation[]
 
@@ -372,8 +378,16 @@ model CustomerAdvance {
   amount             Decimal @db.Decimal(18, 2)
   usedAmount         Decimal @default(0) @db.Decimal(18, 2)
   currency           String @db.Char(3)
-  sourceCollectionId String? @db.Uuid
+  sourceCollectionId String? @db.Uuid            // the overpayment it was banked from, if any
+  // Set when the collection it was banked from is cancelled (§9): a voided
+  // advance can no longer be refunded or applied. Only an untouched advance
+  // (usedAmount = 0) can be voided.
+  voidedAt           DateTime?
   createdAt          DateTime @default(now())
+  fundedCollections  Collection[]
+
+  @@index([customerId, voidedAt])
+  @@index([sourceCollectionId])
 }
 
 model Refund {

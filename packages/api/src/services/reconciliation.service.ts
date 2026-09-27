@@ -101,6 +101,12 @@ export const checkInstallmentPaidAmount = async (): Promise<number> => {
 // original amount field, so comparing them here would be a false positive
 // on every single cancellation rather than a real mismatch.
 //
+// Overpayments (INV-7): the remainder is not allocated — it is banked as a
+// CustomerAdvance whose sourceCollectionId is this collection (ADVANCE and
+// REFUND dispositions bank it outright; OFFSET banks it and then applies it
+// to another file). So INV-2 reads: amount = Σ allocations + Σ advances banked
+// from it (§9 ledger conventions).
+//
 // Down payments (isDownPayment) are real collections that by design have NO
 // allocations: installments only cover totalAmount - downPayment (INV-1), so
 // there is nothing for a down payment to be allocated to. Comparing their
@@ -112,12 +118,22 @@ const collectionRowSchema = z.object({ id: z.string().uuid(), amount: decimalLik
 
 export const checkCollectionAllocationSum = async (): Promise<number> => {
   const rows = z.array(collectionRowSchema).parse(await prisma.$queryRaw`
-    SELECT c.id, CASE WHEN c."isDownPayment" THEN 0 ELSE c.amount END AS amount, COALESCE(SUM(ca.amount), 0) AS allocated
+    SELECT c.id,
+      CASE WHEN c."isDownPayment" THEN 0 ELSE c.amount END AS amount,
+      COALESCE(al.total, 0) + COALESCE(adv.total, 0) AS allocated
     FROM "Collection" c
-    LEFT JOIN "CollectionAllocation" ca ON ca."collectionId" = c.id AND ca."isReversal" = false
+    LEFT JOIN (
+      SELECT "collectionId", SUM(amount) AS total
+      FROM "CollectionAllocation" WHERE "isReversal" = false
+      GROUP BY "collectionId"
+    ) al ON al."collectionId" = c.id
+    LEFT JOIN (
+      SELECT "sourceCollectionId", SUM(amount) AS total
+      FROM "CustomerAdvance" WHERE "sourceCollectionId" IS NOT NULL
+      GROUP BY "sourceCollectionId"
+    ) adv ON adv."sourceCollectionId" = c.id
     WHERE c."cancelledAt" IS NULL
-    GROUP BY c.id, c.amount, c."isDownPayment"
-    HAVING CASE WHEN c."isDownPayment" THEN 0 ELSE c.amount END <> COALESCE(SUM(ca.amount), 0)
+      AND CASE WHEN c."isDownPayment" THEN 0 ELSE c.amount END <> COALESCE(al.total, 0) + COALESCE(adv.total, 0)
   `);
 
   for (const row of rows) {
@@ -132,13 +148,15 @@ export const checkCollectionAllocationSum = async (): Promise<number> => {
 // the codebase (the file's own totalAmount is the only record of the
 // original debt) — LedgerEntry only records cash-side movements. So the
 // ledger-derived balance is `totalAmount - (Σcredit - Σdebit)`, scoped to
-// entry types that actually move THIS file's balance. ADVANCE_IN is
-// deliberately excluded: it records a customer's banked credit (which may
-// later be applied to a *different* file), not a reduction of the balance
-// on the file the overpayment happened to occur on — including it here
-// would flag a false mismatch on every remainder-to-advance disposition. ══════════
+// entry types that actually move THIS file's balance (§5 conventions):
+//   credits — COLLECTION (the allocated share of a payment), ADVANCE_APPLIED
+//             credit legs, WRITE_OFF, DISCOUNT;
+//   debits  — a REVERSAL, but only of one of those credits.
+// Customer-level entries are excluded even when they carry a fileId for
+// traceability: ADVANCE_IN (banked credit), the ADVANCE_APPLIED debit leg
+// (credit only is summed for that type), REFUND (paid out of the advance
+// pool, not the file's debt), and a REVERSAL of an ADVANCE_IN. ══════════
 const CREDIT_ENTRY_TYPES = Prisma.sql`'COLLECTION', 'ADVANCE_APPLIED', 'WRITE_OFF', 'DISCOUNT'`;
-const DEBIT_ENTRY_TYPES = Prisma.sql`'REFUND', 'REVERSAL'`;
 
 const fileBalanceRowSchema = z.object({
   fileId: z.string().uuid(),
@@ -158,8 +176,11 @@ export const checkFileLedgerBalance = async (): Promise<number> => {
     ledger_movement AS (
       SELECT le."fileId" AS "fileId",
         SUM(le.credit) FILTER (WHERE le."entryType" IN (${CREDIT_ENTRY_TYPES})) AS credit,
-        SUM(le.debit) FILTER (WHERE le."entryType" IN (${DEBIT_ENTRY_TYPES})) AS debit
+        SUM(le.debit) FILTER (
+          WHERE le."entryType" = 'REVERSAL' AND reversed."entryType" IN (${CREDIT_ENTRY_TYPES})
+        ) AS debit
       FROM "LedgerEntry" le
+      LEFT JOIN "LedgerEntry" reversed ON reversed.id = le."reversesId"
       WHERE le."fileId" IS NOT NULL
       GROUP BY le."fileId"
     )
@@ -219,14 +240,16 @@ export const checkPlanInv1 = async (): Promise<number> => {
   return rows.length;
 };
 
-// ══════════ Check 5: CustomerAdvance.usedAmount must never exceed amount. ══════════
+// ══════════ Check 5: CustomerAdvance.usedAmount must never exceed amount,
+// and a voided advance must never have been used (only an untouched advance
+// can be voided — §9). ══════════
 const advanceRowSchema = z.object({ id: z.string().uuid(), amount: decimalLikeSchema, usedAmount: decimalLikeSchema });
 
 export const checkAdvanceUsedAmount = async (): Promise<number> => {
   const rows = z.array(advanceRowSchema).parse(await prisma.$queryRaw`
     SELECT id, amount, "usedAmount"
     FROM "CustomerAdvance"
-    WHERE "usedAmount" > amount
+    WHERE "usedAmount" > amount OR ("voidedAt" IS NOT NULL AND "usedAmount" > 0)
   `);
 
   for (const row of rows) {
