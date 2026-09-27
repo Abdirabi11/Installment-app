@@ -1,30 +1,34 @@
 import { randomUUID } from 'node:crypto';
 
-import type { RegisterDocumentInput, RequestUploadUrlInput, SearchDocumentInput } from '@alacak-takip/shared';
+import {
+  DOCUMENT_MAX_BYTES,
+  DOCUMENT_TYPES_BY_EXTENSION,
+  documentExtensionOf,
+  type DocumentExtension,
+  type SearchDocumentInput,
+  type UploadDocumentQueryInput,
+} from '@alacak-takip/shared';
 import { Prisma, Role } from '@prisma/client';
 
 import { prisma } from '../db.js';
-import { buildStorageKey, getDownloadUrl as getS3DownloadUrl, getUploadUrl as getS3UploadUrl, verifyStoredObject } from '../files/s3.service.js';
+import { detectDocumentType } from '../files/fileType.js';
+import { buildStorageKey, getDownloadUrl as getS3DownloadUrl, objectStorage } from '../files/s3.service.js';
+import type { ReceivedBody } from '../files/uploadBody.js';
+import { logWithContext } from '../observability/logger.js';
 import type { TraceContext } from '../middlewares/traceContext.js';
 import type { AuthContext } from '../security/authContext.js';
-import { DomainError, ForbiddenError, NotFoundError, ScopeDeniedError } from '../security/errors.js';
+import { DomainError, ForbiddenError, NotFoundError, ScopeDeniedError, StorageUnavailableError } from '../security/errors.js';
 import { writeAuditLog } from './audit.service.js';
 import { customerScopeFilter } from './customer.service.js';
 import { fileScopeFilter } from './file.service.js';
 import { assertCustomerInScope, assertFileInScope } from './scopeGuard.js';
 
-const UPLOAD_URL_TTL_SECONDS = 300;
 const DOWNLOAD_URL_TTL_SECONDS = 300;
 
 const assertDocumentAccess = (auth: AuthContext): void => {
   if (auth.role === Role.SYSTEM_ADMIN) {
     throw new ForbiddenError('SYSTEM_ADMIN has no financial/customer data access');
   }
-};
-
-const extractExt = (fileName: string): string => {
-  const idx = fileName.lastIndexOf('.');
-  return idx > 0 && idx < fileName.length - 1 ? fileName.slice(idx + 1) : '';
 };
 
 // The storage key is always rooted at the customer — §18. If the caller only
@@ -50,17 +54,6 @@ const resolveOwnerInScope = async (
   throw new DomainError('DOCUMENT_MISSING_OWNER', 'Either customerId or fileId is required');
 };
 
-export type UploadUrlResult = { documentId: string; storageKey: string; uploadUrl: string; expiresInSeconds: number };
-
-export const requestUploadUrl = async (auth: AuthContext, input: RequestUploadUrlInput): Promise<UploadUrlResult> => {
-  assertDocumentAccess(auth);
-  const customerId = await resolveOwnerInScope(auth, input);
-  const documentId = randomUUID();
-  const storageKey = buildStorageKey(customerId, documentId, extractExt(input.fileName));
-  const uploadUrl = await getS3UploadUrl(storageKey, input.mimeType);
-  return { documentId, storageKey, uploadUrl, expiresInSeconds: UPLOAD_URL_TTL_SECONDS };
-};
-
 export type DocumentDto = {
   id: string;
   fileId: string | null;
@@ -74,72 +67,118 @@ export type DocumentDto = {
   uploadedAt: Date;
 };
 
-// The client uploads straight to S3 via the presigned URL, so this step is
-// the API's only chance to verify what actually landed there — the object
-// is re-fetched and its SHA-256/size recomputed server-side (§18, §37)
-// rather than trusting the client's reported values.
-export const registerDocument = async (
+// Never includes storageKey — a private bucket key is not something a caller
+// needs; downloads go through getDownloadUrl by id (§18).
+const documentDtoSelect = {
+  id: true,
+  fileId: true,
+  customerId: true,
+  type: true,
+  fileName: true,
+  sizeBytes: true,
+  mimeType: true,
+  sha256: true,
+  uploadedById: true,
+  uploadedAt: true,
+} as const satisfies Prisma.DocumentSelect;
+
+// ══════════ Upload — §18, §37, §6.3 ══════════
+// The only way a document enters the system. In order:
+//   1. the owner (customer, or file) must be in the caller's scope — checked
+//      before a single byte of the body is read;
+//   2. the body is read with a hard cap (readBody: 413 beyond it), hashed as
+//      it streams;
+//   3. the extension must be an accepted type, the declared Content-Type
+//      must match it, and the file's own leading bytes must say the same
+//      (422 otherwise — a renamed .exe is not a PDF);
+//   4. the client's SHA-256 must equal the one computed here (422);
+//   5. the bytes go to storage under a server-built key
+//      ({customerId}/{documentId}.{ext}, never the user's file name);
+//   6. only then are the Document row and its audit entry written, in one
+//      transaction — and if that fails the stored object is removed, so
+//      storage never holds a file the database doesn't know about.
+export const uploadDocument = async (
   auth: AuthContext,
-  input: RegisterDocumentInput,
+  input: UploadDocumentQueryInput,
+  declaredContentType: string | undefined,
+  readBody: (maxBytes: number) => Promise<ReceivedBody>,
   trace: TraceContext | undefined,
   meta: { ip: string | null; userAgent: string | null },
 ): Promise<DocumentDto> => {
   assertDocumentAccess(auth);
-
-  // §13.1 — the owner must be in scope, and the storage key must be exactly
-  // the one requestUploadUrl issues for that owner and document id. The key
-  // comes from the client, so without this an agent could register a
-  // document on their own customer that points at another customer's
-  // object, then download it through a scope check that passes.
   const customerId = await resolveOwnerInScope(auth, input);
-  if (input.storageKey !== buildStorageKey(customerId, input.id, extractExt(input.fileName))) {
-    throw new DomainError('DOCUMENT_STORAGE_KEY_MISMATCH', 'storageKey does not match the key issued for this document');
+
+  const extension = documentExtensionOf(input.fileName);
+  if (!(extension in DOCUMENT_TYPES_BY_EXTENSION)) {
+    throw new DomainError('DOCUMENT_TYPE_NOT_ALLOWED', 'Only PDF, JPEG and PNG documents are accepted');
+  }
+  const expectedMime = DOCUMENT_TYPES_BY_EXTENSION[extension as DocumentExtension];
+  const declared = declaredContentType?.split(';')[0]?.trim().toLowerCase();
+  if (declared !== expectedMime) {
+    throw new DomainError('DOCUMENT_TYPE_MISMATCH', `Content-Type must be ${expectedMime} for a .${extension} file`);
   }
 
-  const verified = await verifyStoredObject(input.storageKey);
-  if (verified.sha256 !== input.sha256) {
-    throw new DomainError('DOCUMENT_HASH_MISMATCH', 'Uploaded object hash does not match the reported SHA-256');
+  const body = await readBody(DOCUMENT_MAX_BYTES);
+  if (body.sizeBytes === 0) {
+    throw new DomainError('DOCUMENT_EMPTY', 'The uploaded file is empty');
   }
-  if (verified.sizeBytes !== input.sizeBytes) {
-    throw new DomainError('DOCUMENT_SIZE_MISMATCH', 'Uploaded object size does not match the reported size');
+  const detected = detectDocumentType(body.buffer.subarray(0, 16));
+  if (detected !== expectedMime) {
+    throw new DomainError(
+      'DOCUMENT_TYPE_MISMATCH',
+      `The file's contents are not a ${expectedMime} file (detected: ${detected ?? 'unrecognised'})`,
+    );
+  }
+  if (body.sha256 !== input.sha256) {
+    throw new DomainError('DOCUMENT_HASH_MISMATCH', 'The file changed in transit: its SHA-256 does not match the one declared');
   }
 
-  const document = await prisma.$transaction(async (tx) => {
-    const created = await tx.document.create({
-      data: {
-        id: input.id,
-        type: input.type,
-        fileName: input.fileName,
-        storageKey: input.storageKey,
-        sizeBytes: verified.sizeBytes,
-        mimeType: input.mimeType,
-        sha256: verified.sha256,
-        uploadedById: auth.userId,
-        ...(input.customerId !== undefined ? { customerId: input.customerId } : {}),
-        ...(input.fileId !== undefined ? { fileId: input.fileId } : {}),
-      },
+  const documentId = randomUUID();
+  const storageKey = buildStorageKey(customerId, documentId, extension);
+  try {
+    await objectStorage.put(storageKey, body.buffer, expectedMime, body.sha256);
+  } catch (err) {
+    throw new StorageUnavailableError(err instanceof Error ? err.message : 'upload failed');
+  }
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const created = await tx.document.create({
+        data: {
+          id: documentId,
+          type: input.type,
+          fileName: input.fileName,
+          storageKey,
+          sizeBytes: body.sizeBytes,
+          mimeType: expectedMime,
+          sha256: body.sha256,
+          uploadedById: auth.userId,
+          customerId,
+          ...(input.fileId !== undefined ? { fileId: input.fileId } : {}),
+        },
+        select: documentDtoSelect,
+      });
+      await writeAuditLog(tx, trace, {
+        userId: auth.userId,
+        action: 'document.upload',
+        entityType: 'Document',
+        entityId: created.id,
+        newValue: { type: input.type, fileName: input.fileName, sizeBytes: body.sizeBytes, mimeType: expectedMime, sha256: body.sha256 },
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      });
+      return created;
     });
-
-    await writeAuditLog(tx, trace, {
-      userId: auth.userId,
-      action: 'document.upload',
-      entityType: 'Document',
-      entityId: created.id,
-      newValue: {
-        type: input.type,
-        fileName: input.fileName,
-        sizeBytes: verified.sizeBytes,
-        mimeType: input.mimeType,
-        sha256: verified.sha256,
-      },
-      ip: meta.ip,
-      userAgent: meta.userAgent,
+  } catch (err) {
+    await objectStorage.remove(storageKey).catch((removeErr: unknown) => {
+      // The row was not written; an orphaned object is harmless but noted.
+      logWithContext('error', 'failed to remove orphaned document object', {
+        storageKey,
+        error: removeErr instanceof Error ? removeErr.message : removeErr,
+      });
     });
-
-    return created;
-  });
-
-  return document;
+    throw err;
+  }
 };
 
 export type DocumentSearchResult = { items: DocumentDto[]; total: number; page: number; pageSize: number };
@@ -174,18 +213,7 @@ export const searchDocuments = async (auth: AuthContext, query: SearchDocumentIn
   const [items, total] = await prisma.$transaction([
     prisma.document.findMany({
       where,
-      select: {
-        id: true,
-        fileId: true,
-        customerId: true,
-        type: true,
-        fileName: true,
-        sizeBytes: true,
-        mimeType: true,
-        sha256: true,
-        uploadedById: true,
-        uploadedAt: true,
-      },
+      select: documentDtoSelect,
       orderBy: { uploadedAt: 'desc' },
       skip: (query.page - 1) * query.pageSize,
       take: query.pageSize,

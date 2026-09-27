@@ -1,14 +1,10 @@
-import type {
-  DocumentIdParamInput,
-  RegisterDocumentInput,
-  RequestUploadUrlInput,
-  SearchDocumentInput,
-} from '@alacak-takip/shared';
+import type { DocumentIdParamInput, SearchDocumentInput, UploadDocumentQueryInput } from '@alacak-takip/shared';
 import type { Request, Response } from 'express';
 
 import { getTraceContext } from '../middlewares/traceContext.js';
 import { UnauthorizedError } from '../security/errors.js';
-import { getDownloadUrl, registerDocument, requestUploadUrl, searchDocuments } from '../services/document.service.js';
+import { readBoundedBody } from '../files/uploadBody.js';
+import { getDownloadUrl, searchDocuments, uploadDocument } from '../services/document.service.js';
 
 const requireAuth = (req: Request) => {
   if (!req.auth) {
@@ -22,17 +18,20 @@ const requestMeta = (req: Request) => ({
   userAgent: req.header('user-agent') ?? null,
 });
 
-export const requestUploadUrlHandler = async (req: Request, res: Response): Promise<void> => {
+// §18: the file is the raw request body; its metadata is in the query. The
+// body is handed to the service as a reader rather than read here, so the
+// service can check scope before accepting a single byte.
+export const uploadDocumentHandler = async (req: Request, res: Response): Promise<void> => {
   const auth = requireAuth(req);
-  const input = req.body as RequestUploadUrlInput;
-  const result = await requestUploadUrl(auth, input);
-  res.status(200).json(result);
-};
-
-export const registerDocumentHandler = async (req: Request, res: Response): Promise<void> => {
-  const auth = requireAuth(req);
-  const input = req.body as RegisterDocumentInput;
-  const document = await registerDocument(auth, input, getTraceContext(), requestMeta(req));
+  const input = req.query as unknown as UploadDocumentQueryInput;
+  const document = await uploadDocument(
+    auth,
+    input,
+    req.header('content-type'),
+    (maxBytes) => readBoundedBody(req, maxBytes),
+    getTraceContext(),
+    requestMeta(req),
+  );
   res.status(201).json(document);
 };
 

@@ -1022,6 +1022,14 @@ Private S3-compatible bucket (MinIO on-prem or AWS S3). Never public. Upload goe
 
 Storage key format: {customerId}/{documentId}.{ext} — never the user-supplied filename. Original name is kept as metadata only.
 
+Upload pipeline (POST /documents). Presigned upload URLs are not used: an earlier implementation let the browser PUT straight to the bucket, which stored any file of any type and size (up to S3's 5 GB) before the API saw it. They were removed, together with the separate "register" step; the only way a document enters the system is streamed through the API:
+1. Raw request body = the file; metadata (customerId or fileId, type, fileName, sha256) in the query. Scope (§13.1) is checked before a byte of the body is read.
+2. Size cap DOCUMENT_MAX_BYTES (10 MiB, shared with the web client): a Content-Length above it is refused 413 before reading; a chunked or mis-declared body is cut off 413 the moment it crosses the cap, with Connection: close so the rest is never received. The body is buffered only up to the cap and hashed as it streams.
+3. Type: extension must be pdf, jpg/jpeg or png; the declared Content-Type must match it; and the file's leading bytes (magic bytes: %PDF-, FF D8 FF, 89 50 4E 47 0D 0A 1A 0A) must say the same. Empty files are refused. Any mismatch is 422 — a renamed executable is not a PDF.
+4. The SHA-256 computed while streaming must equal the one the client declared (422 otherwise).
+5. Only then is the object written to the bucket (hash also stored as object metadata), and only after that the Document row and its audit entry, in one transaction. If that transaction fails the object is deleted; if storage is down the answer is 503 and no row exists.
+The web client runs the cheap checks (extension, size, empty) first for feedback, but the API is the authority. A virus-scanning hook is still to come (§2 files/).
+
 See §25.2 for why this replaces Cloudinary in the requested stack.
 
 19. Webhooks

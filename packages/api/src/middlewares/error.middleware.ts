@@ -3,7 +3,15 @@ import { ZodError } from 'zod';
 
 import { logWithContext } from '../observability/logger.js';
 import { writeSecurityEvent } from '../services/audit.service.js';
-import { DomainError, ForbiddenError, NotFoundError, ScopeDeniedError, UnauthorizedError } from '../security/errors.js';
+import {
+  DomainError,
+  ForbiddenError,
+  NotFoundError,
+  PayloadTooLargeError,
+  ScopeDeniedError,
+  StorageUnavailableError,
+  UnauthorizedError,
+} from '../security/errors.js';
 import { TokenInvalidError } from '../security/jwt.js';
 
 type ErrorBody = { error: { code: string; message: string; details?: unknown } };
@@ -22,6 +30,22 @@ export const errorMiddleware = async (
     logWithContext('warn', 'validation failed', { requestId, issues: err.issues });
     const body: ErrorBody = { error: { code: 'VALIDATION_ERROR', message: 'Invalid request', details: err.issues } };
     res.status(400).json(body);
+    return;
+  }
+
+  if (err instanceof PayloadTooLargeError) {
+    // Closing the connection is what actually stops an oversized upload: the
+    // client may still be sending, and nothing more of it should be read.
+    res.setHeader('Connection', 'close');
+    const body: ErrorBody = { error: { code: 'DOCUMENT_TOO_LARGE', message: err.message } };
+    res.status(413).json(body);
+    return;
+  }
+
+  if (err instanceof StorageUnavailableError) {
+    logWithContext('error', 'object storage unavailable', { requestId, error: err.message });
+    const body: ErrorBody = { error: { code: 'STORAGE_UNAVAILABLE', message: 'Document storage is unavailable; try again' } };
+    res.status(503).json(body);
     return;
   }
 

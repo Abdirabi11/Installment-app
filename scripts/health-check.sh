@@ -7,7 +7,9 @@
 # any step failed. Suitable as a local pre-push check or a CI job.
 #
 # Needs: packages/api/.env with a reachable DATABASE_URL (the api suites and
-# the Prisma checks run against a real Postgres) and Redis at REDIS_URL.
+# the Prisma checks run against a real Postgres), Redis at REDIS_URL, and an
+# S3-compatible store at S3_ENDPOINT (MinIO — the document-upload suite
+# stores and reads back real objects; it creates S3_BUCKET if missing).
 #
 # Usage: ./scripts/health-check.sh   (from anywhere; it cds to the repo root)
 set -uo pipefail

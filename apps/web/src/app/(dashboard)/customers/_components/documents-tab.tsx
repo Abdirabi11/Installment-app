@@ -5,6 +5,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { Pagination } from '../../_components/pagination';
+import { DocumentUpload } from './document-upload';
 import { getDocumentDownloadUrl, searchDocuments } from '@/lib/document-api';
 import { getApiErrorMessage } from '@/lib/errors';
 
@@ -47,6 +48,7 @@ export function DocumentsTab({ customerId }: { customerId: string }) {
 
   return (
     <div className="flex flex-col gap-4">
+      <DocumentUpload customerId={customerId} typeLabels={TYPE_LABELS} />
       {query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
       {query.isError && (
         <p role="alert" className="text-sm text-red-600">

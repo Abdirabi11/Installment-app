@@ -438,40 +438,26 @@ describe('§13.1 scope — statements', () => {
 });
 
 describe('§13.1 scope — documents', () => {
-  it('agent in branch A cannot get an upload URL for a branch B file or customer', async () => {
-    const base = { type: 'ID_CARD', fileName: 'id.pdf', mimeType: 'application/pdf' };
-    expectOutOfScope(await api(agentA, 'POST', '/documents/upload-url', { ...base, fileId: fileB.fileId }, true));
-    expectOutOfScope(await api(agentA, 'POST', '/documents/upload-url', { ...base, customerId: customerB.id }, true));
-  });
+  it('agent in branch A cannot upload a document to a branch B file or customer — refused before the body is read, nothing stored', async () => {
+    // A perfectly valid PDF: the refusal can only come from scope.
+    const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(64, 1)]);
+    const { createHash } = await import('node:crypto');
+    const sha256 = createHash('sha256').update(pdf).digest('hex');
+    const upload = (owner: string) =>
+      fetch(`${baseUrl}/documents?${owner}&type=ID_CARD&fileName=id.pdf&sha256=${sha256}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${agentA.token}`,
+          'content-type': 'application/pdf',
+          'idempotency-key': `${TAG}-${randomUUID()}`,
+        },
+        body: pdf,
+      }).then(async (r) => ({ status: r.status, body: (await r.json()) as ApiResult['body'] }));
 
-  it('agent in branch A cannot register a document against a branch B customer', async () => {
-    const id = randomUUID();
-    const res = await api(agentA, 'POST', '/documents', {
-      id,
-      storageKey: `${customerB.id}/${id}.pdf`,
-      customerId: customerB.id,
-      type: 'ID_CARD',
-      fileName: 'id.pdf',
-      sizeBytes: 1,
-      mimeType: 'application/pdf',
-      sha256: '0'.repeat(64),
-    }, true);
-    expectOutOfScope(res);
-  });
-
-  it("agent cannot register a document on their own customer that points at another customer's stored object", async () => {
-    const res = await api(agentA, 'POST', '/documents', {
-      id: randomUUID(),
-      storageKey: documentB.storageKey,
-      customerId: customerA.id,
-      type: 'ID_CARD',
-      fileName: 'id.pdf',
-      sizeBytes: 1,
-      mimeType: 'application/pdf',
-      sha256: '0'.repeat(64),
-    }, true);
-    expect(res.status, JSON.stringify(res.body)).toBe(422);
-    expect(res.body.error?.code).toBe('DOCUMENT_STORAGE_KEY_MISMATCH');
+    const before = await prisma.document.count({ where: { customerId: customerB.id } });
+    expectOutOfScope(await upload(`fileId=${fileB.fileId}`));
+    expectOutOfScope(await upload(`customerId=${customerB.id}`));
+    expect(await prisma.document.count({ where: { customerId: customerB.id } })).toBe(before);
   });
 
   it("agent in branch A cannot get a download URL for branch B's documents, and no access is logged", async () => {

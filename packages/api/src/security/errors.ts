@@ -38,6 +38,23 @@ export class ScopeDeniedError extends ForbiddenError {
   }
 }
 
+// §6.3 size caps — a request body over the allowed size. Answered 413 with
+// Connection: close so the server stops receiving the rest of the body.
+export class PayloadTooLargeError extends Error {
+  constructor(public readonly maxBytes: number) {
+    super(`Upload exceeds the ${maxBytes}-byte limit`);
+    this.name = 'PayloadTooLargeError';
+  }
+}
+
+// Object storage (S3/MinIO) failed — the operation did not happen.
+export class StorageUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StorageUnavailableError';
+  }
+}
+
 export class NotFoundError extends Error {
   constructor(message: string) {
     super(message);

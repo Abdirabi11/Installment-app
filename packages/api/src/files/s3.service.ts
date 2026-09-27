@@ -1,11 +1,8 @@
-import { createHash } from 'node:crypto';
-
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 import { env } from '../config/env.js';
 
-const UPLOAD_URL_TTL_SECONDS = 5 * 60;
 const DOWNLOAD_URL_TTL_SECONDS = 5 * 60;
 
 const s3 = new S3Client({
@@ -32,15 +29,6 @@ export const uploadBuffer = async (storageKey: string, body: Buffer, contentType
   await s3.send(new PutObjectCommand({ Bucket: env.S3_BUCKET, Key: storageKey, Body: body, ContentType: contentType }));
 };
 
-export const getUploadUrl = async (storageKey: string, contentType: string): Promise<string> => {
-  const command = new PutObjectCommand({
-    Bucket: env.S3_BUCKET,
-    Key: storageKey,
-    ContentType: contentType,
-  });
-  return getSignedUrl(s3, command, { expiresIn: UPLOAD_URL_TTL_SECONDS });
-};
-
 export const getDownloadUrl = async (storageKey: string): Promise<string> => {
   const command = new GetObjectCommand({
     Bucket: env.S3_BUCKET,
@@ -49,38 +37,27 @@ export const getDownloadUrl = async (storageKey: string): Promise<string> => {
   return getSignedUrl(s3, command, { expiresIn: DOWNLOAD_URL_TTL_SECONDS });
 };
 
-export class StoredObjectNotFoundError extends Error {
-  constructor(storageKey: string) {
-    super(`Object not found in storage: ${storageKey}`);
-    this.name = 'StoredObjectNotFoundError';
-  }
-}
-
-// The client uploads directly to S3 via a presigned PUT, so the API never
-// sees the bytes at upload time. To still satisfy §18 ("SHA-256 of every
-// uploaded file stored, so tampering is detectable") and §37's trust
-// boundary, the register step fetches the object back and recomputes the
-// hash server-side rather than trusting the client's reported value.
-export const verifyStoredObject = async (storageKey: string): Promise<{ sha256: string; sizeBytes: number }> => {
-  let body: AsyncIterable<Uint8Array>;
-  try {
-    const result = await s3.send(new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: storageKey }));
-    if (!result.Body) {
-      throw new StoredObjectNotFoundError(storageKey);
-    }
-    body = result.Body as AsyncIterable<Uint8Array>;
-  } catch (err) {
-    if (err instanceof StoredObjectNotFoundError) {
-      throw err;
-    }
-    throw new StoredObjectNotFoundError(storageKey);
-  }
-
-  const hash = createHash('sha256');
-  let sizeBytes = 0;
-  for await (const chunk of body) {
-    hash.update(chunk);
-    sizeBytes += chunk.length;
-  }
-  return { sha256: hash.digest('hex'), sizeBytes };
+// ══════════ Document objects — §18 ══════════
+// The one place the document pipeline touches the bucket. An object rather
+// than loose functions so a test can stand in for a storage outage
+// (vi.spyOn(objectStorage, 'put')) and prove no Document row is written.
+export const objectStorage = {
+  put: async (storageKey: string, body: Buffer, contentType: string, sha256Hex: string): Promise<void> => {
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: env.S3_BUCKET,
+        Key: storageKey,
+        Body: body,
+        ContentType: contentType,
+        ContentLength: body.length,
+        // Stored as object metadata so the bucket itself records what the
+        // bytes hashed to at upload time (§18 tamper evidence), alongside the
+        // Document row.
+        Metadata: { sha256: sha256Hex },
+      }),
+    );
+  },
+  remove: async (storageKey: string): Promise<void> => {
+    await s3.send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: storageKey }));
+  },
 };
