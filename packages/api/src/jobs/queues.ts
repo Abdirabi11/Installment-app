@@ -45,7 +45,7 @@ export const sweepQueue = new Queue<SweepJob>('sweep', opts);
 // JSON.
 export type ExportJobData = {
   reportType: 'FINANCIAL_SUMMARY' | 'COLLECTION_REPORT' | 'AGING_REPORT' | 'CASH_FLOW' | 'STAFF_PERFORMANCE';
-  format: 'EXCEL' | 'PDF';
+  format: 'CSV' | 'EXCEL' | 'PDF';
   requestedById: string;
   filters: {
     dateFrom?: string;
@@ -57,7 +57,8 @@ export type ExportJobData = {
   };
 };
 export type ExportJobResult = { downloadUrl: string; storageKey: string };
-export const exportQueue = new Queue<ExportJobData, ExportJobResult>('export', opts);
+// §12.2's `report-export` queue (on demand).
+export const exportQueue = new Queue<ExportJobData, ExportJobResult>('report-export', opts);
 
 
 // §12.2 dead-letter queue: a copy of every job that exhausted its attempts,

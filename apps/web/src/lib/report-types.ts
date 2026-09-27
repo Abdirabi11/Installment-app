@@ -29,7 +29,9 @@ export type RequestExportInput = {
 export type RequestExportResult = { jobId: string };
 export type ExportStatusResult = { status: string; downloadUrl?: string };
 
+// Mirrors ExportReadyEvent (packages/api/src/exports/export.service.ts).
 export type ExportReadyPayload = {
+  jobId: string;
   reportType: ReportTypeInput;
   format: ExportFormatInput;
   downloadUrl: string;

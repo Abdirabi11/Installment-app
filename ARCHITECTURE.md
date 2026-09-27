@@ -885,7 +885,7 @@ notification-dispatch	hourly	Due today, overdue, promise today, approval pending
 webhook-retry	every 5 min	Retry failed deliveries with backoff
 idempotency-gc	03:00	Purge expired idempotency records
 backup-verify	weekly	Restore latest dump to scratch DB, assert row counts
-report-export	on demand	User-triggered PDF/Excel generation
+report-export	on demand	User-triggered CSV/Excel/PDF generation → MinIO → export:ready
 All jobs idempotent and safe to rerun. Retry policy: 3 attempts, exponential backoff, dead-letter queue with alerting.
 Implementation: every queue is created with DEFAULT_JOB_OPTIONS (attempts 3, exponential backoff from 30 s, completed jobs kept 7 days, failed jobs kept). Every failed attempt increments job_failures_total{queue}; a job that exhausts its attempts is copied to the dead-letter queue (jobId dlq-<queue>-<jobId>) with its data and reason, increments jobs_dead_lettered_total{queue} and logs a fatal alert=JOB_DEAD_LETTERED line. notification-dispatch runs hourly (0 * * * *).
 
@@ -1005,6 +1005,9 @@ Aging report, drill-through per row	§30
 Branch performance	§32
 Staff performance (KPI = collected ÷ due)	§33
 Dashboard aggregates cached in Redis, 60 s TTL, invalidated on CollectionPosted. Anything heavier is enqueued: the endpoint returns 202 with a job id, the worker generates with ExcelJS or PDFKit, uploads to S3, and the client is notified over Socket.IO with a signed download URL.
+
+Implementation (Sprint 7): POST /reports/exports (auth → 10/hour/user rate limit → RBAC EXPORT_REPORT → idempotency → Zod) resolves the caller's branch/staff scope server-side (an agent's filters are forced to their own branch and self, §13.1), refuses date-ranged reports without a range (422 DATE_RANGE_REQUIRED), enqueues a `generate` job on report-export and returns 202 {jobId}. The worker's processExportJob runs the same repository query as the live report, renders CSV, ExcelJS or PDFKit, stores the file privately at exports/<requesterId>/<jobId>.<ext> (keyed by job id, so two exports never overwrite each other), signs a 5-minute GET URL and emits export:ready {jobId, reportType, format, downloadUrl} to user:<requesterId> only — never to the staff member the report is about. GET /reports/exports/:jobId re-signs the URL on every poll (the one stored in the job result expires); only the requester, ACCOUNTING or GENERAL_MANAGER may poll another user's export.
+CSV rules: UTF-8 with BOM (Excel opens Turkish characters correctly), CRLF, RFC 4180 quoting. Formula injection: any text cell starting with = + - @ tab or CR is prefixed with ' unless it is a plain number — a debtor's name such as =HYPERLINK(...) must not execute in the accountant's spreadsheet.
 
 Statement lines are built from LedgerEntry ordered by (entryDate, createdAt) with SUM() OVER for the running balance. Cancelled collections appear alongside their REVERSAL — hiding them would make the statement disagree with the audit trail.
 

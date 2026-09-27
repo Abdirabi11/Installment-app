@@ -30,7 +30,7 @@ afterAll(async () => {
 describe('queue defaults', () => {
   it('every work queue retries 3 times with exponential backoff and keeps failed jobs', () => {
     const all = Object.values(queues).filter((q): q is Queue => q instanceof Queue && q.name !== 'dead-letter');
-    expect(all.map((q) => q.name).sort()).toEqual(['export', 'notification', 'promise', 'risk', 'sweep', 'task', 'webhook']);
+    expect(all.map((q) => q.name).sort()).toEqual(['notification', 'promise', 'report-export', 'risk', 'sweep', 'task', 'webhook']);
     for (const q of all) {
       expect(q.defaultJobOptions, q.name).toMatchObject({ attempts: 3, backoff: { type: 'exponential' }, removeOnFail: false });
     }

@@ -70,7 +70,7 @@ export const reportTypeSchema = z.enum([
 ]);
 export type ReportTypeInput = z.infer<typeof reportTypeSchema>;
 
-export const exportFormatSchema = z.enum(['EXCEL', 'PDF']);
+export const exportFormatSchema = z.enum(['CSV', 'EXCEL', 'PDF']);
 export type ExportFormatInput = z.infer<typeof exportFormatSchema>;
 
 // The export endpoint's body: which report, which format, and the same

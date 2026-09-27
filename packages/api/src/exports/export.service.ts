@@ -1,5 +1,6 @@
 import type { RequestExportInput } from '@alacak-takip/shared';
 import { Role } from '@prisma/client';
+import type { Job } from 'bullmq';
 
 import { getDownloadUrl, uploadBuffer } from '../files/s3.service.js';
 import { exportQueue, type ExportJobData, type ExportJobResult } from '../jobs/queues.js';
@@ -13,7 +14,8 @@ import {
 import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { resolveBranchStaffScope } from '../security/scope.js';
-import { buildExcelWorkbook, buildPdfReport, type ReportRow } from './renderers.js';
+import { emitToUser } from '../realtime/emitter.js';
+import { buildCsv, buildExcelWorkbook, buildPdfReport, type ReportRow } from './renderers.js';
 
 // Reports that read a historical window need one; aging/cash-flow are
 // point-in-time snapshots (as of today) and never take a date range — see
@@ -32,8 +34,9 @@ const REPORT_TITLES: Record<ExportJobData['reportType'], string> = {
   STAFF_PERFORMANCE: 'Staff Performance',
 };
 
-const EXTENSION_FOR_FORMAT: Record<ExportJobData['format'], string> = { EXCEL: 'xlsx', PDF: 'pdf' };
+const EXTENSION_FOR_FORMAT: Record<ExportJobData['format'], string> = { CSV: 'csv', EXCEL: 'xlsx', PDF: 'pdf' };
 const CONTENT_TYPE_FOR_FORMAT: Record<ExportJobData['format'], string> = {
+  CSV: 'text/csv; charset=utf-8',
   EXCEL: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   PDF: 'application/pdf',
 };
@@ -85,8 +88,11 @@ export const getExportStatus = async (auth: AuthContext, jobId: string): Promise
 
   const state = await job.getState();
   if (state === 'completed') {
+    // Signed afresh on every poll: the URL stored when the job finished
+    // expired 5 minutes later (§18 short-lived URLs), but the file is still
+    // there — a later poll must still get a working link.
     const result = job.returnvalue as ExportJobResult;
-    return { status: state, downloadUrl: result.downloadUrl };
+    return { status: state, downloadUrl: await getDownloadUrl(result.storageKey) };
   }
   return { status: state };
 };
@@ -114,20 +120,45 @@ const fetchReportRows = async (data: ExportJobData): Promise<ReportRow[]> => {
 // an HTTP handler. Fetches via the same raw-SQL repository the live report
 // endpoints use (one source of truth for "what the numbers are"), renders,
 // uploads, and signs a download URL.
-export const runExport = async (data: ExportJobData): Promise<ExportJobResult> => {
+export const runExport = async (data: ExportJobData, jobId: string): Promise<ExportJobResult> => {
   const rows = await fetchReportRows(data);
   const title = REPORT_TITLES[data.reportType];
 
-  const buffer = data.format === 'EXCEL' ? await buildExcelWorkbook(title, rows) : await buildPdfReport(title, rows);
+  const buffer =
+    data.format === 'CSV' ? buildCsv(rows) : data.format === 'EXCEL' ? await buildExcelWorkbook(title, rows) : await buildPdfReport(title, rows);
 
   const ext = EXTENSION_FOR_FORMAT[data.format];
   // exports/{userId}/{...} — distinct from documents' {customerId}/{documentId}
   // convention (§18): this isn't customer-owned content, it's a report the
   // requesting staff member generated for themselves.
-  const storageKey = `exports/${data.requestedById}/${Date.now()}.${ext}`;
+  // Keyed by the job id: unique per export (two exports finishing in the
+  // same millisecond can't collide), and a retried job overwrites its own
+  // earlier partial upload rather than leaving a second file.
+  const storageKey = `exports/${data.requestedById}/${jobId}.${ext}`;
 
   await uploadBuffer(storageKey, buffer, CONTENT_TYPE_FOR_FORMAT[data.format]);
   const downloadUrl = await getDownloadUrl(storageKey);
 
   return { downloadUrl, storageKey };
+};
+
+// The report-export worker's job body (worker.ts). §16/§21: when the file
+// is ready, the requester is told over Socket.IO — the user:{id} room, via
+// the Redis emitter, so it reaches whichever API instance holds their
+// socket — with the job id (to match their request) and a short-lived URL.
+export type ExportReadyEvent = {
+  jobId: string;
+  reportType: ExportJobData['reportType'];
+  format: ExportJobData['format'];
+  downloadUrl: string;
+};
+
+export const processExportJob = async (job: Job<ExportJobData, ExportJobResult>): Promise<ExportJobResult> => {
+  if (!job.id) {
+    throw new Error('export job has no id');
+  }
+  const result = await runExport(job.data, job.id);
+  const event: ExportReadyEvent = { jobId: job.id, reportType: job.data.reportType, format: job.data.format, downloadUrl: result.downloadUrl };
+  emitToUser(job.data.requestedById, 'export:ready', event);
+  return result;
 };

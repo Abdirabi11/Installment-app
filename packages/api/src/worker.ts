@@ -2,10 +2,10 @@ import { Worker, type Job } from 'bullmq';
 
 import { env } from './config/env.js';
 import { prisma } from './db.js';
-import { runExport } from './exports/export.service.js';
+import { processExportJob } from './exports/export.service.js';
 import { bullConnection } from './jobs/connection.js';
 import { SWEEP_SCHEDULE } from './jobs/schedule.js';
-import { closeEmitter, emitToUser } from './realtime/emitter.js';
+import { closeEmitter } from './realtime/emitter.js';
 import {
   deadLetterQueue,
   notificationQueue,
@@ -172,14 +172,9 @@ const sweepWorker = new Worker<SweepJob>(
 // Emitter is exactly the mechanism that lets a process with no sockets of
 // its own still deliver into a room another process is serving.
 const exportWorker = new Worker<ExportJobData, ExportJobResult>(
-  'export',
-  async (job: Job<ExportJobData>): Promise<ExportJobResult> => {
-    const result = await runExport(job.data);
-    emitToUser(job.data.requestedById, 'export:ready', {
-      reportType: job.data.reportType,
-      format: job.data.format,
-      downloadUrl: result.downloadUrl,
-    });
+  'report-export',
+  async (job: Job<ExportJobData, ExportJobResult>): Promise<ExportJobResult> => {
+    const result = await processExportJob(job);
     logWithContext('info', 'export job complete', { jobId: job.id, reportType: job.data.reportType, format: job.data.format });
     return result;
   },

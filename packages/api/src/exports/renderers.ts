@@ -33,6 +33,39 @@ export const buildExcelWorkbook = async (title: string, rows: readonly ReportRow
   return Buffer.from(arrayBuffer);
 };
 
+// ══════════ CSV (RFC 4180) ══════════
+// UTF-8 with a byte-order mark, so Excel opens Turkish characters correctly;
+// CRLF line endings; every field quoted if it contains a delimiter, quote or
+// newline.
+//
+// Formula injection: a spreadsheet treats a cell starting with = + - @ (or
+// tab / carriage return) as a formula, so a customer named "=HYPERLINK(...)"
+// would run when an accountant opens the export. Such text is prefixed with
+// an apostrophe (OWASP's advice). Numbers are left alone — a negative amount
+// like -1500 is data, not a formula — so only values that are not plain
+// numbers get the prefix.
+const FORMULA_START = /^[=+\-@\t\r]/;
+const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/;
+
+export const csvCell = (value: unknown): string => {
+  if (value === null || value === undefined) return '';
+  let text = value instanceof Date ? value.toISOString() : typeof value === 'bigint' ? value.toString() : String(value);
+  if (typeof value === 'string' && FORMULA_START.test(text) && !PLAIN_NUMBER.test(text)) {
+    text = `'${text}`;
+  }
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
+
+export const buildCsv = (rows: readonly ReportRow[]): Buffer => {
+  const BOM = '\uFEFF';
+  if (rows.length === 0) {
+    return Buffer.from(`${BOM}No data for the selected filters\r\n`, 'utf8');
+  }
+  const columns = Object.keys(rows[0] as ReportRow);
+  const lines = [columns.map(csvCell).join(','), ...rows.map((row) => columns.map((c) => csvCell(row[c])).join(','))];
+  return Buffer.from(`${BOM}${lines.join('\r\n')}\r\n`, 'utf8');
+};
+
 export const buildPdfReport = async (title: string, rows: readonly ReportRow[]): Promise<Buffer> => {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ margin: 40, size: 'A4', layout: 'landscape' });

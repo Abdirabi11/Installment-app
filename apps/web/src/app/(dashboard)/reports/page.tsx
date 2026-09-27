@@ -102,7 +102,7 @@ export default function ReportsPage() {
     },
   });
 
-  const handleExport = (format: 'EXCEL' | 'PDF'): void => {
+  const handleExport = (format: 'CSV' | 'EXCEL' | 'PDF'): void => {
     exportMutation.mutate({ reportType, format, ...filters });
   };
 
@@ -196,6 +196,14 @@ export default function ReportsPage() {
         )}
 
         <div className="ml-auto flex gap-2">
+          <button
+            type="button"
+            onClick={() => handleExport('CSV')}
+            disabled={exportMutation.isPending}
+            className="rounded-md border border-slate-300 px-4 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            CSV&apos;ye Aktar
+          </button>
           <button
             type="button"
             onClick={() => handleExport('EXCEL')}
