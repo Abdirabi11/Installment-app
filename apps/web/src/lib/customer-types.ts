@@ -26,6 +26,10 @@ export type CustomerDetail = CustomerListItem & {
   phoneAlt: string | null;
   address: string | null;
   notes: string | null;
+  preferredLanguage: 'TR' | 'EN';
+  communicationConsent: boolean;
+  consentUpdatedAt: string | null;
+  channelPreference: 'SMS' | 'EMAIL';
   nationalId: string | null;
   passportNo: string | null;
   taxNo: string | null;

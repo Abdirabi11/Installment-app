@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 
+import { CommunicationFields } from '../_components/communication-fields';
 import { MaskedPiiInput } from '../_components/masked-pii-input';
 
 import { createCustomer } from '@/lib/customer-api';
@@ -34,7 +35,13 @@ export default function NewCustomerPage() {
     formState: { errors },
   } = useForm<CreateCustomerInput>({
     resolver: zodResolver(createCustomerSchema),
-    defaultValues: { type: 'INDIVIDUAL', branchId: user?.branchId ?? '' },
+    defaultValues: {
+      type: 'INDIVIDUAL',
+      branchId: user?.branchId ?? '',
+      preferredLanguage: 'TR',
+      channelPreference: 'SMS',
+      communicationConsent: false,
+    },
   });
 
   // One key for this form: a double-click or retry creates one customer.
@@ -202,6 +209,12 @@ export default function NewCustomerPage() {
             error={errors.taxNo?.message}
           />
         </fieldset>
+
+        <CommunicationFields
+          language={register('preferredLanguage')}
+          channel={register('channelPreference')}
+          consent={register('communicationConsent')}
+        />
 
         <div>
           <label htmlFor="notes" className="block text-sm font-medium text-slate-700">

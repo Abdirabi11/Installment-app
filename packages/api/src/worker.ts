@@ -7,8 +7,10 @@ import { bullConnection } from './jobs/connection.js';
 import { SWEEP_SCHEDULE } from './jobs/schedule.js';
 import { closeEmitter, emitToUser } from './realtime/emitter.js';
 import {
+  deadLetterQueue,
+  notificationQueue,
   sweepQueue,
-  type CollectionReceiptJob,
+  type NotificationJob,
   type ExportJobData,
   type ExportJobResult,
   type PromiseReevaluateJob,
@@ -17,10 +19,13 @@ import {
   type TaskCloseResolvedJob,
   type WebhookDispatchJob,
 } from './jobs/queues.js';
+import { createSenders } from './comms/senders.js';
+import { attachFailureHandling } from './jobs/failures.js';
 import { logWithContext } from './observability/logger.js';
 import { startMetricsServer } from './observability/metrics.js';
 import { agingTaskGenerator, dailyStatusSweep } from './services/aging.service.js';
 import { purgeExpiredIdempotencyRecords } from './services/idempotency.service.js';
+import { dispatchDueNotifications, processNotification, type NotificationDeps } from './services/notification.service.js';
 import { toLocalDate } from './services/localDate.util.js';
 import { evaluatePromises } from './services/promise.service.js';
 import { runNightlyReconciliation } from './services/reconciliation.service.js';
@@ -44,13 +49,20 @@ const riskWorker = new Worker<RiskRecomputeJob>(
   { connection: bullConnection },
 );
 
-const notificationWorker = new Worker<CollectionReceiptJob>(
+// §17 — real delivery. Senders are built once per process (each with its
+// own circuit breaker); the legal gate comes from env.
+const notificationDeps: NotificationDeps = {
+  senders: createSenders(env),
+  automatedDebtorSmsEnabled: env.AUTOMATED_DEBTOR_SMS_ENABLED,
+  now: () => new Date(),
+};
+
+const notificationWorker = new Worker<NotificationJob>(
   'notification',
-  async (job: Job<CollectionReceiptJob>) => {
-    logWithContext('info', 'notification stub — real sender lands in a later sprint', {
-      jobId: job.id,
-      collectionId: job.data.collectionId,
-    });
+  async (job: Job<NotificationJob>) => {
+    const outcome = await processNotification(job.data, notificationDeps);
+    logWithContext('info', 'notification processed', { jobId: job.id, kind: job.data.kind, outcome });
+    return outcome;
   },
   { connection: bullConnection },
 );
@@ -126,6 +138,14 @@ const sweepWorker = new Worker<SweepJob>(
         logWithContext('info', 'nightly reconciliation job finished', { jobId: job.id, totalMismatches: result.totalMismatches });
         return;
       }
+      case 'notification-dispatch': {
+        // §12.2 hourly — due today, overdue, promise today. jobId = dedupe key.
+        const result = await dispatchDueNotifications(today, async (data, jobId) => {
+          await notificationQueue.add(data.kind, data, { jobId });
+        });
+        logWithContext('info', 'notification dispatch complete', { jobId: job.id, ...result });
+        return;
+      }
       case 'idempotency-gc': {
         // §12.2 03:00 — expired Idempotency-Key records (24 h TTL) would
         // otherwise accumulate forever.
@@ -168,16 +188,20 @@ const exportWorker = new Worker<ExportJobData, ExportJobResult>(
 
 const workers = [riskWorker, notificationWorker, webhookWorker, promiseWorker, taskWorker, sweepWorker, exportWorker];
 
-for (const worker of workers) {
-  worker.on('failed', (job: Job | undefined, err: Error) => {
-    logWithContext('error', `worker job failed: ${job?.queueName ?? 'unknown'}`, {
-      jobId: job?.id,
-      error: err.message,
-    });
-  });
-}
+// §12.2 retry policy: every failed attempt is counted (job_failures_total);
+// a job that has used all its attempts is copied to the dead-letter queue
+// and alerted (jobs_dead_lettered_total, fatal log). See jobs/failures.ts.
+// (One call per worker rather than a loop over `workers`: each Worker has
+// its own job-data type, which a single generic call can't take as a union.)
+attachFailureHandling(riskWorker, deadLetterQueue);
+attachFailureHandling(notificationWorker, deadLetterQueue);
+attachFailureHandling(webhookWorker, deadLetterQueue);
+attachFailureHandling(promiseWorker, deadLetterQueue);
+attachFailureHandling(taskWorker, deadLetterQueue);
+attachFailureHandling(sweepWorker, deadLetterQueue);
+attachFailureHandling(exportWorker, deadLetterQueue);
 
-// Registers §12.2's four schedule entries this sprint covers (the rest —
+// Registers the §12.2 schedule entries in jobs/schedule.ts (the rest —
 // legal-candidate-flagger, risk-recompute-all, etc. — belong to later
 // sprints). Calling queue.add with a `repeat` option is idempotent: BullMQ
 // upserts the repeatable job definition by name+pattern+data rather than

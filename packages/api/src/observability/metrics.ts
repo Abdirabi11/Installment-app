@@ -30,6 +30,24 @@ export const reconciliationLastRunTimestamp = new Gauge({
   registers: [metricsRegistry],
 });
 
+// §20 job_failures_total{queue}: every failed attempt, retried or not — a
+// rising rate means something is flapping. jobs_dead_lettered_total{queue}:
+// jobs that exhausted all attempts and landed in the dead-letter queue —
+// alert on any increase.
+export const jobFailuresTotal = new Counter({
+  name: 'job_failures_total',
+  help: 'Failed BullMQ job attempts, by queue (§20).',
+  labelNames: ['queue'] as const,
+  registers: [metricsRegistry],
+});
+
+export const jobsDeadLetteredTotal = new Counter({
+  name: 'jobs_dead_lettered_total',
+  help: 'BullMQ jobs that exhausted their attempts and were dead-lettered, by queue (§12.2).',
+  labelNames: ['queue'] as const,
+  registers: [metricsRegistry],
+});
+
 // Plain node:http, no framework: GET /metrics only. Bound inside the
 // container network and never published by docker-compose (§20: "/metrics
 // bound to the internal network only") — Prometheus scrapes worker:<port>.

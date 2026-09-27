@@ -28,6 +28,11 @@ const customerBaseSchema = z.object({
   branchId: z.string().uuid(),
   assignedUserId: z.string().uuid().optional(),
   notes: z.string().max(2000).optional(),
+  // §17 / KVKK — messaging preferences. Consent is explicit opt-in; when
+  // omitted on create it stays false.
+  preferredLanguage: z.enum(['TR', 'EN']).optional(),
+  communicationConsent: z.boolean().optional(),
+  channelPreference: z.enum(['SMS', 'EMAIL']).optional(),
 });
 
 export const createCustomerSchema = customerBaseSchema;

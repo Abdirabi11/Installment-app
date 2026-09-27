@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, useRouter } from 'next/navigation';
 import { useForm, type Resolver } from 'react-hook-form';
 
+import { CommunicationFields } from '../../_components/communication-fields';
 import { MaskedPiiInput } from '../../_components/masked-pii-input';
 import { getCustomer, updateCustomer } from '@/lib/customer-api';
 import { getApiErrorMessage } from '@/lib/errors';
@@ -76,6 +77,9 @@ type EditCustomerFormProps = {
     branchId: string;
     assignedUserId: string | null;
     notes: string | null;
+    preferredLanguage: 'TR' | 'EN';
+    communicationConsent: boolean;
+    channelPreference: 'SMS' | 'EMAIL';
   };
   onSaved: () => void;
 };
@@ -97,6 +101,9 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
       branchId: initial.branchId,
       assignedUserId: initial.assignedUserId ?? '',
       notes: initial.notes ?? '',
+      preferredLanguage: initial.preferredLanguage,
+      communicationConsent: initial.communicationConsent,
+      channelPreference: initial.channelPreference,
     },
   });
 
@@ -249,6 +256,12 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
           error={errors.taxNo?.message}
         />
       </fieldset>
+
+      <CommunicationFields
+        language={register('preferredLanguage')}
+        channel={register('channelPreference')}
+        consent={register('communicationConsent')}
+      />
 
       <div>
         <label htmlFor="notes" className="block text-sm font-medium text-slate-700">

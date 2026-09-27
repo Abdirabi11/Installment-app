@@ -1,6 +1,7 @@
 import { notificationQueue, promiseQueue, riskQueue, taskQueue, webhookQueue } from '../jobs/queues.js';
 import { emitToBranch, emitToFile } from '../realtime/emitter.js';
 import { invalidateDashboardCache } from '../services/dashboard.service.js';
+import { dedupeKeyFor } from '../services/notification.service.js';
 import { events } from './events.js';
 
 const RISK_DEBOUNCE_MS = 5_000;
@@ -22,7 +23,10 @@ export const registerFanoutHandlers = (): void => {
       { customerId: e.payload.customerId },
       { jobId: `risk-${e.payload.customerId}`, delay: RISK_DEBOUNCE_MS },
     );
-    await notificationQueue.add('collection-receipt', { collectionId: e.payload.collectionId });
+    // jobId = the message's dedupe key: one receipt per collection, however
+    // often this event is replayed (§17, §11.1 "handlers are idempotent").
+    const receipt = { kind: 'collection-receipt' as const, collectionId: e.payload.collectionId };
+    await notificationQueue.add(receipt.kind, receipt, { jobId: dedupeKeyFor(receipt) });
     await promiseQueue.add('reevaluate', { customerId: e.payload.customerId });
     await taskQueue.add('close-resolved', { fileId: e.payload.fileId });
     await webhookQueue.add('dispatch', { event: 'CollectionPosted', payload: e.payload });

@@ -83,6 +83,10 @@ export type CustomerDetailDto = CustomerListDto & {
   phoneAlt: string | null;
   address: string | null;
   notes: string | null;
+  preferredLanguage: 'TR' | 'EN';
+  communicationConsent: boolean;
+  consentUpdatedAt: Date | null;
+  channelPreference: 'SMS' | 'EMAIL';
   nationalId: string | null;
   passportNo: string | null;
   taxNo: string | null;
@@ -111,6 +115,10 @@ const toDetailDto = (c: Customer): CustomerDetailDto => ({
   phoneAlt: c.phoneAlt,
   address: c.address,
   notes: c.notes,
+  preferredLanguage: c.preferredLanguage,
+  communicationConsent: c.communicationConsent,
+  consentUpdatedAt: c.consentUpdatedAt,
+  channelPreference: c.channelPreference,
   nationalId: c.nationalIdEnc ? decrypt(c.nationalIdEnc) : null,
   passportNo: c.passportEnc ? decrypt(c.passportEnc) : null,
   taxNo: c.taxNoEnc ? decrypt(c.taxNoEnc) : null,
@@ -138,6 +146,11 @@ export const createCustomer = async (
         ...(input.email !== undefined ? { email: input.email } : {}),
         ...(input.address !== undefined ? { address: input.address } : {}),
         ...(input.notes !== undefined ? { notes: input.notes } : {}),
+        ...(input.preferredLanguage !== undefined ? { preferredLanguage: input.preferredLanguage } : {}),
+        ...(input.channelPreference !== undefined ? { channelPreference: input.channelPreference } : {}),
+        ...(input.communicationConsent !== undefined
+          ? { communicationConsent: input.communicationConsent, consentUpdatedAt: new Date() }
+          : {}),
         ...(input.nationalId
           ? { nationalIdEnc: encrypt(input.nationalId), nationalIdIdx: computeBlindIndex(input.nationalId) }
           : {}),
@@ -197,6 +210,13 @@ export const updateCustomer = async (
         ...(input.email !== undefined ? { email: input.email } : {}),
         ...(input.address !== undefined ? { address: input.address } : {}),
         ...(input.notes !== undefined ? { notes: input.notes } : {}),
+        ...(input.preferredLanguage !== undefined ? { preferredLanguage: input.preferredLanguage } : {}),
+        ...(input.channelPreference !== undefined ? { channelPreference: input.channelPreference } : {}),
+        // KVKK: when consent was given or withdrawn is part of the record;
+        // the change itself lands in this update's audit row.
+        ...(input.communicationConsent !== undefined && input.communicationConsent !== existing.communicationConsent
+          ? { communicationConsent: input.communicationConsent, consentUpdatedAt: new Date() }
+          : {}),
         ...(input.nationalId !== undefined
           ? { nationalIdEnc: encrypt(input.nationalId), nationalIdIdx: computeBlindIndex(input.nationalId) }
           : {}),

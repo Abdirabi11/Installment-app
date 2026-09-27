@@ -22,6 +22,21 @@ x-api-env: &api-env
   S3_ACCESS_KEY: ${MINIO_ROOT_USER}
   S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
   S3_FORCE_PATH_STYLE: "true"
+  # §17 communications. COMMS_MODE=log (default) renders and logs messages
+  # without sending them; set live with the SMTP_* / TWILIO_* values below.
+  COMMS_MODE: ${COMMS_MODE:-log}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_SECURE: ${SMTP_SECURE:-false}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASS: ${SMTP_PASS:-}
+  SMTP_FROM: ${SMTP_FROM:-}
+  TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+  TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+  TWILIO_FROM: ${TWILIO_FROM:-}
+  # İYS legal gate (open question Q7): keep false until the client has a
+  # written legal answer. Receipts are not affected.
+  AUTOMATED_DEBTOR_SMS_ENABLED: ${AUTOMATED_DEBTOR_SMS_ENABLED:-false}
 
 x-api-depends-on: &api-depends-on
   postgres:

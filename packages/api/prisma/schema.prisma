@@ -122,6 +122,12 @@ model Customer {
   riskScore      Int @default(0)
   riskComputedAt DateTime?
   notes          String?
+  // §17 / KVKK: messaging preferences. Consent is explicit opt-in — false
+  // until the customer gives it — and every automated message checks it.
+  preferredLanguage    Language @default(TR)
+  communicationConsent Boolean @default(false)
+  consentUpdatedAt     DateTime?
+  channelPreference    ChannelPreference @default(SMS)
   files          ReceivableFile[]
   promises       PaymentPromise[]
   interactions   Interaction[]
@@ -710,4 +716,56 @@ model RecoveryCode {
   createdAt DateTime  @default(now())
 
   @@index([userId, usedAt])
+}
+
+// ══════════ Communications — §17 ══════════
+enum Language {
+  TR
+  EN
+}
+
+enum ChannelPreference {
+  SMS
+  EMAIL
+}
+
+enum NotificationChannel {
+  SMS
+  EMAIL
+}
+
+enum NotificationStatus {
+  SENDING              // claimed by a worker; provider call in flight
+  SENT
+  FAILED               // last attempt failed; BullMQ will retry
+  SKIPPED_NO_CONSENT   // customer has not consented (KVKK)
+  SKIPPED_DISABLED     // blocked by a legal gate (AUTOMATED_DEBTOR_SMS_ENABLED) with no fallback
+  SKIPPED_NO_ADDRESS   // no phone / email for the chosen channel
+}
+
+// §17 "Every attempt is recorded with status and provider message id, so
+// 'we never told the customer' is an answerable question." One row per
+// logical message: dedupeKey (e.g. receipt-<collectionId>) is unique, which
+// is what makes a notification job safe to run twice. Recipient is stored
+// masked only — the log is not a second copy of customers' contact data —
+// and the rendered body is not stored at all.
+model NotificationDeliveryLog {
+  id                String @id @default(uuid()) @db.Uuid
+  dedupeKey         String @unique
+  template          String
+  customerId        String? @db.Uuid
+  channel           NotificationChannel?
+  language          Language?
+  recipientMasked   String?
+  status            NotificationStatus
+  provider          String?
+  providerMessageId String?
+  error             String?
+  attempts          Int @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  sentAt            DateTime?
+
+  @@index([customerId, createdAt])
+  @@index([status, updatedAt])
 }
