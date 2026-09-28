@@ -1,3 +1,5 @@
+import type { QueryClient } from '@tanstack/react-query';
+
 import { apiClient } from './api-client';
 import type {
   CancelCollectionResult,
@@ -33,4 +35,18 @@ export const cancelCollection = async (
     { headers: { 'Idempotency-Key': idempotencyKey } },
   );
   return response.data;
+};
+
+// A posting (or cancellation) changes the file's installments, its
+// statement, the collection list, the customer's file list and the
+// dashboard figures — everything that shows money for this file.
+export const invalidateAfterCollectionChange = async (queryClient: QueryClient, fileId: string): Promise<void> => {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['plan', fileId] }),
+    queryClient.invalidateQueries({ queryKey: ['file', fileId] }),
+    queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'statement' && q.queryKey.includes(fileId) }),
+    queryClient.invalidateQueries({ queryKey: ['collections'] }),
+    queryClient.invalidateQueries({ queryKey: ['files'] }),
+    queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+  ]);
 };
