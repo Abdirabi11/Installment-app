@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { useStepUp } from '../../_components/step-up-dialog';
 import { AdminOnly } from '../_components/admin-only';
 import { ADMIN_ERROR_MESSAGES, WEBHOOK_EVENT_LABELS, formatDateTime } from '../_components/labels';
-import { ReasonAction } from '../_components/reason-action';
+import { ReasonAction } from '../../_components/reason-action';
 import { CreateWebhookForm } from './_components/create-webhook-form';
 
 import { describeApiError } from '@/lib/errors';

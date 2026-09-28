@@ -13,3 +13,4 @@ export * from './security-audit.js';
 export * from './statement.js';
 export * from './task.js';
 export * from './webhook.js';
+export * from './interaction.js';

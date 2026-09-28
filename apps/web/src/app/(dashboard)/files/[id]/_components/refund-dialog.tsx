@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { PAYMENT_METHOD_LABELS } from './collection-form/collection-form';
-import { DialogShell } from './dialog-shell';
+import { DialogShell } from '../../../_components/dialog-shell';
 
 import { customerAdvancesKey, getCustomerAdvances } from '@/lib/advance-api';
 import { availableIn } from '@/lib/advance-types';

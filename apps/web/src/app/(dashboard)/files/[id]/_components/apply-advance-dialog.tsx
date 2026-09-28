@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 
 import { buildRows, previewAllocation, useServerToday } from './collection-form/allocation-model';
 import { AllocationPreview } from './collection-form/allocation-preview';
-import { DialogShell } from './dialog-shell';
+import { DialogShell } from '../../../_components/dialog-shell';
 
 import { applyAdvance, customerAdvancesKey, getCustomerAdvances } from '@/lib/advance-api';
 import type { CustomerAdvance } from '@/lib/advance-types';

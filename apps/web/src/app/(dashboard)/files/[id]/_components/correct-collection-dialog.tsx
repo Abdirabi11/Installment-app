@@ -6,7 +6,7 @@ import { useMemo, useState } from 'react';
 import { buildRows, useServerToday, withAllocationsReversed, type InstallmentRow } from './collection-form/allocation-model';
 import { CollectionForm, PAYMENT_METHOD_LABELS } from './collection-form/collection-form';
 import { CollectionReceipt } from './collection-form/collection-receipt';
-import { DialogShell } from './dialog-shell';
+import { DialogShell } from '../../../_components/dialog-shell';
 
 import { correctCollection, getCollectionDetail, invalidateAfterCollectionChange } from '@/lib/collection-api';
 import { COLLECTION_ERROR_MESSAGES } from '@/lib/collection-errors';

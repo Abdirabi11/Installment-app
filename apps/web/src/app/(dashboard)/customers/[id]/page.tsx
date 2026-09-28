@@ -13,6 +13,7 @@ import { FilesTab } from '../_components/files-tab';
 import { InteractionsTab } from '../_components/interactions-tab';
 import { MaskedPiiDisplay } from '../_components/masked-pii-display';
 import { PromisesTab } from '../_components/promises-tab';
+import { TasksTab } from '../_components/tasks-tab';
 import { getCustomer } from '@/lib/customer-api';
 import { getApiErrorMessage } from '@/lib/errors';
 
@@ -30,7 +31,7 @@ const RISK_LEVEL_STYLES: Record<RiskLevelInput, string> = {
   VERY_HIGH: 'bg-red-100 text-red-800',
 };
 
-const TAB_KEYS = ['files', 'promises', 'advances', 'interactions', 'documents'] as const;
+const TAB_KEYS = ['files', 'interactions', 'promises', 'tasks', 'advances', 'documents'] as const;
 type TabKey = (typeof TAB_KEYS)[number];
 
 const isTabKey = (value: string | null): value is TabKey => TAB_KEYS.includes(value as TabKey);
@@ -72,6 +73,7 @@ export default function CustomerDetailPage() {
   }
 
   const customer = query.data;
+  const pickedCustomer = { id: customer.id, fullName: customer.fullName, customerNo: customer.customerNo };
 
   return (
     <div className="flex flex-col gap-6">
@@ -127,9 +129,10 @@ export default function CustomerDetailPage() {
         <Tabs
           tabs={[
             { key: 'files', label: 'Alacak Dosyaları' },
-            { key: 'promises', label: 'Ödeme Sözleri' },
-            { key: 'advances', label: 'Avanslar' },
             { key: 'interactions', label: 'Görüşmeler' },
+            { key: 'promises', label: 'Ödeme Sözleri' },
+            { key: 'tasks', label: 'Görevler' },
+            { key: 'advances', label: 'Avanslar' },
             { key: 'documents', label: 'Belgeler' },
           ]}
           activeKey={activeTab}
@@ -137,9 +140,10 @@ export default function CustomerDetailPage() {
         />
 
         {activeTab === 'files' && <FilesTab customerId={customer.id} />}
-        {activeTab === 'promises' && <PromisesTab customerId={customer.id} />}
+        {activeTab === 'promises' && <PromisesTab customer={pickedCustomer} />}
+        {activeTab === 'tasks' && <TasksTab customer={pickedCustomer} />}
         {activeTab === 'advances' && <AdvancesTab customerId={customer.id} />}
-        {activeTab === 'interactions' && <InteractionsTab />}
+        {activeTab === 'interactions' && <InteractionsTab customer={pickedCustomer} />}
         {activeTab === 'documents' && <DocumentsTab customerId={customer.id} />}
       </div>
     </div>

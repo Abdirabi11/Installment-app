@@ -1,47 +1,24 @@
 'use client';
 
-import type { ChannelInput, PromiseStatusInput } from '@alacak-takip/shared';
+import type { PromiseStatusInput } from '@alacak-takip/shared';
 import { promiseStatusSchema } from '@alacak-takip/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import Link from 'next/link';
 import { useState } from 'react';
 
+import { PromiseDialog } from '../_components/crm/promise-dialog';
+import { PromiseStatusCell } from '../_components/crm/promise-status';
 import { Pagination } from '../_components/pagination';
+import { ReasonAction } from '../_components/reason-action';
 import { getApiErrorMessage } from '@/lib/errors';
 import { formatMinorUnits } from '@/lib/money-format';
-import { searchPromises } from '@/lib/promise-api';
-
-const CHANNEL_LABELS: Record<ChannelInput, string> = {
-  PHONE: 'Telefon',
-  WHATSAPP: 'WhatsApp',
-  SMS: 'SMS',
-  EMAIL: 'E-posta',
-  IN_PERSON: 'Yüz Yüze',
-  OTHER: 'Diğer',
-};
-
-// §8's nightly evaluator (promise.service.ts's evaluatePromises) is the
-// only thing that ever moves a promise out of PENDING into one of these
-// three — the UI's job is just to make that outcome visually unmistakable,
-// not to compute it.
-const STATUS_LABELS: Record<PromiseStatusInput, string> = {
-  PENDING: 'Bekliyor',
-  KEPT: 'Tutuldu',
-  PARTIALLY_KEPT: 'Kısmen Tutuldu',
-  BROKEN: 'Bozuldu',
-  CANCELLED: 'İptal Edildi',
-};
-
-const STATUS_STYLES: Record<PromiseStatusInput, string> = {
-  PENDING: 'bg-slate-100 text-slate-700',
-  KEPT: 'bg-emerald-100 text-emerald-800',
-  PARTIALLY_KEPT: 'bg-amber-100 text-amber-800',
-  BROKEN: 'bg-red-100 text-red-800',
-  CANCELLED: 'bg-slate-100 text-slate-400',
-};
+import { CHANNEL_LABELS, CRM_ERROR_MESSAGES, PROMISE_STATUS_LABELS as STATUS_LABELS } from '@/lib/crm-labels';
+import { cancelPromise, searchPromises } from '@/lib/promise-api';
 
 export default function PromisesPage() {
+  const queryClient = useQueryClient();
+  const [creating, setCreating] = useState(false);
   const [status, setStatus] = useState<PromiseStatusInput | ''>('PENDING');
   const [page, setPage] = useState(1);
   const pageSize = 20;
@@ -55,7 +32,12 @@ export default function PromisesPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="text-xl font-semibold text-slate-900">Ödeme Sözleri</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-semibold text-slate-900">Ödeme Sözleri</h1>
+        <button type="button" onClick={() => setCreating(true)} className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">
+          Yeni Ödeme Sözü
+        </button>
+      </div>
 
       <div className="flex items-end gap-4 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
         <label className="flex flex-col gap-1 text-sm">
@@ -97,12 +79,13 @@ export default function PromisesPage() {
                 <th className="px-4 py-3">Kanal</th>
                 <th className="px-4 py-3">Durum</th>
                 <th className="px-4 py-3">Müşteri</th>
+                <th className="px-4 py-3" />
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {query.data.items.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                  <td colSpan={7} className="px-4 py-6 text-center text-slate-500">
                     Kayıt bulunamadı.
                   </td>
                 </tr>
@@ -114,14 +97,26 @@ export default function PromisesPage() {
                     <td className="px-4 py-3 text-slate-500">{formatMinorUnits(promise.keptAmount, promise.currency)}</td>
                     <td className="px-4 py-3 text-slate-500">{CHANNEL_LABELS[promise.channel]}</td>
                     <td className="px-4 py-3">
-                      <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_STYLES[promise.status]}`}>
-                        {STATUS_LABELS[promise.status]}
-                      </span>
+                      <PromiseStatusCell promise={promise} />
                     </td>
                     <td className="px-4 py-3">
                       <Link href={`/customers/${promise.customerId}`} className="text-slate-600 underline-offset-2 hover:underline">
                         Müşteriyi Aç
                       </Link>
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      {promise.status === 'PENDING' && (
+                        <ReasonAction
+                          label="İptal Et"
+                          title="Ödeme sözünü iptal et"
+                          description="Söz değerlendirmeye alınmaz. Tahsil edilmemiş bir söz için “bozuldu” sonucunu sistem söz tarihinde kendisi verir."
+                          confirmLabel="Sözü İptal Et"
+                          tone="danger"
+                          run={(reason, key) => cancelPromise(promise.id, reason, key)}
+                          onSuccess={() => void queryClient.invalidateQueries({ queryKey: ['promises'] })}
+                          errorMessages={CRM_ERROR_MESSAGES}
+                        />
+                      )}
                     </td>
                   </tr>
                 ))
@@ -131,6 +126,7 @@ export default function PromisesPage() {
           <Pagination page={query.data.page} pageSize={query.data.pageSize} total={query.data.total} onPageChange={setPage} />
         </div>
       )}
+      {creating && <PromiseDialog onClose={() => setCreating(false)} />}
     </div>
   );
 }

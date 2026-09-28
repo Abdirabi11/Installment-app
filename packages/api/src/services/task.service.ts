@@ -81,6 +81,23 @@ export const searchTasks = async (auth: AuthContext, query: SearchTaskInput): Pr
 // created follow-up task, same tier as adding an interaction. autoCreated is
 // always false here; true is reserved for aging.service.ts's
 // agingTaskGenerator.
+// A task's owner must be someone who can actually work it: an active user
+// in a business role whose own §13.1 scope includes the task's file — the
+// same fileScopeFilter every read uses. Without this an arbitrary ownerId
+// was stored as given: a typo, a deactivated user, a SYSTEM_ADMIN, or an
+// agent in another branch who could never open the file.
+const assertValidTaskOwner = async (ownerId: string, fileId: string): Promise<void> => {
+  const owner = await prisma.user.findUnique({ where: { id: ownerId }, select: { id: true, role: true, branchId: true, isActive: true } });
+  if (!owner || !owner.isActive || owner.role === Role.SYSTEM_ADMIN) {
+    throw new DomainError('TASK_OWNER_INVALID', 'The task owner must be an active staff member who can work this file');
+  }
+  const ownerScope = fileScopeFilter({ userId: owner.id, role: owner.role, branchId: owner.branchId, sessionId: '' });
+  const canSee = await prisma.receivableFile.count({ where: { id: fileId, ...ownerScope } });
+  if (canSee === 0) {
+    throw new DomainError('TASK_OWNER_INVALID', 'The task owner cannot see this file');
+  }
+};
+
 export const createTask = async (auth: AuthContext, input: CreateTaskInput): Promise<TaskDto> => {
   assertTaskAccess(auth);
 
@@ -89,6 +106,7 @@ export const createTask = async (auth: AuthContext, input: CreateTaskInput): Pro
     throw new NotFoundError('Receivable file not found for this customer');
   }
 
+  await assertValidTaskOwner(input.ownerId, input.fileId);
   const task = await prisma.collectionTask.create({
     data: {
       customerId: input.customerId,
@@ -126,6 +144,9 @@ export const updateTask = async (
     throw new DomainError('TASK_ALREADY_CLOSED', `Cannot update a task with status ${task.status}`);
   }
 
+  if (input.ownerId !== undefined) {
+    await assertValidTaskOwner(input.ownerId, task.fileId);
+  }
   const closesTask = input.status === 'DONE' || input.status === 'CANCELLED';
 
   const updated = await prisma.collectionTask.update({

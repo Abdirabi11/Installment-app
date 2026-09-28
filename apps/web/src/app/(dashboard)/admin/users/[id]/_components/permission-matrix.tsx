@@ -5,7 +5,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { ADMIN_ERROR_MESSAGES, PERMISSION_LABELS, ROLE_LABELS, formatDateTime } from '../../../_components/labels';
-import { ReasonAction } from '../../../_components/reason-action';
+import { ReasonAction } from '../../../../_components/reason-action';
 
 import { grantPermission, revokePermission } from '@/lib/admin-api';
 import type { AdminUser } from '@/lib/admin-types';

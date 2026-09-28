@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { useStepUp } from '../../../_components/step-up-dialog';
 import { AdminOnly } from '../../_components/admin-only';
 import { ADMIN_ERROR_MESSAGES, ROLE_LABELS, formatDateTime } from '../../_components/labels';
-import { ReasonAction } from '../../_components/reason-action';
+import { ReasonAction } from '../../../_components/reason-action';
 import { PermissionMatrix } from './_components/permission-matrix';
 
 import {
