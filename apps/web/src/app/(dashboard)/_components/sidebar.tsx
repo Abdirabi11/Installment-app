@@ -21,6 +21,12 @@ const MENU_ITEMS: MenuItem[] = [
   { label: 'Raporlar', href: '/reports' },
 ];
 
+const ADMIN_ITEMS: MenuItem[] = [
+  { label: 'Kullanıcılar', href: '/admin/users' },
+  { label: 'Webhook Abonelikleri', href: '/admin/webhooks' },
+  { label: 'Güvenlik & Denetim', href: '/admin/audit-logs' },
+];
+
 // rbac.ts's VIEW_FILE/VIEW_DASHBOARD/VIEW_REPORTS all exclude SYSTEM_ADMIN
 // — it has no financial/customer data access at all (§13.2), so none of
 // this menu applies to that role. It gets exactly one link instead, below.
@@ -37,9 +43,11 @@ export function Sidebar({ role, open, onClose }: SidebarProps) {
   const items = canViewMainMenu(role) ? MENU_ITEMS : [];
   const isAdmin = role === 'SYSTEM_ADMIN';
 
+  // Admin sections have nested pages (/admin/users/<id>): prefix match.
+  const isActive = (href: string): boolean => pathname === href || (href.startsWith('/admin/') && pathname.startsWith(`${href}/`));
   const linkClass = (href: string): string =>
     `rounded-md px-3 py-2 text-sm font-medium ${
-      pathname === href ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+      isActive(href) ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
     }`;
 
   return (
@@ -60,15 +68,17 @@ export function Sidebar({ role, open, onClose }: SidebarProps) {
           {!isAdmin && items.length === 0 && <p className="px-3 py-2 text-sm text-slate-400">Bu rol için menü öğesi bulunmuyor.</p>}
         </nav>
 
-        {/* Visible only to SYSTEM_ADMIN — §14.1's security screen, gated
-            server-side by rbacMiddleware('MANAGE_USERS') regardless of
-            whether this link is shown. */}
+        {/* Visible only to SYSTEM_ADMIN — every /admin route is gated
+            server-side by rbacMiddleware regardless of whether these links
+            are shown. */}
         {isAdmin && (
-          <div className="border-t border-slate-200 px-3 py-3">
-            <Link href="/admin/audit-logs" onClick={onClose} className={linkClass('/admin/audit-logs')}>
-              Güvenlik &amp; Denetim
-            </Link>
-          </div>
+          <nav className="flex flex-col gap-1 border-t border-slate-200 px-3 py-3">
+            {ADMIN_ITEMS.map((item) => (
+              <Link key={item.href} href={item.href} onClick={onClose} className={linkClass(item.href)}>
+                {item.label}
+              </Link>
+            ))}
+          </nav>
         )}
       </aside>
     </>

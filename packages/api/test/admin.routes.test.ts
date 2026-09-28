@@ -221,6 +221,7 @@ describe('only a SYSTEM_ADMIN can reach user management', () => {
     { name: 'list users', method: 'GET', path: '/admin/users' },
     { name: 'list branches', method: 'GET', path: '/admin/branches' },
     { name: 'create user', method: 'POST', path: '/admin/users', body: { email: email('denied'), fullName: 'X', role: 'SYSTEM_ADMIN' } },
+    { name: 'get user', method: 'GET', path: `/admin/users/${agent.id}` },
     { name: 'list sessions', method: 'GET', path: `/admin/users/${agent.id}/sessions` },
     { name: 'terminate all sessions', method: 'POST', path: `/admin/users/${agent.id}/sessions/revoke`, body: { reason: 'deny test' } },
     {
@@ -292,6 +293,23 @@ describe('only a SYSTEM_ADMIN can reach user management', () => {
 });
 
 // ── Create user ────────────────────────────────────────────────────────────
+
+describe('user detail', () => {
+  it('returns the admin DTO — permissions included, no password hash or TOTP secret — and 404 for an unknown id', async () => {
+    const res = await call('GET', `/admin/users/${gm.id}`, { token: admin.token });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: gm.id, role: 'GENERAL_MANAGER', isActive: true });
+    expect(Array.isArray(res.body['permissions'])).toBe(true);
+    expect((res.body['permissions'] as unknown[]).length).toBeGreaterThan(0);
+    for (const secret of ['passwordHash', 'totpSecret', 'refreshTokenHash']) {
+      expect(Object.keys(res.body)).not.toContain(secret);
+    }
+    // A plain read: no step-up needed.
+    expect((await call('GET', `/admin/users/${gm.id}`, { token: adminNoStepUp.token })).status).toBe(200);
+    expect((await call('GET', `/admin/users/${randomUUID()}`, { token: admin.token })).status).toBe(404);
+    expect((await call('GET', '/admin/users/not-a-uuid', { token: admin.token })).status).toBe(400);
+  });
+});
 
 describe('creating users', () => {
   it('creates an agent in a branch; the one-time password works; the audit row is complete and holds no secret', async () => {

@@ -1,3 +1,4 @@
+import { PERMISSION_ELIGIBLE_ROLES } from '@alacak-takip/shared';
 import { Permission, Role } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 
@@ -172,6 +173,15 @@ describe('user management', () => {
     for (const permission of Object.values(Permission)) {
       expect(rolesEligibleForPermission(permission)).not.toContain(Role.SYSTEM_ADMIN);
       expect(rolesEligibleForPermission(permission)).not.toContain(Role.COLLECTION_AGENT);
+    }
+  });
+
+  // The admin screen's copy (packages/shared) must say exactly what the API
+  // enforces — for every permission, including any added later.
+  it('PERMISSION_ELIGIBLE_ROLES in @alacak-takip/shared matches rolesEligibleForPermission', () => {
+    expect(Object.keys(PERMISSION_ELIGIBLE_ROLES).sort()).toEqual(Object.values(Permission).sort());
+    for (const permission of Object.values(Permission)) {
+      expect([...PERMISSION_ELIGIBLE_ROLES[permission]].sort(), permission).toEqual([...rolesEligibleForPermission(permission)].sort());
     }
   });
 });

@@ -1,0 +1,41 @@
+import type { PermissionInput, RoleInput, WebhookEventInput } from '@alacak-takip/shared';
+
+export const ROLE_LABELS: Record<RoleInput, string> = {
+  COLLECTION_AGENT: 'Tahsilat Personeli',
+  BRANCH_MANAGER: 'Şube Müdürü',
+  ACCOUNTING: 'Muhasebe',
+  GENERAL_MANAGER: 'Genel Müdür',
+  SYSTEM_ADMIN: 'Sistem Yöneticisi',
+};
+
+export const PERMISSION_LABELS: Record<PermissionInput, { label: string; description: string }> = {
+  DEBT_REDUCE: { label: 'Borç İndirimi', description: 'Bir dosyanın borcunu indirme' },
+  DEBT_WRITE_OFF: { label: 'Borç Silme', description: 'Tahsil edilemeyen borcu silme' },
+  COLLECTION_CANCEL: { label: 'Tahsilat İptali', description: 'Kaydedilmiş bir tahsilatı ters kayıtla iptal etme' },
+  REFUND_ISSUE: { label: 'İade', description: 'Müşteri avansından para iadesi yapma' },
+  RESTRUCTURE_APPROVE: { label: 'Yapılandırma Onayı', description: 'Ödeme planı yapılandırma taleplerini onaylama' },
+  DUE_DATE_CHANGE: { label: 'Vade Değişikliği', description: 'Taksit vade tarihini değiştirme' },
+  LEGAL_TRANSFER: { label: 'Hukuka Aktarım', description: 'Dosyayı hukuki takibe aktarma' },
+  FILE_CLOSE: { label: 'Dosya Kapatma', description: 'Alacak dosyasını kapatma' },
+};
+
+export const WEBHOOK_EVENT_LABELS: Record<WebhookEventInput, { label: string; description: string }> = {
+  CollectionPosted: { label: 'Tahsilat Kaydedildi', description: 'Bir tahsilat başarıyla kaydedildiğinde' },
+  CollectionCancelled: { label: 'Tahsilat İptal Edildi', description: 'Bir tahsilat ters kayıtla iptal edildiğinde' },
+};
+
+// Turkish text for the admin API's DomainError codes (admin.service.ts,
+// webhook.service.ts). Anything else falls back to the server's message.
+export const ADMIN_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  EMAIL_TAKEN: 'Bu e-posta adresiyle kayıtlı bir kullanıcı zaten var.',
+  BRANCH_NOT_FOUND: 'Seçilen şube bulunamadı veya aktif değil.',
+  CANNOT_TARGET_SELF: 'Bu işlemi kendi hesabınız üzerinde yapamazsınız (görevler ayrılığı).',
+  USER_INACTIVE: 'Pasif bir kullanıcıya yetki verilemez. Önce kullanıcıyı yeniden etkinleştirin.',
+  USER_ALREADY_INACTIVE: 'Kullanıcı zaten pasif.',
+  USER_ALREADY_ACTIVE: 'Kullanıcı zaten aktif.',
+  EXPIRY_IN_PAST: 'Bitiş tarihi gelecekte olmalıdır.',
+  PERMISSION_NOT_APPLICABLE: 'Bu yetki kullanıcının rolü için geçerli değil.',
+};
+
+export const formatDateTime = (iso: string | null): string =>
+  iso ? new Date(iso).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' }) : '—';

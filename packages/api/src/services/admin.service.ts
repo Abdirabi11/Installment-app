@@ -91,6 +91,14 @@ export const listUsers = async (query: ListUsersQueryInput): Promise<UserListRes
   return { items, total, page: query.page, pageSize: query.pageSize };
 };
 
+export const getUser = async (userId: string): Promise<AdminUserDto> => {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: userDtoSelect });
+  if (!user) {
+    throw new NotFoundError('User not found');
+  }
+  return user;
+};
+
 export const listBranches = () =>
   prisma.branch.findMany({ select: { id: true, code: true, name: true, isActive: true }, orderBy: { code: 'asc' } });
 

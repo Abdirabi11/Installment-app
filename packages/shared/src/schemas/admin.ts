@@ -18,6 +18,21 @@ export const permissionSchema = z.enum([
 ]);
 export type PermissionInput = z.infer<typeof permissionSchema>;
 
+// Which roles a permission can be granted to — the roles of the §13.2
+// operation it unlocks. The API enforces this (admin.service.ts →
+// rolesEligibleForPermission in rbac.ts); this copy lets the admin screen
+// show it up front. rbac.test.ts fails if the two ever disagree.
+export const PERMISSION_ELIGIBLE_ROLES: Readonly<Record<PermissionInput, readonly RoleInput[]>> = {
+  DEBT_REDUCE: ['GENERAL_MANAGER'],
+  DEBT_WRITE_OFF: ['GENERAL_MANAGER'],
+  COLLECTION_CANCEL: ['BRANCH_MANAGER', 'ACCOUNTING', 'GENERAL_MANAGER'],
+  REFUND_ISSUE: ['ACCOUNTING', 'GENERAL_MANAGER'],
+  RESTRUCTURE_APPROVE: ['GENERAL_MANAGER'],
+  DUE_DATE_CHANGE: ['BRANCH_MANAGER', 'GENERAL_MANAGER'],
+  LEGAL_TRANSFER: ['GENERAL_MANAGER'],
+  FILE_CLOSE: ['BRANCH_MANAGER', 'GENERAL_MANAGER'],
+};
+
 // §13.1: agents and branch managers are scoped to a branch and cannot work
 // without one; ACCOUNTING / GENERAL_MANAGER / SYSTEM_ADMIN are not
 // branch-scoped, and a branchId on them would only mislead.

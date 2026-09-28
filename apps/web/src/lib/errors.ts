@@ -29,3 +29,52 @@ export const getApiErrorMessage = (error: unknown, fallback = 'Something went wr
   }
   return fallback;
 };
+
+export const getApiErrorCode = (error: unknown): string | undefined =>
+  isAxiosError(error) && isApiErrorBody(error.response?.data) ? error.response.data.error.code : undefined;
+
+// VALIDATION_ERROR's details are the ZodError issues (error.middleware.ts).
+// Only the first path segment is kept: that is the form field it belongs to.
+export type FieldIssue = { field: string; message: string };
+
+export const getValidationIssues = (error: unknown): FieldIssue[] => {
+  if (!isAxiosError(error) || !isApiErrorBody(error.response?.data) || error.response.data.error.code !== 'VALIDATION_ERROR') {
+    return [];
+  }
+  const details = error.response.data.error.details;
+  if (!Array.isArray(details)) return [];
+  return details.flatMap((issue: unknown) => {
+    if (typeof issue !== 'object' || issue === null) return [];
+    const { path, message } = issue as { path?: unknown; message?: unknown };
+    const field = Array.isArray(path) && (typeof path[0] === 'string' || typeof path[0] === 'number') ? String(path[0]) : '';
+    return typeof message === 'string' ? [{ field, message }] : [];
+  });
+};
+
+// The API's messages are English and written for developers; a screen
+// passes Turkish text for the codes its users can actually hit. Unknown
+// codes fall back to the server's own message, so nothing is swallowed.
+export const describeApiError = (error: unknown, messages: Readonly<Record<string, string>> = {}, fallback?: string): string => {
+  if (isAxiosError(error) && error.response?.status === 429) {
+    return 'Çok fazla istek gönderildi. Lütfen biraz sonra tekrar deneyin.';
+  }
+  if (isAxiosError(error) && !error.response) {
+    return 'Sunucuya ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.';
+  }
+  const code = getApiErrorCode(error);
+  if (code !== undefined) {
+    const known = messages[code] ?? COMMON_ERROR_MESSAGES[code];
+    if (known !== undefined) return known;
+  }
+  return getApiErrorMessage(error, fallback);
+};
+
+const COMMON_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  VALIDATION_ERROR: 'Girilen bilgiler geçersiz; işaretli alanları kontrol edin.',
+  ROLE_NOT_ELIGIBLE: 'Bu işlem için rolünüz yetkili değil.',
+  PERMISSION_MISSING: 'Bu işlem için gerekli yetkiye sahip değilsiniz.',
+  STEP_UP_REQUIRED: 'Bu işlem için kimlik doğrulama kodunuzu yeniden girmeniz gerekiyor.',
+  IDEMPOTENCY_REQUEST_IN_PROGRESS: 'Bu işlem zaten işleniyor; birkaç saniye sonra sonucu kontrol edin.',
+  IDEMPOTENCY_KEY_REUSED: 'Bu form daha önce farklı bilgilerle gönderildi. Sayfayı yenileyip tekrar deneyin.',
+  NOT_FOUND: 'Kayıt bulunamadı.',
+};

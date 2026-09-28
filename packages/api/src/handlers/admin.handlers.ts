@@ -15,6 +15,7 @@ import { UnauthorizedError } from '../security/errors.js';
 import {
   createUser,
   deactivateUser,
+  getUser,
   grantPermission,
   listActiveSessions,
   listBranches,
@@ -49,6 +50,12 @@ export const getAuditLogsHandler = async (req: Request, res: Response): Promise<
 
 export const listUsersHandler = async (req: Request, res: Response): Promise<void> => {
   res.status(200).json(await listUsers(req.query as unknown as ListUsersQueryInput));
+};
+
+// The admin user-detail screen (§14).
+export const getUserHandler = async (req: Request, res: Response): Promise<void> => {
+  const { userId } = req.params as unknown as UserIdParamInput;
+  res.status(200).json(await getUser(userId));
 };
 
 export const listBranchesHandler = async (_req: Request, res: Response): Promise<void> => {

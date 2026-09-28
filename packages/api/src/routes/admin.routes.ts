@@ -14,6 +14,7 @@ import {
   createUserHandler,
   deactivateUserHandler,
   getAuditLogsHandler,
+  getUserHandler,
   grantPermissionHandler,
   listBranchesHandler,
   listSessionsHandler,
@@ -47,6 +48,7 @@ adminRouter.get('/admin/users', ...admin, validate({ query: listUsersQuerySchema
 // The response carries the one-time temporary password: cached encrypted.
 adminRouter.post('/admin/users', ...adminWrite, idempotent({ sensitiveResponse: true }), validate({ body: createUserSchema }), createUserHandler);
 
+adminRouter.get('/admin/users/:userId', ...admin, validate({ params: userIdParamSchema }), getUserHandler);
 adminRouter.get('/admin/users/:userId/sessions', ...admin, validate({ params: userIdParamSchema }), listSessionsHandler);
 adminRouter.post(
   '/admin/users/:userId/sessions/revoke',
