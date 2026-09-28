@@ -1,63 +1,90 @@
 'use client';
 
 import type { UpdateTaskInput } from '@alacak-takip/shared';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { useState } from 'react';
+
+import { CheckIcon, PlayIcon, XIcon } from './icons';
 
 import { CRM_ERROR_MESSAGES } from '@/lib/crm-labels';
 import { describeApiError } from '@/lib/errors';
 import { useIdempotencyKey } from '@/lib/idempotency';
 import { updateTask } from '@/lib/task-api';
-import type { Task } from '@/lib/task-types';
+import type { Task, TaskSearchResult } from '@/lib/task-types';
 
-// Row actions for one task: OPEN → start / done / cancel, IN_PROGRESS →
-// done / cancel. One Idempotency-Key per row, renewed after each success
-// (the next status change is a different request).
+type Status = NonNullable<UpdateTaskInput['status']>;
+
+// One-click status moves: OPEN → IN_PROGRESS → DONE (cancel asks once).
+// Optimistic: every cached task list shows the new status the moment the
+// button is pressed, rolled back if the server refuses, reconciled with the
+// server's answer afterwards. One Idempotency-Key per row, renewed after
+// each success (the next move is a different request).
 export function TaskStatusActions({ task }: { task: Task }) {
   const queryClient = useQueryClient();
   const { key, renew } = useIdempotencyKey();
   const [confirmCancel, setConfirmCancel] = useState(false);
+
   const mutation = useMutation({
-    mutationFn: (status: NonNullable<UpdateTaskInput['status']>) => updateTask(task.id, { status }, key),
+    mutationFn: (status: Status) => updateTask(task.id, { status }, key),
+    onMutate: async (status) => {
+      await queryClient.cancelQueries({ queryKey: ['tasks'] });
+      const snapshot = queryClient.getQueriesData<TaskSearchResult>({ queryKey: ['tasks'] });
+      queryClient.setQueriesData<TaskSearchResult>({ queryKey: ['tasks'] }, (old) =>
+        old ? { ...old, items: old.items.map((t) => (t.id === task.id ? { ...t, status } : t)) } : old,
+      );
+      return { snapshot };
+    },
+    onError: (_err, _status, ctx) => {
+      for (const [queryKey, data] of ctx?.snapshot ?? []) queryClient.setQueryData(queryKey as QueryKey, data);
+    },
     onSuccess: () => {
       renew();
       setConfirmCancel(false);
-      void queryClient.invalidateQueries({ queryKey: ['tasks'] });
     },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: ['tasks'] }),
   });
+
   if (task.status === 'DONE' || task.status === 'CANCELLED') return null;
 
-  const btn = 'rounded-md border px-2.5 py-1 text-xs font-medium disabled:opacity-50';
+  const base =
+    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 disabled:opacity-50';
   return (
     <div className="flex flex-col items-end gap-1">
-      <div className="flex flex-wrap justify-end gap-1.5">
+      <div className="flex flex-wrap items-center justify-end gap-1.5">
         {confirmCancel ? (
           <>
-            <span className="self-center text-xs text-slate-600">İptal edilsin mi?</span>
-            <button type="button" disabled={mutation.isPending} onClick={() => mutation.mutate('CANCELLED')} className={`${btn} border-red-300 text-red-700 hover:bg-red-50`}>
+            <span className="text-xs text-slate-600">İptal edilsin mi?</span>
+            <button type="button" disabled={mutation.isPending} onClick={() => mutation.mutate('CANCELLED')} className={`${base} bg-red-600 text-white hover:bg-red-700 focus-visible:ring-red-300`}>
               Evet, iptal et
             </button>
-            <button type="button" disabled={mutation.isPending} onClick={() => setConfirmCancel(false)} className={`${btn} border-slate-300 text-slate-700 hover:bg-slate-50`}>
+            <button type="button" onClick={() => setConfirmCancel(false)} className={`${base} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}>
               Vazgeç
             </button>
           </>
         ) : (
           <>
             {task.status === 'OPEN' && (
-              <button type="button" disabled={mutation.isPending} onClick={() => mutation.mutate('IN_PROGRESS')} className={`${btn} border-sky-300 text-sky-800 hover:bg-sky-50`}>
-                Başla
+              <button type="button" disabled={mutation.isPending} onClick={() => mutation.mutate('IN_PROGRESS')} className={`${base} bg-blue-600 text-white hover:bg-blue-700 focus-visible:ring-blue-300`}>
+                <PlayIcon className="h-3.5 w-3.5" /> Başla
               </button>
             )}
-            <button type="button" disabled={mutation.isPending} onClick={() => mutation.mutate('DONE')} className={`${btn} border-emerald-300 text-emerald-800 hover:bg-emerald-50`}>
-              Tamamla
+            <button type="button" disabled={mutation.isPending} onClick={() => mutation.mutate('DONE')} className={`${base} bg-emerald-600 text-white hover:bg-emerald-700 focus-visible:ring-emerald-300`}>
+              <CheckIcon className="h-3.5 w-3.5" /> Tamamla
             </button>
-            <button type="button" disabled={mutation.isPending} onClick={() => setConfirmCancel(true)} className={`${btn} border-slate-300 text-slate-600 hover:bg-slate-50`}>
-              İptal
+            <button
+              type="button"
+              disabled={mutation.isPending}
+              onClick={() => setConfirmCancel(true)}
+              aria-label="Görevi iptal et"
+              title="Görevi iptal et"
+              className={`${base} border border-slate-200 bg-white px-2 text-slate-500 hover:bg-slate-50 hover:text-slate-700`}
+            >
+              <XIcon className="h-3.5 w-3.5" />
             </button>
           </>
         )}
       </div>
-      {mutation.isError && <span className="text-xs text-red-600">{describeApiError(mutation.error, CRM_ERROR_MESSAGES)}</span>}
+      {mutation.isError && <span className="text-xs font-medium text-red-600">{describeApiError(mutation.error, CRM_ERROR_MESSAGES)}</span>}
     </div>
   );
 }

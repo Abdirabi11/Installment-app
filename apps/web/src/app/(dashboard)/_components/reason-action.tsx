@@ -23,6 +23,8 @@ type ReasonActionProps<T> = {
   requestStepUp?: () => Promise<void>;
   onSuccess: (result: T) => void;
   errorMessages?: Readonly<Record<string, string>>;
+  // Replaces the default trigger styling (e.g. a compact link-style button).
+  triggerClassName?: string;
 };
 
 // Every admin write states why (adminReasonSchema — it becomes the audit
@@ -42,6 +44,7 @@ export function ReasonAction<T>({
   requestStepUp,
   onSuccess,
   errorMessages,
+  triggerClassName,
 }: ReasonActionProps<T>) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
@@ -77,7 +80,7 @@ export function ReasonAction<T>({
           mutation.reset();
           setOpen(true);
         }}
-        className={`rounded-md border bg-white px-3 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 ${triggerClass}`}
+        className={triggerClassName ?? `rounded-md border bg-white px-3 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 ${triggerClass}`}
       >
         {label}
       </button>

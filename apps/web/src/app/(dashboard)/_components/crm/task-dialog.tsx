@@ -1,144 +1,219 @@
 'use client';
 
-import { taskPrioritySchema, taskTypeSchema, type TaskPriorityInput, type TaskTypeInput } from '@alacak-takip/shared';
+import { taskPrioritySchema, taskTypeSchema } from '@alacak-takip/shared';
+import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Controller, useForm } from 'react-hook-form';
+import { z } from 'zod';
 
 import { DialogShell } from '../dialog-shell';
 import { CustomerPicker, type PickedCustomer } from './customer-picker';
 import { useActiveFiles } from './customer-files';
+import { applyServerError } from './form-errors';
+import { TASK_TYPE_ICON } from './icons';
+import { localDateInput } from './time';
+import { ChoiceChip, Field, GhostButton, PrimaryButton, inputCls } from './ui';
 
-import { CRM_ERROR_MESSAGES, PRIORITY_LABELS, TASK_TYPE_LABELS } from '@/lib/crm-labels';
-import { describeApiError } from '@/lib/errors';
+import { PRIORITY_LABELS, PRIORITY_TONE, TASK_TYPE_LABELS } from '@/lib/crm-labels';
 import { useIdempotencyKey } from '@/lib/idempotency';
-import { dateInputToLocalDate, localTodayInput } from '@/lib/local-date';
+import { dateInputToLocalDate } from '@/lib/local-date';
 import { createTask } from '@/lib/task-api';
 import { useAuthStore } from '@/store/auth.store';
 
+const schema = z.object({
+  fileId: z.string().min(1, 'Görevin ait olduğu dosyayı seçin.'),
+  type: taskTypeSchema,
+  dueDate: z
+    .string()
+    .min(1, 'Tarih girin.')
+    .refine((v) => v >= localDateInput(), 'Görev tarihi geçmişte olamaz.'),
+  priority: taskPrioritySchema,
+  owner: z.enum(['me', 'fileAgent']),
+});
+type Values = z.input<typeof schema>;
+type Parsed = z.output<typeof schema>;
+
+const QUICK_DUE = [
+  { label: 'Bugün', offset: 0 },
+  { label: 'Yarın', offset: 1 },
+  { label: '3 gün', offset: 3 },
+  { label: '1 hafta', offset: 7 },
+] as const;
+
 type TaskDialogProps = { customer?: PickedCustomer; onClose: () => void };
 
-// A manual follow-up task on one of the customer's files. The owner is the
-// user or the file's own agent — the server accepts only an active staff
-// member who can see the file (TASK_OWNER_INVALID otherwise).
+// A manual follow-up on one of the customer's files. Owner: the user, or the
+// file's own agent — the server accepts only an active staff member who can
+// see the file (TASK_OWNER_INVALID).
 export function TaskDialog({ customer: fixed, onClose }: TaskDialogProps) {
   const queryClient = useQueryClient();
   const me = useAuthStore((s) => s.user);
   const { key, renew } = useIdempotencyKey();
   const [picked, setPicked] = useState<PickedCustomer | null>(fixed ?? null);
+  const [pickError, setPickError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const customer = fixed ?? picked;
   const files = useActiveFiles(customer?.id);
-  const [fileId, setFileId] = useState('');
-  const [type, setType] = useState<TaskTypeInput>('OVERDUE_CALL');
-  const [dueDate, setDueDate] = useState(localTodayInput());
-  const [priority, setPriority] = useState<TaskPriorityInput>('NORMAL');
-  const [ownerChoice, setOwnerChoice] = useState<'me' | 'fileAgent'>('me');
-  const [tried, setTried] = useState(false);
 
+  const {
+    register,
+    control,
+    handleSubmit,
+    setValue,
+    setError,
+    watch,
+    formState: { errors },
+  } = useForm<Values, unknown, Parsed>({
+    resolver: zodResolver(schema),
+    defaultValues: { fileId: '', type: 'OVERDUE_CALL', dueDate: localDateInput(), priority: 'NORMAL', owner: 'me' },
+  });
+  const fileId = watch('fileId');
+  const dueDate = watch('dueDate');
   const file = files.data?.items.find((f) => f.id === fileId);
   const fileAgentId = file?.assignedUserId && file.assignedUserId !== me?.id ? file.assignedUserId : null;
-  const ownerId = ownerChoice === 'fileAgent' && fileAgentId ? fileAgentId : (me?.id ?? '');
-  const today = localTodayInput();
-  const errors = {
-    customer: customer ? null : 'Müşteri seçin.',
-    file: fileId ? null : 'Görevin ait olduğu dosyayı seçin.',
-    dueDate: !dueDate ? 'Tarih girin.' : dueDate < today ? 'Görev tarihi geçmişte olamaz.' : null,
-  };
-  const valid = Object.values(errors).every((e) => e === null);
 
   const mutation = useMutation({
-    mutationFn: () =>
-      createTask({ customerId: customer?.id ?? '', fileId, type, dueDate: dateInputToLocalDate(dueDate), ownerId, priority }, key),
+    mutationFn: (v: Parsed) =>
+      createTask(
+        {
+          customerId: customer?.id ?? '',
+          fileId: v.fileId,
+          type: v.type,
+          dueDate: dateInputToLocalDate(v.dueDate),
+          ownerId: v.owner === 'fileAgent' && fileAgentId ? fileAgentId : (me?.id ?? ''),
+          priority: v.priority,
+        },
+        key,
+      ),
     onSuccess: () => {
       renew();
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
       onClose();
     },
+    onError: (error) => setFormError(applyServerError(error, setError, ['fileId', 'type', 'dueDate', 'priority'])),
   });
 
-  const err = (m: string | null) => (tried && m ? <span className="text-xs text-red-600">{m}</span> : null);
   return (
-    <DialogShell title="Görev Oluştur">
+    <DialogShell title="Görev Oluştur" subtitle={customer ? `${customer.fullName} · ${customer.customerNo}` : undefined} wide>
       <form
         noValidate
-        onSubmit={(e) => {
-          e.preventDefault();
-          setTried(true);
-          if (valid) mutation.mutate();
-        }}
-        className="flex flex-col gap-3 text-sm"
+        onSubmit={handleSubmit((v) => {
+          setFormError(null);
+          if (!customer) {
+            setPickError('Müşteri seçin.');
+            return;
+          }
+          mutation.mutate(v);
+        })}
+        className="flex flex-col gap-5"
       >
         {!fixed && (
-          <label className="flex flex-col gap-1">
-            <span className="font-medium text-slate-700">Müşteri</span>
-            <CustomerPicker value={picked} onChange={(c) => { setPicked(c); setFileId(''); }} />
-            {err(errors.customer)}
-          </label>
+          <Field label="Müşteri" error={pickError ?? undefined}>
+            <CustomerPicker
+              value={picked}
+              onChange={(c) => {
+                setPicked(c);
+                setPickError(null);
+                setValue('fileId', '');
+              }}
+            />
+          </Field>
         )}
-        {customer && (
-          <label className="flex flex-col gap-1">
-            <span className="font-medium text-slate-700">Dosya</span>
-            <select value={fileId} onChange={(e) => { setFileId(e.target.value); setOwnerChoice('me'); }} className="rounded-md border border-slate-300 px-3 py-2">
-              <option value="">Seçin…</option>
-              {(files.data?.items ?? []).map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.fileNo} — {f.description ?? 'açıklama yok'}
-                </option>
-              ))}
-            </select>
-            {files.isSuccess && files.data.items.length === 0 && <span className="text-xs text-slate-500">Müşterinin aktif dosyası yok.</span>}
-            {err(errors.file)}
-          </label>
-        )}
-        <div className="grid grid-cols-2 gap-3">
-          <label className="flex flex-col gap-1">
-            <span className="font-medium text-slate-700">Tür</span>
-            <select value={type} onChange={(e) => setType(e.target.value as TaskTypeInput)} className="rounded-md border border-slate-300 px-3 py-2">
-              {taskTypeSchema.options.map((t) => (
-                <option key={t} value={t}>
-                  {TASK_TYPE_LABELS[t]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="font-medium text-slate-700">Öncelik</span>
-            <select value={priority} onChange={(e) => setPriority(e.target.value as TaskPriorityInput)} className="rounded-md border border-slate-300 px-3 py-2">
-              {taskPrioritySchema.options.map((p) => (
-                <option key={p} value={p}>
-                  {PRIORITY_LABELS[p]}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <label className="flex flex-col gap-1">
-          <span className="font-medium text-slate-700">Tarih</span>
-          <input type="date" min={today} value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="w-48 rounded-md border border-slate-300 px-3 py-2" />
-          {err(errors.dueDate)}
-        </label>
+
+        <Field label="Dosya" error={errors.fileId?.message}>
+          <select className={inputCls(!!errors.fileId)} disabled={!customer} {...register('fileId', { onChange: () => setValue('owner', 'me') })}>
+            <option value="">{customer ? 'Seçin…' : 'Önce müşteri seçin'}</option>
+            {(files.data?.items ?? []).map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.fileNo} — {f.description ?? 'açıklama yok'}
+              </option>
+            ))}
+          </select>
+          {files.isSuccess && files.data.items.length === 0 && <span className="text-xs text-slate-500">Müşterinin aktif dosyası yok.</span>}
+        </Field>
+
+        <Controller
+          control={control}
+          name="type"
+          render={({ field }) => (
+            <Field label="Ne yapılacak?">
+              <div className="flex flex-wrap gap-2">
+                {taskTypeSchema.options.map((t) => {
+                  const Icon = TASK_TYPE_ICON[t];
+                  return (
+                    <ChoiceChip key={t} selected={field.value === t} onClick={() => field.onChange(t)}>
+                      <Icon className="h-4 w-4" /> {TASK_TYPE_LABELS[t]}
+                    </ChoiceChip>
+                  );
+                })}
+              </div>
+            </Field>
+          )}
+        />
+
+        <Field label="Ne zaman?" error={errors.dueDate?.message}>
+          <div className="flex flex-wrap items-center gap-2">
+            {QUICK_DUE.map((q) => {
+              const v = localDateInput(q.offset);
+              return (
+                <ChoiceChip key={q.label} selected={dueDate === v} onClick={() => setValue('dueDate', v, { shouldValidate: true })}>
+                  {q.label}
+                </ChoiceChip>
+              );
+            })}
+            <input type="date" min={localDateInput()} aria-label="Görev tarihi" className={`${inputCls(!!errors.dueDate)} !w-44`} {...register('dueDate')} />
+          </div>
+        </Field>
+
+        <Controller
+          control={control}
+          name="priority"
+          render={({ field }) => (
+            <Field label="Öncelik">
+              <div className="flex flex-wrap gap-2">
+                {taskPrioritySchema.options.map((p) => (
+                  <ChoiceChip key={p} selected={field.value === p} tone={PRIORITY_TONE[p]} onClick={() => field.onChange(p)}>
+                    {PRIORITY_LABELS[p]}
+                  </ChoiceChip>
+                ))}
+              </div>
+            </Field>
+          )}
+        />
+
         {fileAgentId && (
-          <fieldset className="flex flex-col gap-1">
-            <legend className="font-medium text-slate-700">Sorumlu</legend>
-            <label className="flex items-center gap-2">
-              <input type="radio" name="owner" checked={ownerChoice === 'me'} onChange={() => setOwnerChoice('me')} /> Ben
-            </label>
-            <label className="flex items-center gap-2">
-              <input type="radio" name="owner" checked={ownerChoice === 'fileAgent'} onChange={() => setOwnerChoice('fileAgent')} /> Dosyanın sorumlu personeli
-            </label>
-          </fieldset>
+          <Controller
+            control={control}
+            name="owner"
+            render={({ field }) => (
+              <Field label="Sorumlu">
+                <div className="flex flex-wrap gap-2">
+                  <ChoiceChip selected={field.value === 'me'} onClick={() => field.onChange('me')}>
+                    Ben
+                  </ChoiceChip>
+                  <ChoiceChip selected={field.value === 'fileAgent'} onClick={() => field.onChange('fileAgent')}>
+                    Dosyanın sorumlu personeli
+                  </ChoiceChip>
+                </div>
+              </Field>
+            )}
+          />
         )}
-        {mutation.isError && (
-          <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-red-700">
-            {describeApiError(mutation.error, CRM_ERROR_MESSAGES)}
+
+        {formError && (
+          <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+            {formError}
           </p>
         )}
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} disabled={mutation.isPending} className="rounded-md border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60">
+
+        <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+          <GhostButton onClick={onClose} disabled={mutation.isPending}>
             Vazgeç
-          </button>
-          <button type="submit" disabled={mutation.isPending} className="rounded-md bg-slate-900 px-4 py-2 font-medium text-white hover:bg-slate-800 disabled:opacity-60">
-            {mutation.isPending ? 'Kaydediliyor…' : 'Görevi Oluştur'}
-          </button>
+          </GhostButton>
+          <PrimaryButton type="submit" pending={mutation.isPending}>
+            Görevi Oluştur
+          </PrimaryButton>
         </div>
       </form>
     </DialogShell>

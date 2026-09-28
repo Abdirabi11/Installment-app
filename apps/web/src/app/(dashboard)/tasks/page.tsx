@@ -1,116 +1,61 @@
 'use client';
 
 import type { TaskStatusInput } from '@alacak-takip/shared';
-import { taskStatusSchema } from '@alacak-takip/shared';
 import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import Link from 'next/link';
 import { useState } from 'react';
 
+import { PlusIcon } from '../_components/crm/icons';
+import { Segmented } from '../_components/crm/segmented';
 import { TaskDialog } from '../_components/crm/task-dialog';
-import { TaskStatusActions } from '../_components/crm/task-status-actions';
-import { Pagination } from '../_components/pagination';
-import { getApiErrorMessage } from '@/lib/errors';
-import { PRIORITY_LABELS, TASK_STATUS_LABELS, TASK_STATUS_STYLES, TASK_TYPE_LABELS } from '@/lib/crm-labels';
+import { TaskList } from '../_components/crm/task-list';
+import { PrimaryButton } from '../_components/crm/ui';
+
+import { describeApiError } from '@/lib/errors';
 import { searchTasks } from '@/lib/task-api';
 
+const FILTERS: ReadonlyArray<{ value: TaskStatusInput | 'ALL'; label: string }> = [
+  { value: 'ALL', label: 'Tümü' },
+  { value: 'OPEN', label: 'Açık' },
+  { value: 'IN_PROGRESS', label: 'Devam Eden' },
+  { value: 'DONE', label: 'Tamamlanan' },
+  { value: 'CANCELLED', label: 'İptal' },
+];
+
 export default function TasksPage() {
+  const [status, setStatus] = useState<TaskStatusInput | 'ALL'>('ALL');
   const [creating, setCreating] = useState(false);
-  const [status, setStatus] = useState<TaskStatusInput | ''>('OPEN');
-  const [page, setPage] = useState(1);
-  const pageSize = 20;
-
   const query = useQuery({
-    queryKey: ['tasks', { status, page, pageSize }],
-    queryFn: () => searchTasks({ ...(status ? { status } : {}), page, pageSize }),
+    queryKey: ['tasks', { status, page: 1, pageSize: 100 }],
+    queryFn: () => searchTasks({ ...(status !== 'ALL' ? { status } : {}), page: 1, pageSize: 100 }),
   });
-
   const isForbidden = isAxiosError(query.error) && query.error.response?.status === 403;
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold text-slate-900">Görevler</h1>
-        <button type="button" onClick={() => setCreating(true)} className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">
-          Yeni Görev
-        </button>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Görevler</h1>
+          <p className="mt-1 text-sm text-slate-500">Gecikmişler önce. Başla ve Tamamla tek tıkla.</p>
+        </div>
+        <PrimaryButton type="button" onClick={() => setCreating(true)}>
+          <PlusIcon className="h-4 w-4" /> Yeni Görev
+        </PrimaryButton>
       </div>
-
-      <div className="flex items-end gap-4 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-        <label className="flex flex-col gap-1 text-sm">
-          <span className="text-slate-600">Durum</span>
-          <select
-            value={status}
-            onChange={(e) => {
-              setStatus(e.target.value as TaskStatusInput | '');
-              setPage(1);
-            }}
-            className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
-          >
-            <option value="">Tümü</option>
-            {taskStatusSchema.options.map((s) => (
-              <option key={s} value={s}>
-                {TASK_STATUS_LABELS[s]}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-
+      <Segmented label="Görev durumu" value={status} options={FILTERS} onChange={setStatus} />
       {query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
       {query.isError && isForbidden && <p className="text-sm text-slate-500">Bu rol için görev verisine erişim bulunmuyor.</p>}
       {query.isError && !isForbidden && (
         <p role="alert" className="text-sm text-red-600">
-          {getApiErrorMessage(query.error, 'Görevler yüklenemedi.')}
+          {describeApiError(query.error, {}, 'Görevler yüklenemedi.')}
         </p>
       )}
-
-      {query.isSuccess && (
-        <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
-          <table className="min-w-full divide-y divide-slate-200 text-sm">
-            <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-              <tr>
-                <th className="px-4 py-3">Tür</th>
-                <th className="px-4 py-3">Vade</th>
-                <th className="px-4 py-3">Öncelik</th>
-                <th className="px-4 py-3">Durum</th>
-                <th className="px-4 py-3">Dosya</th>
-                <th className="px-4 py-3" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {query.data.items.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
-                    Kayıt bulunamadı.
-                  </td>
-                </tr>
-              ) : (
-                query.data.items.map((task) => (
-                  <tr key={task.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 font-medium text-slate-900">{TASK_TYPE_LABELS[task.type]}</td>
-                    <td className="px-4 py-3 text-slate-500">{new Date(task.dueDate).toLocaleDateString('tr-TR')}</td>
-                    <td className="px-4 py-3 text-slate-500">{PRIORITY_LABELS[task.priority]}</td>
-                    <td className="px-4 py-3">
-                      <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${TASK_STATUS_STYLES[task.status]}`}>
-                        {TASK_STATUS_LABELS[task.status]}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <Link href={`/files/${task.fileId}`} className="text-slate-600 underline-offset-2 hover:underline">
-                        Dosyayı Aç
-                      </Link>
-                    </td>
-                    <td className="px-4 py-3">
-                      <TaskStatusActions task={task} />
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-          <Pagination page={query.data.page} pageSize={query.data.pageSize} total={query.data.total} onPageChange={setPage} />
-        </div>
+      {query.isSuccess && query.data.items.length === 0 && (
+        <p className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/50 px-6 py-10 text-center text-sm text-slate-500">Bu filtrede görev yok.</p>
+      )}
+      {query.isSuccess && query.data.items.length > 0 && <TaskList tasks={query.data.items} showCustomer />}
+      {query.isSuccess && query.data.total > query.data.items.length && (
+        <p className="text-xs text-slate-500">İlk {query.data.items.length} görev gösteriliyor (toplam {query.data.total}). Durum filtresiyle daraltın.</p>
       )}
       {creating && <TaskDialog onClose={() => setCreating(false)} />}
     </div>

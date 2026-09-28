@@ -1,102 +1,154 @@
 'use client';
 
 import { channelSchema, type ChannelInput } from '@alacak-takip/shared';
+import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Controller, useForm } from 'react-hook-form';
+import { z } from 'zod';
 
 import { DialogShell } from '../dialog-shell';
 import { CustomerPicker, type PickedCustomer } from './customer-picker';
 import { useActiveFiles } from './customer-files';
+import { applyServerError } from './form-errors';
+import { CHANNEL_ICON } from './icons';
+import { endOfMonthInput, localDateInput } from './time';
+import { ChoiceChip, Field, GhostButton, InfoAlert, PrimaryButton, inputCls } from './ui';
 
-import { CHANNEL_LABELS, CRM_ERROR_MESSAGES } from '@/lib/crm-labels';
-import { describeApiError } from '@/lib/errors';
+import { CHANNEL_LABELS, PROMISE_AUTO_STATUS_TEXT, PROMISE_AUTO_STATUS_TITLE } from '@/lib/crm-labels';
 import { useIdempotencyKey } from '@/lib/idempotency';
-import { dateInputToLocalDate, localTodayInput } from '@/lib/local-date';
+import { dateInputToLocalDate } from '@/lib/local-date';
 import { parseMajorAmountToMinorUnits } from '@/lib/money-input';
 import { createPromise } from '@/lib/promise-api';
 
+const schema = z
+  .object({
+    fileId: z.string(),
+    interviewAt: z.string().min(1, 'Görüşme tarihini girin.'),
+    promisedAt: z.string().min(1, 'Söz tarihini girin.'),
+    amount: z
+      .string()
+      .refine((v) => (parseMajorAmountToMinorUnits(v) ?? 0n) > 0n, 'Geçerli bir tutar girin (ör. 1250.50 veya 1250,50).'),
+    channel: channelSchema,
+    note: z.string().max(1000, 'En fazla 1000 karakter.'),
+  })
+  .superRefine((v, ctx) => {
+    const today = localDateInput();
+    if (v.interviewAt > today) ctx.addIssue({ code: 'custom', path: ['interviewAt'], message: 'Görüşme tarihi ileri bir tarih olamaz.' });
+    if (v.promisedAt && v.promisedAt < v.interviewAt) {
+      ctx.addIssue({ code: 'custom', path: ['promisedAt'], message: 'Söz tarihi görüşme tarihinden önce olamaz.' });
+    } else if (v.promisedAt && v.promisedAt < today) {
+      ctx.addIssue({ code: 'custom', path: ['promisedAt'], message: 'Söz tarihi geçmişte olamaz.' });
+    }
+  });
+type Values = z.input<typeof schema>;
+type Parsed = z.output<typeof schema>;
+
 type PromiseDialogProps = {
-  customer?: PickedCustomer; // fixed (customer screen); otherwise picked here
+  customer?: PickedCustomer; // fixed (customer card); otherwise picked here
   initialChannel?: ChannelInput;
   initialFileId?: string;
-  onClose: () => void;
+  onClose: () => void; // cancelled — nothing saved
+  onSaved?: () => void; // defaults to onClose
 };
 
-// §23 — a customer's promise to pay an amount by a date. Its outcome (KEPT /
-// PARTIALLY_KEPT / BROKEN) is not chosen here or anywhere by hand: the
-// evaluator computes it from the money actually collected between the
-// interview and the promised date, on and after that date.
-export function PromiseDialog({ customer: fixed, initialChannel = 'PHONE', initialFileId = '', onClose }: PromiseDialogProps) {
+const QUICK_DATES = [
+  { label: 'Yarın', value: () => localDateInput(1) },
+  { label: '3 gün', value: () => localDateInput(3) },
+  { label: '1 hafta', value: () => localDateInput(7) },
+  { label: 'Ay sonu', value: () => endOfMonthInput() },
+] as const;
+
+// §23 — a customer's promise to pay an amount by a date. Its outcome is
+// never chosen here: see PROMISE_AUTO_STATUS_TEXT.
+export function PromiseDialog({ customer: fixed, initialChannel = 'PHONE', initialFileId = '', onClose, onSaved }: PromiseDialogProps) {
   const queryClient = useQueryClient();
   const { key, renew } = useIdempotencyKey();
   const [picked, setPicked] = useState<PickedCustomer | null>(fixed ?? null);
+  const [pickError, setPickError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const customer = fixed ?? picked;
   const files = useActiveFiles(customer?.id);
-  const [fileId, setFileId] = useState(initialFileId);
-  const [interviewAt, setInterviewAt] = useState(localTodayInput());
-  const [promisedAt, setPromisedAt] = useState('');
-  const [amount, setAmount] = useState('');
-  const [channel, setChannel] = useState<ChannelInput>(initialChannel);
-  const [note, setNote] = useState('');
-  const [tried, setTried] = useState(false);
 
-  const file = files.data?.items.find((f) => f.id === fileId);
-  const currency = file?.currency ?? 'TRY';
-  const minor = parseMajorAmountToMinorUnits(amount);
-  const today = localTodayInput();
-  const errors = {
-    customer: customer ? null : 'Müşteri seçin.',
-    amount: minor === null || minor <= 0n ? 'Geçerli bir tutar girin (ör. 1250.50 veya 1250,50).' : null,
-    interviewAt: !interviewAt ? 'Görüşme tarihini girin.' : interviewAt > today ? 'Görüşme tarihi ileri bir tarih olamaz.' : null,
-    promisedAt: !promisedAt ? 'Söz tarihini girin.' : promisedAt < interviewAt ? 'Söz tarihi görüşme tarihinden önce olamaz.' : promisedAt < today ? 'Söz tarihi geçmişte olamaz.' : null,
-  };
-  const valid = Object.values(errors).every((e) => e === null);
+  const {
+    register,
+    control,
+    handleSubmit,
+    setValue,
+    setError,
+    watch,
+    formState: { errors },
+  } = useForm<Values, unknown, Parsed>({
+    resolver: zodResolver(schema),
+    defaultValues: { fileId: initialFileId, interviewAt: localDateInput(), promisedAt: '', amount: '', channel: initialChannel, note: '' },
+  });
+  const fileId = watch('fileId');
+  const promisedAt = watch('promisedAt');
+  const currency = files.data?.items.find((f) => f.id === fileId)?.currency ?? 'TRY';
 
   const mutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (v: Parsed) =>
       createPromise(
         {
           customerId: customer?.id ?? '',
-          ...(fileId ? { fileId } : {}),
-          interviewAt: dateInputToLocalDate(interviewAt),
-          promisedAt: dateInputToLocalDate(promisedAt),
-          amount: (minor ?? 0n).toString(),
+          ...(v.fileId ? { fileId: v.fileId } : {}),
+          interviewAt: dateInputToLocalDate(v.interviewAt),
+          promisedAt: dateInputToLocalDate(v.promisedAt),
+          amount: (parseMajorAmountToMinorUnits(v.amount) ?? 0n).toString(),
           currency,
-          channel,
-          ...(note.trim() ? { note: note.trim() } : {}),
+          channel: v.channel,
+          ...(v.note.trim() ? { note: v.note.trim() } : {}),
         },
         key,
       ),
     onSuccess: () => {
       renew();
       void queryClient.invalidateQueries({ queryKey: ['promises'] });
-      onClose();
+      (onSaved ?? onClose)();
     },
+    onError: (error) => setFormError(applyServerError(error, setError, ['fileId', 'interviewAt', 'promisedAt', 'amount', 'channel', 'note'])),
   });
 
-  const err = (m: string | null) => (tried && m ? <span className="text-xs text-red-600">{m}</span> : null);
   return (
-    <DialogShell title="Ödeme Sözü Kaydet" subtitle="Sözün tutulup tutulmadığı, söz tarihinde tahsilatlara bakılarak otomatik değerlendirilir.">
+    <DialogShell title="Ödeme Sözü Kaydet" subtitle={customer ? `${customer.fullName} · ${customer.customerNo}` : undefined} wide>
       <form
         noValidate
-        onSubmit={(e) => {
-          e.preventDefault();
-          setTried(true);
-          if (valid) mutation.mutate();
-        }}
-        className="flex flex-col gap-3 text-sm"
+        onSubmit={handleSubmit((v) => {
+          setFormError(null);
+          if (!customer) {
+            setPickError('Müşteri seçin.');
+            return;
+          }
+          mutation.mutate(v);
+        })}
+        className="flex flex-col gap-5"
       >
+        <InfoAlert title={PROMISE_AUTO_STATUS_TITLE} compact>
+          {PROMISE_AUTO_STATUS_TEXT}
+        </InfoAlert>
+
         {!fixed && (
-          <label className="flex flex-col gap-1">
-            <span className="font-medium text-slate-700">Müşteri</span>
-            <CustomerPicker value={picked} onChange={(c) => { setPicked(c); setFileId(''); }} />
-            {err(errors.customer)}
-          </label>
+          <Field label="Müşteri" error={pickError ?? undefined}>
+            <CustomerPicker
+              value={picked}
+              onChange={(c) => {
+                setPicked(c);
+                setPickError(null);
+                setValue('fileId', '');
+              }}
+            />
+          </Field>
         )}
-        {customer && (
-          <label className="flex flex-col gap-1">
-            <span className="font-medium text-slate-700">Dosya <span className="font-normal text-slate-400">(isteğe bağlı)</span></span>
-            <select value={fileId} onChange={(e) => setFileId(e.target.value)} className="rounded-md border border-slate-300 px-3 py-2">
+
+        <div className="grid gap-4 sm:grid-cols-[1fr_1fr]">
+          <Field label="Tutar" error={errors.amount?.message}>
+            <div className="relative">
+              <input inputMode="decimal" placeholder="0.00" className={`${inputCls(!!errors.amount)} pr-14 text-lg font-semibold`} {...register('amount')} />
+              <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm font-medium text-slate-400">{currency}</span>
+            </div>
+          </Field>
+          <Field label="Dosya" hint="(isteğe bağlı)">
+            <select className={inputCls()} disabled={!customer} {...register('fileId')}>
               <option value="">Müşteri geneli</option>
               {(files.data?.items ?? []).map((f) => (
                 <option key={f.id} value={f.id}>
@@ -104,53 +156,61 @@ export function PromiseDialog({ customer: fixed, initialChannel = 'PHONE', initi
                 </option>
               ))}
             </select>
-          </label>
-        )}
-        <div className="grid grid-cols-2 gap-3">
-          <label className="flex flex-col gap-1">
-            <span className="font-medium text-slate-700">Görüşme tarihi</span>
-            <input type="date" max={today} value={interviewAt} onChange={(e) => setInterviewAt(e.target.value)} className="rounded-md border border-slate-300 px-3 py-2" />
-            {err(errors.interviewAt)}
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="font-medium text-slate-700">Söz tarihi</span>
-            <input type="date" min={today} value={promisedAt} onChange={(e) => setPromisedAt(e.target.value)} className="rounded-md border border-slate-300 px-3 py-2" />
-            {err(errors.promisedAt)}
-          </label>
+          </Field>
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <label className="flex flex-col gap-1">
-            <span className="font-medium text-slate-700">Tutar ({currency})</span>
-            <input inputMode="decimal" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} className="rounded-md border border-slate-300 px-3 py-2" />
-            {err(errors.amount)}
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="font-medium text-slate-700">Kanal</span>
-            <select value={channel} onChange={(e) => setChannel(e.target.value as ChannelInput)} className="rounded-md border border-slate-300 px-3 py-2">
-              {channelSchema.options.map((c) => (
-                <option key={c} value={c}>
-                  {CHANNEL_LABELS[c]}
-                </option>
-              ))}
-            </select>
-          </label>
+
+        <Field label="Söz tarihi" error={errors.promisedAt?.message}>
+          <div className="flex flex-wrap items-center gap-2">
+            {QUICK_DATES.map((q) => (
+              <ChoiceChip key={q.label} selected={promisedAt === q.value()} onClick={() => setValue('promisedAt', q.value(), { shouldValidate: true })}>
+                {q.label}
+              </ChoiceChip>
+            ))}
+            <input type="date" min={localDateInput()} aria-label="Söz tarihi" className={`${inputCls(!!errors.promisedAt)} !w-44`} {...register('promisedAt')} />
+          </div>
+        </Field>
+
+        <Controller
+          control={control}
+          name="channel"
+          render={({ field }) => (
+            <Field label="Söz nasıl verildi?">
+              <div className="flex flex-wrap gap-2">
+                {channelSchema.options.map((c) => {
+                  const Icon = CHANNEL_ICON[c];
+                  return (
+                    <ChoiceChip key={c} selected={field.value === c} onClick={() => field.onChange(c)}>
+                      <Icon className="h-4 w-4" /> {CHANNEL_LABELS[c]}
+                    </ChoiceChip>
+                  );
+                })}
+              </div>
+            </Field>
+          )}
+        />
+
+        <div className="grid gap-4 sm:grid-cols-[12rem_1fr]">
+          <Field label="Görüşme tarihi" error={errors.interviewAt?.message}>
+            <input type="date" max={localDateInput()} className={inputCls(!!errors.interviewAt)} {...register('interviewAt')} />
+          </Field>
+          <Field label="Not" hint="(isteğe bağlı)" error={errors.note?.message}>
+            <input maxLength={1000} placeholder="Örn. maaş yatınca ödeyecek" className={inputCls(!!errors.note)} {...register('note')} />
+          </Field>
         </div>
-        <label className="flex flex-col gap-1">
-          <span className="font-medium text-slate-700">Not <span className="font-normal text-slate-400">(isteğe bağlı)</span></span>
-          <textarea rows={2} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} className="rounded-md border border-slate-300 px-3 py-2" />
-        </label>
-        {mutation.isError && (
-          <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-red-700">
-            {describeApiError(mutation.error, CRM_ERROR_MESSAGES)}
+
+        {formError && (
+          <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+            {formError}
           </p>
         )}
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} disabled={mutation.isPending} className="rounded-md border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60">
+
+        <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+          <GhostButton onClick={onClose} disabled={mutation.isPending}>
             Vazgeç
-          </button>
-          <button type="submit" disabled={mutation.isPending} className="rounded-md bg-slate-900 px-4 py-2 font-medium text-white hover:bg-slate-800 disabled:opacity-60">
-            {mutation.isPending ? 'Kaydediliyor…' : 'Sözü Kaydet'}
-          </button>
+          </GhostButton>
+          <PrimaryButton type="submit" pending={mutation.isPending}>
+            Sözü Kaydet
+          </PrimaryButton>
         </div>
       </form>
     </DialogShell>

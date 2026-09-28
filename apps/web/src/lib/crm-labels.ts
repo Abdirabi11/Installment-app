@@ -100,3 +100,44 @@ export const CRM_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   INTERACTION_IN_FUTURE: 'Görüşme zamanı ileri bir tarih olamaz.',
   NOT_FOUND: 'Kayıt bulunamadı veya yetki alanınızın dışında.',
 };
+
+// ── Badge tones (see _components/crm/ui.tsx Badge) ──────────────────────────
+type Tone = 'slate' | 'amber' | 'blue' | 'emerald' | 'red' | 'orange' | 'violet' | 'gray';
+
+export const PRIORITY_TONE: Record<TaskPriorityInput, Tone> = { URGENT: 'red', HIGH: 'orange', NORMAL: 'slate', LOW: 'gray' };
+export const TASK_STATUS_TONE: Record<TaskStatusInput, Tone> = { OPEN: 'amber', IN_PROGRESS: 'blue', DONE: 'emerald', CANCELLED: 'gray' };
+export const PROMISE_STATUS_TONE: Record<PromiseStatusInput, Tone> = {
+  PENDING: 'violet',
+  KEPT: 'emerald',
+  PARTIALLY_KEPT: 'amber',
+  BROKEN: 'red',
+  CANCELLED: 'gray',
+};
+export const OUTCOME_TONE: Record<InteractionOutcomeInput, Tone> = {
+  PROMISE_GIVEN: 'emerald',
+  WILL_PAY: 'emerald',
+  WILL_PAY_PARTIAL: 'emerald',
+  PAID_TO_VERIFY: 'blue',
+  UNREACHABLE: 'slate',
+  WRONG_RECORD: 'gray',
+  OTHER: 'slate',
+  DISPUTES: 'red',
+  REQUESTS_RESTRUCTURE: 'amber',
+  LEGAL_MATTER: 'red',
+};
+
+// Outcome chips grouped the way an agent thinks after a call.
+export const OUTCOME_GROUPS: ReadonlyArray<{ label: string; outcomes: readonly InteractionOutcomeInput[] }> = [
+  { label: 'Ödeme niyeti', outcomes: ['PROMISE_GIVEN', 'WILL_PAY', 'WILL_PAY_PARTIAL', 'PAID_TO_VERIFY'] },
+  { label: 'Ulaşılamadı / kayıt', outcomes: ['UNREACHABLE', 'WRONG_RECORD', 'OTHER'] },
+  { label: 'Dikkat gerektiren', outcomes: ['DISPUTES', 'REQUESTS_RESTRUCTURE', 'LEGAL_MATTER'] },
+];
+
+// §8 promise evaluation, in words a manager can act on. Keep in step with
+// promise.service.ts evaluatePromises: runs nightly (00:20) for promises
+// whose date has come, sums the customer's non-cancelled collections dated
+// from the interview day to the promised day, and re-runs at once when a
+// collection is posted for that customer.
+export const PROMISE_AUTO_STATUS_TITLE = 'Söz durumları otomatik belirlenir';
+export const PROMISE_AUTO_STATUS_TEXT =
+  'Tutuldu, Kısmen Tutuldu ve Bozuldu durumları elle seçilmez. Söz tarihi geldiğinde sistem her gece (00:20) müşterinin görüşme günü ile söz günü arasındaki gerçek tahsilat kayıtlarını toplar ve durumu buna göre günceller; bu müşteriye tahsilat girildiğinde değerlendirme hemen yenilenir. Yanlış kaydedilmiş veya geri alınmış bir sözü yalnızca iptal edebilirsiniz.';
