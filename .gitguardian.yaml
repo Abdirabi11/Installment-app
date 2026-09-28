@@ -1,0 +1,4 @@
+version: 2
+paths-ignored:
+  - "packages/api/test/**"
+  - "packages/domain/test/**"
