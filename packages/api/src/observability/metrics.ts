@@ -48,6 +48,16 @@ export const jobsDeadLetteredTotal = new Counter({
   registers: [metricsRegistry],
 });
 
+// §20 webhook_delivery_failures_total: every failed delivery attempt (non-2xx,
+// network error, timeout, blocked target). The job's retries and the
+// dead-letter queue are counted separately by job_failures_total{queue="webhook"}
+// and jobs_dead_lettered_total{queue="webhook"}.
+export const webhookDeliveryFailuresTotal = new Counter({
+  name: 'webhook_delivery_failures_total',
+  help: 'Failed outbound webhook delivery attempts (§19, §20).',
+  registers: [metricsRegistry],
+});
+
 // Plain node:http, no framework: GET /metrics only. Bound inside the
 // container network and never published by docker-compose (§20: "/metrics
 // bound to the internal network only") — Prometheus scrapes worker:<port>.

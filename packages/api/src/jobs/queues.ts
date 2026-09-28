@@ -30,8 +30,26 @@ export const promiseQueue = new Queue<PromiseReevaluateJob>('promise', opts);
 export type TaskCloseResolvedJob = { fileId: string };
 export const taskQueue = new Queue<TaskCloseResolvedJob>('task', opts);
 
-export type WebhookDispatchJob = { event: string; payload: Record<string, unknown> };
-export const webhookQueue = new Queue<WebhookDispatchJob>('webhook', opts);
+// §19 — two job names on one queue (see webhooks/webhook.service.ts):
+//   dispatch  one per event: finds the active subscriptions for it and adds
+//             one `deliver` job each (jobId whd-<eventId>, so a replayed
+//             event is not dispatched twice);
+//   deliver   one per (subscription, event): the signed POST, one
+//             WebhookDelivery row per attempt. Its own retries, so a dead
+//             subscriber never delays or re-sends to a healthy one.
+// JSON-only data: BullMQ serialises it.
+export type WebhookEnvelope = {
+  id: string; // eventId — stable across retries, sent as X-Webhook-Id
+  type: string;
+  occurredAt: string;
+  requestId: string | null; // §20: one id from the browser to the subscriber
+  data: Record<string, string | number | boolean | null>;
+};
+export type WebhookDispatchJob = { envelope: WebhookEnvelope };
+export type WebhookDeliverJob = { subscriptionId: string; envelope: WebhookEnvelope };
+export type WebhookJob = WebhookDispatchJob | WebhookDeliverJob;
+export type WebhookJobName = 'dispatch' | 'deliver';
+export const webhookQueue = new Queue<WebhookJob, unknown, WebhookJobName>('webhook', opts);
 
 // §12.2's nightly sweep — one queue, three repeatable jobs (registered in
 // worker.ts), so all scheduled work shares one BullMQ scheduler rather than

@@ -17,7 +17,8 @@ import {
   type RiskRecomputeJob,
   type SweepJob,
   type TaskCloseResolvedJob,
-  type WebhookDispatchJob,
+  type WebhookJob,
+  type WebhookJobName,
 } from './jobs/queues.js';
 import { createSenders } from './comms/senders.js';
 import { attachFailureHandling } from './jobs/failures.js';
@@ -29,15 +30,15 @@ import { dispatchDueNotifications, processNotification, type NotificationDeps } 
 import { toLocalDate } from './services/localDate.util.js';
 import { evaluatePromises } from './services/promise.service.js';
 import { runNightlyReconciliation } from './services/reconciliation.service.js';
+import { createWebhookProcessor } from './webhooks/webhook.service.js';
 
 // Separate entrypoint: BullMQ processors register here, never in server.ts —
 // a slow PDF export must not block a collection posting. Sprint 6.
 //
-// riskQueue/notificationQueue/webhookQueue are documented stubs: the real
-// risk-scoring engine, the Nodemailer/Twilio senders, and webhook delivery
-// belong to later sprints per the delivery plan (Sprint 7/8). Their Workers
-// exist now so the fan-out in events/fanout.ts has somewhere to land jobs
-// without them piling up unconsumed, but processing here is log-only.
+// riskQueue and taskQueue are documented stubs: the real risk-scoring engine
+// and task closing belong to later sprints. Their Workers exist now so the
+// fan-out in events/fanout.ts has somewhere to land jobs without them piling
+// up unconsumed, but processing there is log-only.
 const riskWorker = new Worker<RiskRecomputeJob>(
   'risk',
   async (job: Job<RiskRecomputeJob>) => {
@@ -67,15 +68,23 @@ const notificationWorker = new Worker<NotificationJob>(
   { connection: bullConnection },
 );
 
-const webhookWorker = new Worker<WebhookDispatchJob>(
+// §19 — outbound webhooks: `dispatch` fans an event out to its subscribers,
+// `deliver` makes the signed POST and records the attempt (see
+// webhooks/webhook.service.ts for the retry schedule). Concurrency 5: one
+// subscriber timing out must not stall everyone else's deliveries.
+const processWebhook = createWebhookProcessor({
+  allowLocalTargets: env.WEBHOOK_ALLOW_LOCAL_TARGETS,
+  timeoutMs: env.WEBHOOK_TIMEOUT_MS,
+  now: () => new Date(),
+});
+const webhookWorker = new Worker<WebhookJob, unknown, WebhookJobName>(
   'webhook',
-  async (job: Job<WebhookDispatchJob>) => {
-    logWithContext('info', 'webhook dispatch stub — real delivery lands in a later sprint', {
-      jobId: job.id,
-      event: job.data.event,
-    });
+  async (job: Job<WebhookJob, unknown, WebhookJobName>) => {
+    const result = await processWebhook(job);
+    logWithContext('info', `webhook ${job.name} complete`, { jobId: job.id, result });
+    return result;
   },
-  { connection: bullConnection },
+  { connection: bullConnection, concurrency: 5 },
 );
 
 // Real logic (Step 4): a fresh payment can settle a customer's pending
@@ -214,7 +223,7 @@ const metricsServer = startMetricsServer(env.METRICS_PORT);
 registerSweepSchedule()
   .then(() => {
     logWithContext('info', 'worker entrypoint started — sweep schedule registered', {
-      queues: ['risk', 'notification', 'promise', 'task', 'webhook', 'sweep', 'export'],
+      queues: ['risk', 'notification', 'promise', 'task', 'webhook', 'sweep', 'report-export'],
     });
   })
   .catch((err: unknown) => {

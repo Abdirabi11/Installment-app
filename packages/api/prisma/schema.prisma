@@ -659,10 +659,17 @@ model WebhookSubscription {
   deliveries WebhookDelivery[]
 }
 
+// §19 — one row per delivery ATTEMPT, append-only: a retried delivery adds
+// a row (attempt 2, 3), it never rewrites the failed one. eventId groups the
+// attempts of one event to one subscriber and is sent as X-Webhook-Id, so a
+// subscriber can drop the duplicate an at-least-once retry may produce.
+// statusCode is null when no HTTP response arrived (refused, timeout,
+// blocked target); deliveredAt is set only on a 2xx.
 model WebhookDelivery {
   id             BigInt @id @default(autoincrement())
   subscriptionId String @db.Uuid
   subscription   WebhookSubscription @relation(fields: [subscriptionId], references: [id])
+  eventId        String
   eventType      String
   payload        Json
   attempt        Int @default(0)
@@ -671,6 +678,7 @@ model WebhookDelivery {
   deliveredAt    DateTime?
   createdAt      DateTime @default(now())
   @@index([subscriptionId, createdAt])
+  @@index([subscriptionId, eventId])
 }
 
 // INV-13. Claimed (IN_PROGRESS) before the handler runs, so the primary key

@@ -96,6 +96,19 @@ export const OPERATIONS = {
     roles: [Role.SYSTEM_ADMIN],
     requireStepUp: true,
   },
+  // §19 outbound webhooks. Listing and disabling: SYSTEM_ADMIN, no step-up —
+  // switching a feed off must be fast in an incident, and it grants nothing.
+  MANAGE_WEBHOOKS: {
+    roles: [Role.SYSTEM_ADMIN],
+  },
+  // Creating one: a subscription is a standing channel that sends collection
+  // data to a URL outside the system. That is what an intruder holding a
+  // hijacked admin session would add, so it needs a fresh TOTP step-up — the
+  // same tier as MANAGE_USER_SECURITY.
+  CREATE_WEBHOOK: {
+    roles: [Role.SYSTEM_ADMIN],
+    requireStepUp: true,
+  },
   // §13.2 has no explicit dashboard/reports row. Treated as the same viewing
   // tier as View file / View statement — reports surface the same data
   // those already expose, just aggregated.

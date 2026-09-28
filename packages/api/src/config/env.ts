@@ -49,8 +49,21 @@ const envSchema = z
     // commercial message under İYS/ETK is a legal question. Off until the
     // client has a written answer. Transactional receipts are not affected.
     AUTOMATED_DEBTOR_SMS_ENABLED: booleanFlag(false),
+
+    // ── Outbound webhooks — §19 ───────────────────────────────────────────
+    // The subscriber URL is typed in by an administrator and fetched by the
+    // worker, from inside the network: without a guard it is a way to make
+    // the server call its own database, Redis or the cloud metadata service.
+    // Default (false): https only, and every resolved address must be public.
+    // true: also plain http and private/loopback targets — for a developer's
+    // local receiver and the test suite only; refused in production.
+    WEBHOOK_ALLOW_LOCAL_TARGETS: booleanFlag(false),
+    WEBHOOK_TIMEOUT_MS: z.coerce.number().int().positive().max(30_000).default(10_000),
   })
   .superRefine((v, ctx) => {
+    if (v.NODE_ENV === 'production' && v.WEBHOOK_ALLOW_LOCAL_TARGETS) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['WEBHOOK_ALLOW_LOCAL_TARGETS'], message: 'must be false in production' });
+    }
     if (v.COMMS_MODE !== 'live') return;
     for (const key of ['SMTP_HOST', 'SMTP_FROM', 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM'] as const) {
       if (!v[key]) {

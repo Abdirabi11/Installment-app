@@ -37,6 +37,10 @@ x-api-env: &api-env
   # İYS legal gate (open question Q7): keep false until the client has a
   # written legal answer. Receipts are not affected.
   AUTOMATED_DEBTOR_SMS_ENABLED: ${AUTOMATED_DEBTOR_SMS_ENABLED:-false}
+  # §19 outbound webhooks: https-only, public addresses only. The dev/test
+  # escape hatch WEBHOOK_ALLOW_LOCAL_TARGETS is deliberately not passed
+  # through here (and is refused when NODE_ENV=production).
+  WEBHOOK_TIMEOUT_MS: ${WEBHOOK_TIMEOUT_MS:-10000}
 
 x-api-depends-on: &api-depends-on
   postgres:

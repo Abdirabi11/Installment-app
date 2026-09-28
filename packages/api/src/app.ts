@@ -22,6 +22,7 @@ import { promiseRouter } from './routes/promise.routes.js';
 import { reportRouter } from './routes/report.routes.js';
 import { statementRouter } from './routes/statement.routes.js';
 import { taskRouter } from './routes/task.routes.js';
+import { webhookRouter } from './routes/webhook.routes.js';
 
 export const createApp = (): Express => {
   const app = express();
@@ -48,6 +49,7 @@ export const createApp = (): Express => {
   app.use(dashboardRouter);
   app.use(reportRouter);
   app.use(adminRouter);
+  app.use(webhookRouter);
 
   // Further feature routers are mounted here as they land.
 

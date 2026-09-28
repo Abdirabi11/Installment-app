@@ -882,7 +882,7 @@ legal-candidate-flagger	00:25	Flag files past threshold (§26)
 risk-recompute-all	00:30	Full risk sweep (§28)
 nightly-reconciliation	02:00	See §12.3
 notification-dispatch	hourly	Due today, overdue, promise today, approval pending (§39)
-webhook-retry	every 5 min	Retry failed deliveries with backoff
+webhook-retry	every 5 min	Retry failed deliveries with backoff (deliver jobs: 3 attempts, exponential from 5 min, then DLQ — §19)
 idempotency-gc	03:00	Purge expired idempotency records
 backup-verify	weekly	Restore latest dump to scratch DB, assert row counts
 report-export	on demand	User-triggered CSV/Excel/PDF generation → MinIO → export:ready
@@ -1043,6 +1043,14 @@ See §25.2 for why this replaces Cloudinary in the requested stack.
 
 19. Webhooks
 Outbound: subscribers register a URL, an event list and receive a signing secret. Deliveries are BullMQ jobs, signed X-Signature: sha256=HMAC(secret, timestamp + body) with a timestamp header to prevent replay. Retry 3× with exponential backoff, then dead-letter with an alert. Every attempt recorded in WebhookDelivery.
+
+Implementation (Sprint 8):
+- Subscriptions (SYSTEM_ADMIN): POST /admin/webhooks {url, events} → 201 with the signing secret (whsec_…, 256-bit) exactly once; it is stored AES-256-GCM encrypted (it must be recoverable to sign with) and never listed. Creating needs a fresh TOTP step-up (CREATE_WEBHOOK) — a subscription is a standing channel sending collection data out of the system. GET /admin/webhooks lists; POST /admin/webhooks/:id/disable {reason} is permanent (create a new one to resume, which also rotates the secret). Both writes are idempotent and audited in the same transaction; the audit row carries the URL without its query string.
+- Events: CollectionPosted and CollectionCancelled only — the events actually dispatched. A subscriber that books postings must also hear about reversals. The cancellation's free-text reason is not sent.
+- Envelope: {id, type, occurredAt, requestId, data}. id is derived from the aggregate (collection-posted-<collectionId>) and sent as X-Webhook-Id; delivery is at-least-once and subscribers dedupe on it. Headers: X-Timestamp (unix seconds), X-Signature: sha256=hex(HMAC-SHA256(secret, X-Timestamp ‖ body)) — literal concatenation, no separator — X-Webhook-Event, X-Request-Id. Receivers reject timestamps more than 300 s from their clock (verifyWebhookSignature in webhooks/signature.ts is the reference check).
+- Queue `webhook`, two job names: dispatch (one per event, jobId whd-<eventId> so a replayed event is dispatched once) adds one deliver job per active subscription (jobId whs-<subscriptionId>-<eventId>), so a dead subscriber never delays or re-sends to a healthy one. deliver re-reads the subscription (a disabled one receives nothing more), signs at send time, POSTs, and appends one WebhookDelivery row per attempt: attempt, statusCode (null when no response — refused, timeout, blocked), error, deliveredAt (2xx only). Only 2xx is success; redirects are never followed.
+- Retries (§12.2 webhook-retry): deliver jobs use 3 attempts with exponential backoff from 5 minutes — retried 5 and then 10 minutes later — as BullMQ delayed jobs (shared across workers, survive restarts). The third failure is dead-lettered and alerted like every other queue (jobs/failures.ts). There is deliberately no separate cron poller: two retry mechanisms for one delivery would double-send, and a dead-lettered delivery would not stay dead. Every failed attempt increments webhook_delivery_failures_total.
+- SSRF: the URL is admin-supplied and fetched from inside the network. Production requires https, refuses IP-literal and internal-name targets (localhost, *.internal, *.local) at creation and before every attempt, and resolves the host inside the socket's own DNS lookup, refusing if any resolved address is private, loopback, link-local (cloud metadata), CGNAT, multicast or reserved (IPv4-mapped IPv6 judged as IPv4) — the checked address is the connected address, so DNS rebinding does not get through. WEBHOOK_ALLOW_LOCAL_TARGETS relaxes this for local receivers and tests only; the process refuses to start with it in production. Each attempt has a 10 s whole-exchange deadline (WEBHOOK_TIMEOUT_MS) and reads at most 1 KB of the response.
 
 Inbound (Phase 2): bank/POS payment notifications. Every inbound webhook verifies the provider signature, is rate-limited, and is idempotent by provider transaction id — a duplicate notification must never create a second collection. Inbound payments land in a PENDING_MATCH state for accounting review rather than posting automatically; auto-posting money the system did not originate is how reconciliation nightmares start.
 

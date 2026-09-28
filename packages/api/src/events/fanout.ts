@@ -1,7 +1,9 @@
-import { notificationQueue, promiseQueue, riskQueue, taskQueue, webhookQueue } from '../jobs/queues.js';
+import { notificationQueue, promiseQueue, riskQueue, taskQueue } from '../jobs/queues.js';
+import { getTraceContext } from '../middlewares/traceContext.js';
 import { emitToBranch, emitToFile } from '../realtime/emitter.js';
 import { invalidateDashboardCache } from '../services/dashboard.service.js';
 import { dedupeKeyFor } from '../services/notification.service.js';
+import { buildEnvelope, enqueueWebhookEvent } from '../webhooks/webhook.service.js';
 import { events } from './events.js';
 
 const RISK_DEBOUNCE_MS = 5_000;
@@ -29,7 +31,11 @@ export const registerFanoutHandlers = (): void => {
     await notificationQueue.add(receipt.kind, receipt, { jobId: dedupeKeyFor(receipt) });
     await promiseQueue.add('reevaluate', { customerId: e.payload.customerId });
     await taskQueue.add('close-resolved', { fileId: e.payload.fileId });
-    await webhookQueue.add('dispatch', { event: 'CollectionPosted', payload: e.payload });
+    // §19 — the event id is derived from the collection (posted once), so a
+    // replay of this event is one webhook, not two.
+    await enqueueWebhookEvent(
+      buildEnvelope(`collection-posted-${e.payload.collectionId}`, 'CollectionPosted', e.payload, new Date(), getTraceContext()?.requestId ?? null),
+    );
     // A cheap Redis SCAN+DEL, not a queued job — §11.1's "handlers enqueue a
     // job and return" is there to keep slow work (email, PDF, webhook HTTP
     // calls) off the event path; clearing a handful of cache keys is not
@@ -46,7 +52,21 @@ export const registerFanoutHandlers = (): void => {
   // side effects (risk recompute, notifications, promise re-evaluation,
   // task closing, webhook, dashboard cache) are a separate product
   // decision for cancellations, not assumed here.
-  events.on('CollectionCancelled', (e) => {
+  //
+  // The one exception is the webhook: a subscriber that receives
+  // CollectionPosted must also hear of its reversal, or it overstates cash
+  // (§19). The free-text reason is not sent outside the system.
+  events.on('CollectionCancelled', async (e) => {
     emitToFile(e.payload.fileId, 'collection:cancelled', e.payload);
+    const { collectionId, fileId, customerId } = e.payload;
+    await enqueueWebhookEvent(
+      buildEnvelope(
+        `collection-cancelled-${collectionId}`,
+        'CollectionCancelled',
+        { collectionId, fileId, customerId },
+        new Date(),
+        getTraceContext()?.requestId ?? null,
+      ),
+    );
   });
 };
