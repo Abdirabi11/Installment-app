@@ -16,6 +16,7 @@ import {
   postCollectionHandler,
   searchCollectionsHandler,
 } from '../handlers/collection.handlers.js';
+import { getCollectionDetailHandler } from '../handlers/financialReads.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
 import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
@@ -32,6 +33,17 @@ collectionRouter.get(
   rbacMiddleware('VIEW_FILE'),
   validate({ query: searchCollectionSchema }),
   searchCollectionsHandler,
+);
+
+// One collection with its allocations and correction blockers — for the
+// correction screen (financialReads.service.ts). Same viewing tier/scope.
+collectionRouter.get(
+  '/collections/:collectionId',
+  authMiddleware,
+  globalApiRateLimiter,
+  rbacMiddleware('VIEW_FILE'),
+  validate({ params: collectionIdParamSchema }),
+  getCollectionDetailHandler,
 );
 
 // Header/params validated first. The idempotency check runs on the RAW

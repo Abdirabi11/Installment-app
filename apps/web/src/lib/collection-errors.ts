@@ -21,7 +21,17 @@ export const COLLECTION_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'Taksitler bu arada değişmiş: tutarın bir kısmı artık hiçbir taksite dağıtılamıyor. Fazla ödeme için bir seçim yapın.',
   OFFSET_TARGET_INVALID: 'Mahsup edilecek dosya aynı müşteriye ait, aktif ve farklı bir dosya olmalıdır.',
   CURRENCY_MISMATCH: 'Mahsup edilecek dosya farklı bir para biriminde.',
-  NOTHING_TO_APPLY: 'Mahsup edilecek dosyada ödenecek açık taksit yok; başka bir seçenek belirleyin.',
+  // cancellation / correction (cancelCollectionCore) and advances
+  COLLECTION_ALREADY_CANCELLED: 'Bu tahsilat zaten iptal edilmiş.',
+  DOWN_PAYMENT_NOT_CANCELLABLE: 'Peşinat tahsilatı iptal edilemez veya düzeltilemez.',
+  ADVANCE_FUNDED_COLLECTION_NOT_CANCELLABLE: 'Avanstan yapılan bir uygulama bu yolla iptal edilemez veya düzeltilemez.',
+  COLLECTION_ADVANCE_IN_USE:
+    'Bu tahsilatın fazla ödemesinden oluşan avans kısmen veya tamamen kullanılmış ya da iade edilmiş; tahsilat iptal edilemez. Muhasebe ile görüşün.',
+  COLLECTION_NOT_IN_FILE: 'Tahsilat bu dosyaya ait değil.',
+  INSUFFICIENT_ADVANCE_BALANCE: 'Tutar, müşterinin kullanılabilir avans bakiyesini aşıyor. Bakiye bu arada değişmiş olabilir.',
+  ADVANCE_VOIDED: 'Bu avans, kaynağı olan tahsilat iptal edildiği için geçersiz.',
+  ADVANCE_CUSTOMER_MISMATCH: 'Avans bu dosyanın müşterisine ait değil.',
+  NOTHING_TO_APPLY: 'Seçilen dosyada ödenecek açık taksit yok; başka bir dosya veya seçenek belirleyin.',
   OUT_OF_SCOPE: 'Bu dosya (veya mahsup edilecek dosya) yetki alanınızın dışında.',
   NOT_FOUND: 'Dosya bulunamadı.',
 };

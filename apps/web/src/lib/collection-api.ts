@@ -3,6 +3,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { apiClient } from './api-client';
 import type {
   CancelCollectionResult,
+  CollectionDetail,
   CollectionDto,
   CollectionSearchParams,
   CollectionSearchResult,
@@ -48,5 +49,28 @@ export const invalidateAfterCollectionChange = async (queryClient: QueryClient, 
     queryClient.invalidateQueries({ queryKey: ['collections'] }),
     queryClient.invalidateQueries({ queryKey: ['files'] }),
     queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+    // Overpayments bank advances; cancellations void them; applications use them.
+    queryClient.invalidateQueries({ queryKey: ['customer-advances'] }),
+    queryClient.invalidateQueries({ queryKey: ['collection'] }),
   ]);
 };
+
+// One collection with its allocations and the reasons (if any) it cannot be
+// corrected — financialReads.service.ts's CollectionDetailDto.
+export const getCollectionDetail = async (collectionId: string): Promise<CollectionDetail> =>
+  (await apiClient.get<CollectionDetail>(`/collections/${collectionId}`)).data;
+
+// §17 correction: cancels the original and posts the replacement in one
+// transaction (CANCEL_COLLECTION — PERM+2FA; callers wrap it in withStepUp).
+// The Idempotency-Key also becomes the replacement's own idempotency key.
+export const correctCollection = async (
+  fileId: string,
+  collectionId: string,
+  input: PostCollectionRequest & { reason: string },
+  idempotencyKey: string,
+): Promise<CollectionDto> =>
+  (
+    await apiClient.post<CollectionDto>(`/files/${fileId}/collections/${collectionId}/correct`, input, {
+      headers: { 'Idempotency-Key': idempotencyKey },
+    })
+  ).data;

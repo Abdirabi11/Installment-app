@@ -1,6 +1,7 @@
 import { allocate, type AllocationMode, type InstallmentSnapshot, type LocalDate } from '@alacak-takip/domain';
+import { useMemo } from 'react';
 
-import { dateInputToLocalDate } from '@/lib/local-date';
+import { dateInputToLocalDate, localDateToDateInput, utcToday } from '@/lib/local-date';
 import { parseMajorAmountToMinorUnits } from '@/lib/money-input';
 import type { Plan } from '@/lib/plan-types';
 
@@ -80,3 +81,22 @@ export const buildMode = (kind: ModeKind, targetedInstallmentId: string, manual:
 // The same pure function the server runs inside the posting transaction.
 export const previewAllocation = (amount: bigint | null, rows: InstallmentRow[], mode: AllocationMode | null, today: LocalDate) =>
   amount === null || amount <= 0n || mode === null ? null : allocate(amount, toSnapshot(rows), mode, today);
+
+// "Today" as the API computes it for allocation (UTC calendar date), stable
+// across renders — it only changes when the day does.
+export const useServerToday = (): LocalDate => {
+  const key = localDateToDateInput(utcToday());
+  return useMemo(() => dateInputToLocalDate(key), [key]);
+};
+
+// A correction (§17) cancels the original first, then posts the
+// replacement against the installments as they are *after* that reversal —
+// so the preview must add the original's allocations back.
+export const withAllocationsReversed = (rows: InstallmentRow[], allocations: ReadonlyArray<{ installmentId: string; amount: string }>, today: LocalDate): InstallmentRow[] =>
+  rows.map((r) => {
+    const reversed = allocations.filter((a) => a.installmentId === r.id).reduce((s, a) => s + BigInt(a.amount), 0n);
+    if (reversed === 0n) return r;
+    const paidAmount = r.paidAmount - reversed;
+    const remaining = r.amount - paidAmount;
+    return { ...r, paidAmount, remaining, overdue: remaining > 0n && compare(r.dueDate, today) < 0 };
+  });

@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 
 import { Tabs } from '../../_components/tabs';
+import { AdvancesTab } from '../_components/advances-tab';
 import { DocumentsTab } from '../_components/documents-tab';
 import { FilesTab } from '../_components/files-tab';
 import { InteractionsTab } from '../_components/interactions-tab';
@@ -29,7 +30,7 @@ const RISK_LEVEL_STYLES: Record<RiskLevelInput, string> = {
   VERY_HIGH: 'bg-red-100 text-red-800',
 };
 
-const TAB_KEYS = ['files', 'promises', 'interactions', 'documents'] as const;
+const TAB_KEYS = ['files', 'promises', 'advances', 'interactions', 'documents'] as const;
 type TabKey = (typeof TAB_KEYS)[number];
 
 const isTabKey = (value: string | null): value is TabKey => TAB_KEYS.includes(value as TabKey);
@@ -127,6 +128,7 @@ export default function CustomerDetailPage() {
           tabs={[
             { key: 'files', label: 'Alacak Dosyaları' },
             { key: 'promises', label: 'Ödeme Sözleri' },
+            { key: 'advances', label: 'Avanslar' },
             { key: 'interactions', label: 'Görüşmeler' },
             { key: 'documents', label: 'Belgeler' },
           ]}
@@ -136,6 +138,7 @@ export default function CustomerDetailPage() {
 
         {activeTab === 'files' && <FilesTab customerId={customer.id} />}
         {activeTab === 'promises' && <PromisesTab customerId={customer.id} />}
+        {activeTab === 'advances' && <AdvancesTab customerId={customer.id} />}
         {activeTab === 'interactions' && <InteractionsTab />}
         {activeTab === 'documents' && <DocumentsTab customerId={customer.id} />}
       </div>

@@ -69,3 +69,18 @@ export type CollectionSearchParams = {
   page?: number;
   pageSize?: number;
 };
+
+export type CorrectionBlocker =
+  | 'COLLECTION_ALREADY_CANCELLED'
+  | 'DOWN_PAYMENT_NOT_CANCELLABLE'
+  | 'ADVANCE_FUNDED_COLLECTION_NOT_CANCELLABLE'
+  | 'COLLECTION_ADVANCE_IN_USE'
+  | 'NO_ACTIVE_PLAN';
+
+// Mirrors packages/api/src/services/financialReads.service.ts's CollectionDetailDto.
+export type CollectionDetail = CollectionListItem & {
+  fundedByAdvanceId: string | null;
+  allocations: Array<{ installmentId: string; amount: string }>;
+  bankedAdvance: { amount: string; usedAmount: string; voided: boolean } | null;
+  correctionBlockers: CorrectionBlocker[];
+};

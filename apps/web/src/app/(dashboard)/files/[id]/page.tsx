@@ -6,7 +6,9 @@ import { isAxiosError } from 'axios';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 
+import { ApplyAdvanceButton } from './_components/apply-advance-button';
 import { InstallmentPlanTable } from './_components/installment-plan-table';
+import { RefundButton } from './_components/refund-dialog';
 import { StatementTable } from './_components/statement-table';
 import { useStepUp } from '../../_components/step-up-dialog';
 import { getApiErrorMessage } from '@/lib/errors';
@@ -15,6 +17,8 @@ import { formatMinorUnits } from '@/lib/money-format';
 import { getActivePlan } from '@/lib/plan-api';
 import { useRealtimeFile } from '@/lib/socket';
 import { getStatement } from '@/lib/statement-api';
+import { canSeeIssueRefund } from '@/lib/permissions';
+import { useAuthStore } from '@/store/auth.store';
 
 const TYPE_LABELS: Record<ReceivableTypeInput, string> = {
   TREATMENT: 'Tedavi',
@@ -45,6 +49,7 @@ export default function FileDetailPage() {
   const params = useParams<{ id: string }>();
   const fileId = params.id;
   const { requestStepUp, dialog } = useStepUp();
+  const role = useAuthStore((st) => st.user?.role);
 
   useRealtimeFile(fileId);
 
@@ -80,8 +85,14 @@ export default function FileDetailPage() {
   }
 
   const file = fileQuery.data;
-  const lastLine = statementQuery.data?.lines[statementQuery.data.lines.length - 1];
-  const remainingBalance = lastLine ? lastLine.runningBalance : file.totalAmount;
+  // What is still owed = the unpaid part of the active plan's installments.
+  // Not the statement's last running balance: plan activation writes no DEBT
+  // ledger line, so a file's statement starts at 0 and runs negative with
+  // every payment (−150.00 after paying 150 of 600). Until the ledger
+  // records the debt, the installments are the source of truth here.
+  const remainingBalance = planQuery.data
+    ? planQuery.data.installments.reduce((sum, i) => sum + (BigInt(i.amount) - BigInt(i.paidAmount)), 0n).toString()
+    : file.totalAmount;
   const planNotFound = planQuery.isError && isAxiosError(planQuery.error) && planQuery.error.response?.status === 404;
 
   return (
@@ -96,14 +107,18 @@ export default function FileDetailPage() {
               {TYPE_LABELS[file.type]} · {file.description ?? 'Açıklama yok'}
             </p>
           </div>
-          {file.status === 'ACTIVE' && (
-            <Link
-              href={`/files/${fileId}/collections/new`}
-              className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
-            >
-              Tahsilat Al
-            </Link>
-          )}
+          <div className="flex flex-wrap gap-2">
+            {canSeeIssueRefund(role) && <RefundButton file={file} requestStepUp={requestStepUp} />}
+            <ApplyAdvanceButton file={file} />
+            {file.status === 'ACTIVE' && (
+              <Link
+                href={`/files/${fileId}/collections/new`}
+                className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+              >
+                Tahsilat Al
+              </Link>
+            )}
+          </div>
         </div>
 
         <dl className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -147,13 +162,7 @@ export default function FileDetailPage() {
           </p>
         )}
         {statementQuery.isSuccess && (
-          <StatementTable
-            lines={statementQuery.data.lines}
-            fileId={fileId}
-            customerId={file.customerId}
-            currency={file.currency}
-            requestStepUp={requestStepUp}
-          />
+          <StatementTable lines={statementQuery.data.lines} file={file} requestStepUp={requestStepUp} />
         )}
       </div>
     </div>

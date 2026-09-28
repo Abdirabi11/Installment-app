@@ -25,11 +25,11 @@ export type RefundDto = {
   method: PaymentMethodInput;
 };
 
-// Draws from the customer's available CustomerAdvance balance server-side —
-// there is no GET endpoint to check that balance ahead of time (§ nothing
-// exposes CustomerAdvance), so an amount that exceeds it surfaces as a 422
-// INSUFFICIENT_ADVANCE_BALANCE from the server, not a pre-validated client
-// check.
+// Draws from the customer's available CustomerAdvance balance (oldest
+// first) in the file's currency. The screen shows that balance from
+// GET /customers/:id/advances (advance-api.ts); the engine re-checks it under
+// its lock (422 INSUFFICIENT_ADVANCE_BALANCE). REFUND_ISSUE — PERM+2FA:
+// callers wrap this in withStepUp.
 export const issueRefund = async (input: IssueRefundRequest, idempotencyKey: string): Promise<RefundDto> => {
   const response = await apiClient.post<RefundDto>('/refunds', input, {
     headers: { 'Idempotency-Key': idempotencyKey },

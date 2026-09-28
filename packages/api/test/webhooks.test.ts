@@ -263,6 +263,8 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
+  // If setup failed part-way, there is nothing of ours to clean beyond this.
+  if (!worker) return;
   await worker.close(); // first: an active job cannot be removed
   for (const { id } of await prisma.webhookSubscription.findMany({ where: ownSubscriptions(), select: { id: true } })) {
     if (!subscriptionIds.includes(id)) subscriptionIds.push(id);

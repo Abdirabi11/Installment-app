@@ -1,8 +1,11 @@
 'use client';
 
+import { useState } from 'react';
+
 import { CancelCollectionButton } from './cancel-collection-button';
-import { IssueRefundButton } from './issue-refund-button';
-import { canSeeCancelCollection, canSeeIssueRefund } from '@/lib/permissions';
+import { CorrectCollectionDialog } from './correct-collection-dialog';
+import type { ReceivableFileItem } from '@/lib/file-types';
+import { canSeeCancelCollection } from '@/lib/permissions';
 import { formatMinorUnits } from '@/lib/money-format';
 import type { StatementEntryType, StatementLine } from '@/lib/statement-types';
 import { useAuthStore } from '@/store/auth.store';
@@ -20,13 +23,17 @@ const ENTRY_TYPE_LABELS: Record<StatementEntryType, string> = {
 
 type StatementTableProps = {
   lines: StatementLine[];
-  fileId: string;
-  customerId: string;
-  currency: string;
+  file: ReceivableFileItem;
   requestStepUp: () => Promise<void>;
 };
 
-export function StatementTable({ lines, fileId, customerId, currency, requestStepUp }: StatementTableProps) {
+// Refunds and advance applications are file-level actions now (the header
+// of the file screen), driven by the real advance balance — not by an
+// ADVANCE_IN line's original amount, which may since have been used.
+export function StatementTable({ lines, file, requestStepUp }: StatementTableProps) {
+  const fileId = file.id;
+  const currency = file.currency;
+  const [correcting, setCorrecting] = useState<string | null>(null);
   const role = useAuthStore((s) => s.user?.role);
 
   // A cancelled collection's original ledger row is never removed (INV-4)
@@ -63,7 +70,6 @@ export function StatementTable({ lines, fileId, customerId, currency, requestSte
             lines.map((line) => {
               const isCollection = line.entryType === 'COLLECTION' && line.sourceType === 'Collection';
               const isCancellable = isCollection && !cancelledCollectionIds.has(line.sourceId);
-              const isRefundable = line.entryType === 'ADVANCE_IN';
 
               return (
                 <tr key={line.id}>
@@ -75,16 +81,16 @@ export function StatementTable({ lines, fileId, customerId, currency, requestSte
                   <td className="px-4 py-2 font-medium text-slate-900">{formatMinorUnits(line.runningBalance, currency)}</td>
                   <td className="px-4 py-2 text-right">
                     {isCancellable && canSeeCancelCollection(role) && (
-                      <CancelCollectionButton collectionId={line.sourceId} fileId={fileId} requestStepUp={requestStepUp} />
-                    )}
-                    {isRefundable && canSeeIssueRefund(role) && (
-                      <IssueRefundButton
-                        customerId={customerId}
-                        fileId={fileId}
-                        currency={currency}
-                        suggestedAmount={line.credit}
-                        requestStepUp={requestStepUp}
-                      />
+                      <span className="inline-flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setCorrecting(line.sourceId)}
+                          className="text-sm font-medium text-slate-700 underline-offset-2 hover:underline"
+                        >
+                          Düzelt
+                        </button>
+                        <CancelCollectionButton collectionId={line.sourceId} fileId={fileId} requestStepUp={requestStepUp} />
+                      </span>
                     )}
                   </td>
                 </tr>
@@ -93,6 +99,7 @@ export function StatementTable({ lines, fileId, customerId, currency, requestSte
           )}
         </tbody>
       </table>
+      {correcting && <CorrectCollectionDialog collectionId={correcting} file={file} requestStepUp={requestStepUp} onClose={() => setCorrecting(null)} />}
     </div>
   );
 }

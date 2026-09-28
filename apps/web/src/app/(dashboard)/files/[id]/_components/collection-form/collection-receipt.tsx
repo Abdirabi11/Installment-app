@@ -20,11 +20,13 @@ type CollectionReceiptProps = {
   disposition: keyof typeof DISPOSITION_TEXT | null;
   fileId: string;
   onAnother: () => void;
+  anotherLabel?: string;
+  hideFileLink?: boolean;
 };
 
 // The server's own answer — receipt number and the allocation it actually
 // made (which, if the file changed in between, may differ from the preview).
-export function CollectionReceipt({ collection, rowsAtSubmit, disposition, fileId, onAnother }: CollectionReceiptProps) {
+export function CollectionReceipt({ collection, rowsAtSubmit, disposition, fileId, onAnother, anotherLabel = 'Yeni Tahsilat', hideFileLink = false }: CollectionReceiptProps) {
   const remainder = BigInt(collection.remainder);
   return (
     <div role="status" className="flex flex-col gap-4 rounded-lg border border-emerald-200 bg-white p-6 shadow-sm">
@@ -56,11 +58,13 @@ export function CollectionReceipt({ collection, rowsAtSubmit, disposition, fileI
           onClick={onAnother}
           className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
         >
-          Yeni Tahsilat
+          {anotherLabel}
         </button>
-        <Link href={`/files/${fileId}`} className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">
-          Dosyaya Dön
-        </Link>
+        {!hideFileLink && (
+          <Link href={`/files/${fileId}`} className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">
+            Dosyaya Dön
+          </Link>
+        )}
       </div>
     </div>
   );
