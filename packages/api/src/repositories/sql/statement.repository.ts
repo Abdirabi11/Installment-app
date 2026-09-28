@@ -96,7 +96,7 @@ export const getAccountStatement = async (
       description,
       debit,
       credit,
-      SUM(debit - credit) OVER (ORDER BY "entryDate" ASC, "createdAt" ASC) AS "runningBalance",
+      SUM(debit - credit) OVER (ORDER BY "entryDate" ASC, "createdAt" ASC, ("entryType" <> 'DEBT') ASC, id ASC) AS "runningBalance",
       "fileId",
       "sourceType",
       "sourceId",
@@ -104,7 +104,9 @@ export const getAccountStatement = async (
     FROM "LedgerEntry"
     WHERE "customerId" = ${customerId}::uuid
     ${fileFilter}
-    ORDER BY "entryDate" ASC, "createdAt" ASC
+    -- A file's DEBT opens its history: on an exact timestamp tie it sorts
+    -- first; id makes the order (and the running balance) deterministic.
+    ORDER BY "entryDate" ASC, "createdAt" ASC, ("entryType" <> 'DEBT') ASC, id ASC
   `;
 
   const parsed = z.array(rawStatementRowSchema).parse(rows);

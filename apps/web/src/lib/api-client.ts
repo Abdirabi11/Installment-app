@@ -1,4 +1,4 @@
-import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios';
+import axios, { isAxiosError, type AxiosError, type InternalAxiosRequestConfig } from 'axios';
 
 import { useAuthStore } from '@/store/auth.store';
 
@@ -50,10 +50,35 @@ export const restoreSession = async (): Promise<boolean> => {
   try {
     await refreshAccessToken();
     return true;
-  } catch {
+  } catch (err) {
+    // Rate-limited at page load: wait as the server asks (bounded) and try
+    // once more before giving up, rather than bouncing a signed-in user to
+    // the login page.
+    const retryAfter = rateLimitedFor(err);
+    if (retryAfter !== null) {
+      await new Promise((resolve) => setTimeout(resolve, retryAfter));
+      try {
+        await refreshAccessToken();
+        return true;
+      } catch {
+        // fall through
+      }
+    }
     useAuthStore.getState().clearSession();
     return false;
   }
+};
+
+const isSessionRejected = (err: unknown): boolean => {
+  const status = isAxiosError(err) ? err.response?.status : undefined;
+  return status === 401 || status === 403;
+};
+
+// ms to wait before retrying a 429, capped at 5 s; null if not a 429.
+const rateLimitedFor = (err: unknown): number | null => {
+  if (!isAxiosError(err) || err.response?.status !== 429) return null;
+  const header = Number(err.response.headers['retry-after']);
+  return Math.min(Number.isFinite(header) && header > 0 ? header * 1000 : 1000, 5000);
 };
 
 // Concurrent 401s (e.g. a page that fires several requests at once after
@@ -98,16 +123,24 @@ apiClient.interceptors.response.use(
 
     originalRequest._retry = true;
 
+    let newAccessToken: string;
     try {
       refreshInFlight ??= refreshAccessToken().finally(() => {
         refreshInFlight = null;
       });
-      const newAccessToken = await refreshInFlight;
-      originalRequest.headers.set('Authorization', `Bearer ${newAccessToken}`);
-      return await apiClient(originalRequest);
+      newAccessToken = await refreshInFlight;
     } catch (refreshError) {
-      useAuthStore.getState().clearSession();
+      // Only a refresh the server *rejected* means the session is over. A
+      // 429 (rate limit), a 5xx or a dropped connection says nothing about
+      // the session — signing the user out for it lost their work.
+      if (isSessionRejected(refreshError)) {
+        useAuthStore.getState().clearSession();
+      }
       return Promise.reject(refreshError);
     }
+    // Outside the try: an ordinary error from the retried request (a 422, a
+    // 409) is that request's answer, not a reason to end the session.
+    originalRequest.headers.set('Authorization', `Bearer ${newAccessToken}`);
+    return apiClient(originalRequest);
   },
 );

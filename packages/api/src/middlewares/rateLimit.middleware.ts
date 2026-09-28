@@ -21,7 +21,7 @@ const storeFor = (prefix: string): RedisStore =>
     },
   });
 
-// §6.4: "Login / refresh / 2FA — 5 per 15 min per IP + per account". Two
+// §6.4: "Login / 2FA — 5 per 15 min per IP + per account". Two
 // independent limiters stacked on the route: both must pass. IP alone is not
 // enough (NAT'd offices share one IP); account alone is not enough (an
 // attacker can spray many accounts from one IP).
@@ -31,6 +31,23 @@ export const authIpRateLimiter: RateLimitHandler = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   store: storeFor('auth-ip'),
+});
+
+// §6.4: /auth/refresh (and /auth/logout) get their own, much higher per-IP
+// ceiling. The access token lives only in memory (§6.1), so every full page
+// load or new tab spends one refresh — under the 5-per-15-min login limit a
+// sixth reload, or a branch office behind one NAT IP, got 429 and the web
+// client signed the user out. Refresh does not need the login limit's
+// strictness: it guesses no password, the refresh token is 256 bits of
+// randomness, rotated on every use, and a reused token revokes its whole
+// family. Its own Redis prefix, so refreshes never consume login attempts.
+export const REFRESH_LIMIT_PER_15_MIN = 60;
+export const refreshRateLimiter: RateLimitHandler = rateLimit({
+  windowMs: 15 * MINUTE_MS,
+  limit: REFRESH_LIMIT_PER_15_MIN,
+  standardHeaders: true,
+  legacyHeaders: false,
+  store: storeFor('auth-refresh'),
 });
 
 const emailKey = (req: Request): string => {

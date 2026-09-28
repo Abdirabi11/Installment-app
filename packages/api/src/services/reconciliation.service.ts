@@ -144,14 +144,14 @@ export const checkCollectionAllocationSum = async (): Promise<number> => {
 
 // ══════════ Check 3: the file's derived open balance (from Installment,
 // independent of the ledger) vs the ledger's own debits-minus-credits for
-// that file. The ledger currently has no DEBT entry type in use anywhere in
-// the codebase (the file's own totalAmount is the only record of the
-// original debt) — LedgerEntry only records cash-side movements. So the
-// ledger-derived balance is `totalAmount - (Σcredit - Σdebit)`, scoped to
-// entry types that actually move THIS file's balance (§5 conventions):
+// that file (§12.3). Plan activation writes the file's DEBT line (the whole
+// totalAmount), so the ledger alone says what a file owes:
+// `ΣDEBT − (Σcredit − Σreversal-debit)`, scoped to entry types that
+// actually move THIS file's balance (§5 conventions):
+//   debits  — DEBT; and a REVERSAL, but only of one of the credits below;
 //   credits — COLLECTION (the allocated share of a payment), ADVANCE_APPLIED
-//             credit legs, WRITE_OFF, DISCOUNT;
-//   debits  — a REVERSAL, but only of one of those credits.
+//             credit legs, WRITE_OFF, DISCOUNT.
+// A missing or wrong DEBT line therefore shows up here as a mismatch.
 // Customer-level entries are excluded even when they carry a fileId for
 // traceability: ADVANCE_IN (banked credit), the ADVANCE_APPLIED debit leg
 // (credit only is summed for that type), REFUND (paid out of the advance
@@ -175,6 +175,7 @@ export const checkFileLedgerBalance = async (): Promise<number> => {
     ),
     ledger_movement AS (
       SELECT le."fileId" AS "fileId",
+        SUM(le.debit) FILTER (WHERE le."entryType" = 'DEBT') AS debt,
         SUM(le.credit) FILTER (WHERE le."entryType" IN (${CREDIT_ENTRY_TYPES})) AS credit,
         SUM(le.debit) FILTER (
           WHERE le."entryType" = 'REVERSAL' AND reversed."entryType" IN (${CREDIT_ENTRY_TYPES})
@@ -187,12 +188,12 @@ export const checkFileLedgerBalance = async (): Promise<number> => {
     SELECT
       f.id AS "fileId",
       COALESCE(ib.balance, 0) AS "derivedBalance",
-      f."totalAmount" - (COALESCE(lm.credit, 0) - COALESCE(lm.debit, 0)) AS "ledgerBalance"
+      COALESCE(lm.debt, 0) - (COALESCE(lm.credit, 0) - COALESCE(lm.debit, 0)) AS "ledgerBalance"
     FROM "ReceivableFile" f
     JOIN installment_balance ib ON ib."fileId" = f.id
     LEFT JOIN ledger_movement lm ON lm."fileId" = f.id
     WHERE f.status = 'ACTIVE'
-      AND COALESCE(ib.balance, 0) <> f."totalAmount" - (COALESCE(lm.credit, 0) - COALESCE(lm.debit, 0))
+      AND COALESCE(ib.balance, 0) <> COALESCE(lm.debt, 0) - (COALESCE(lm.credit, 0) - COALESCE(lm.debit, 0))
   `);
 
   for (const row of rows) {

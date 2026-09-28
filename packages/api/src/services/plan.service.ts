@@ -259,6 +259,29 @@ export const activatePlan = async (
       );
     }
 
+    // §5 ledger: the debt itself. One DEBT debit for the file's whole
+    // totalAmount, written as the file goes DRAFT -> ACTIVE (which happens
+    // once — the transition above refuses any other starting state), in this
+    // transaction, before the down payment's credit so the statement opens on
+    // the debt. Without it a file's statement started at 0 and ran negative
+    // with every payment, and the ledger could not say what a file owes on
+    // its own (§12.3 "ledger debits minus credits equals derived open
+    // balance" — reconciliation's FILE_LEDGER_BALANCE now reads this line).
+    await tx.ledgerEntry.create({
+      data: {
+        customerId: file.customerId,
+        fileId,
+        entryDate: now,
+        entryType: 'DEBT',
+        debit: minorUnitsToDecimal(totalAmount),
+        currency: file.currency,
+        description: `Debt: ${file.fileNo}`,
+        sourceType: 'ReceivableFile',
+        sourceId: fileId,
+        createdAt: now, // the activation instant — at or before anything else this transaction books
+      },
+    });
+
     let downPaymentCollectionId: string | null = null;
     if (downPayment > 0n) {
       if (!input.downPaymentMethod) {

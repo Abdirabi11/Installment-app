@@ -11,6 +11,7 @@ import {
   readAllocations,
   readInstallments,
   readLedger,
+  cashMovements,
   setupHarness,
   type ActiveFile,
   type Harness,
@@ -59,7 +60,8 @@ const standardFile = (): Promise<ActiveFile> =>
 
 const nothingWritten = async (fileId: string): Promise<void> => {
   expect(await h.prisma.collection.count({ where: { fileId } })).toBe(0);
-  expect(await readLedger(h, { fileId })).toEqual([]);
+  // Only what activation booked (the DEBT line) — the refused posting added nothing.
+  expect((await readLedger(h, { fileId })).map((e) => e.entryType)).toEqual(['DEBT']);
 };
 
 describe('TARGETED allocation', () => {
@@ -180,7 +182,7 @@ describe('overpayment (INV-7)', () => {
     // 1100.00 of cash arrived. The ledger must say so exactly once: what
     // settled the file, plus what was banked as an advance — not the full
     // amount *and* the advance on top.
-    const ledger = await readLedger(h, { customerId: h.customer.id, fileId: file.fileId });
+    const ledger = cashMovements(await readLedger(h, { customerId: h.customer.id, fileId: file.fileId }));
     const credited = ledger.reduce((s, e) => s + BigInt(e.credit) - BigInt(e.debit), 0n);
     expect(credited).toBe(110000n);
     await expectBooksBalance(h);
@@ -225,7 +227,7 @@ describe('overpayment (INV-7)', () => {
     // The target's installment actually received the 100.00 …
     expect((await readInstallments(h, target.planId)).map((i) => [i.paidAmount, i.status])).toEqual([['10000', 'PARTIAL']]);
     // … and the target's ledger shows the credit.
-    const targetCredits = (await readLedger(h, { fileId: target.fileId })).reduce((s, e) => s + BigInt(e.credit) - BigInt(e.debit), 0n);
+    const targetCredits = cashMovements(await readLedger(h, { fileId: target.fileId })).reduce((s, e) => s + BigInt(e.credit) - BigInt(e.debit), 0n);
     expect(targetCredits).toBe(10000n);
     await expectBooksBalance(h);
   });
@@ -326,7 +328,10 @@ describe('applying an advance to another file', () => {
 
     expect((await readInstallments(h, target.planId)).map((i) => [i.paidAmount, i.status])).toEqual([['10000', 'PARTIAL']]);
     expect((await readAdvances(h)).find((a) => a.id === advance.id)?.usedAmount).toBe('10000');
-    expect((await readLedger(h, { fileId: target.fileId })).map((e) => [e.entryType, e.credit])).toEqual([['ADVANCE_APPLIED', '10000']]);
+    expect((await readLedger(h, { fileId: target.fileId })).map((e) => [e.entryType, e.debit, e.credit])).toEqual([
+      ['DEBT', '50000', '0'],
+      ['ADVANCE_APPLIED', '0', '10000'],
+    ]);
     await expectBooksBalance(h);
   });
 });
@@ -390,7 +395,7 @@ describe('ledger model (D1–D6 regression tests)', () => {
 
     // Each reversal mirrors what it reverses: the 1000.00 COLLECTION and the
     // 100.00 ADVANCE_IN — net zero for a payment that never happened.
-    const ledger = await readLedger(h, { customerId: h.customer.id });
+    const ledger = cashMovements(await readLedger(h, { customerId: h.customer.id }));
     expect(ledger.reduce((s, e) => s + BigInt(e.credit) - BigInt(e.debit), 0n)).toBe(0n);
     const refund = await h.call(h.accounting, 'POST', '/refunds', {
       customerId: h.customer.id,

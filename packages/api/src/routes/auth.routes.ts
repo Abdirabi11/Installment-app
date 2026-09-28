@@ -29,12 +29,13 @@ import {
   authChallengeRateLimiter,
   authIpRateLimiter,
   authUserRateLimiter,
+  refreshRateLimiter,
 } from '../middlewares/rateLimit.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
 
 export const authRouter: RouterType = Router();
 
-// §6.4: "Login / refresh / 2FA — 5 per 15 min per IP + per account". Both
+// §6.4: "Login / 2FA — 5 per 15 min per IP + per account". Both
 // limiters must pass; login/totp key on the challenge, not an email, so it
 // relies on the IP limiter plus the account limiter already consumed at
 // /auth/login.
@@ -58,8 +59,11 @@ authRouter.post(
   validate({ body: loginEnrollVerifySchema }),
   loginEnrollVerify,
 );
-authRouter.post('/auth/refresh', authIpRateLimiter, refresh);
-authRouter.post('/auth/logout', authIpRateLimiter, logout);
+// Refresh and logout: their own higher limit (see refreshRateLimiter) — a
+// page reload must not sign the user out, and a rate-limited logout would
+// leave the session alive server-side.
+authRouter.post('/auth/refresh', refreshRateLimiter, refresh);
+authRouter.post('/auth/logout', refreshRateLimiter, logout);
 authRouter.post(
   '/auth/step-up',
   authIpRateLimiter,

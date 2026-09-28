@@ -182,6 +182,7 @@ describe('correcting a collection (§17: cancel + post-new, one transaction)', (
     ]);
     const ledger = await readLedger(h, { fileId: file.fileId });
     expect(ledger.map((e) => [e.entryType, e.debit, e.credit])).toEqual([
+      ['DEBT', '90000', '0'],
       ['COLLECTION', '0', '30000'],
       ['REVERSAL', '30000', '0'],
       ['COLLECTION', '0', '20000'],

@@ -286,6 +286,13 @@ export const readLedger = async (h: Harness, where: { fileId?: string; customerI
     reversesId: e.reversesId,
   }));
 
+// Plan activation books the file's DEBT (a debit for the whole totalAmount,
+// §5). Assertions about *cash* — "the ledger says 1100.00 arrived",
+// "cancelling nets to zero" — are about movements after that; this drops the
+// DEBT recognition line so they read as intended. Anything about activation
+// itself asserts the DEBT line explicitly instead.
+export const cashMovements = <T extends { entryType: string }>(ledger: T[]): T[] => ledger.filter((e) => e.entryType !== 'DEBT');
+
 export const readAllocations = async (h: Harness, collectionId: string) =>
   (await h.prisma.collectionAllocation.findMany({ where: { collectionId }, orderBy: { amount: 'desc' } })).map((a) => ({
     installmentId: a.installmentId,

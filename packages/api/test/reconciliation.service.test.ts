@@ -185,10 +185,27 @@ describe('reconciliation.service — checkCollectionAllocationSum', () => {
   });
 });
 
+// What plan activation books for a file (§5): its DEBT, the whole total.
+const bookDebt = (file: { id: string; totalAmount: { toString(): string } }) =>
+  prisma.ledgerEntry.create({
+    data: {
+      customerId: customer.id,
+      fileId: file.id,
+      entryDate: new Date(),
+      entryType: 'DEBT',
+      debit: file.totalAmount.toString(),
+      currency: 'TRY',
+      description: `${FIXTURE_TAG} debt`,
+      sourceType: 'ReceivableFile',
+      sourceId: file.id,
+    },
+  });
+
 describe('reconciliation.service — checkFileLedgerBalance', () => {
   it('flags a file whose ledger movement disagrees with its installment-derived balance', async () => {
     const file = await createFile('1000.00');
     const plan = await createActivePlan(file.id);
+    await bookDebt(file);
     const installment = await prisma.installment.create({
       data: { planId: plan.id, seq: 1, dueDate: new Date(), amount: '1000.00', paidAmount: '0.00', status: 'PENDING' },
     });
@@ -224,9 +241,10 @@ describe('reconciliation.service — checkFileLedgerBalance', () => {
     await prisma.receivableFile.delete({ where: { id: file.id } });
   });
 
-  it('does not flag a file with no ledger activity and no payments', async () => {
+  it('does not flag a file whose ledger holds just its DEBT and no payments', async () => {
     const file = await createFile('750.00');
     const plan = await createActivePlan(file.id);
+    await bookDebt(file);
     const installment = await prisma.installment.create({
       data: { planId: plan.id, seq: 1, dueDate: new Date(), amount: '750.00', paidAmount: '0.00', status: 'PENDING' },
     });
@@ -235,6 +253,28 @@ describe('reconciliation.service — checkFileLedgerBalance', () => {
     const finding = await prisma.reconciliationFinding.findFirst({ where: { checkName: 'FILE_LEDGER_BALANCE', entityId: file.id } });
     expect(finding).toBeNull();
 
+    await prisma.ledgerEntry.deleteMany({ where: { fileId: file.id } });
+    await prisma.installment.delete({ where: { id: installment.id } });
+    await prisma.installmentPlan.delete({ where: { id: plan.id } });
+    await prisma.receivableFile.delete({ where: { id: file.id } });
+  });
+});
+
+describe('reconciliation.service — checkFileLedgerBalance: the DEBT line itself', () => {
+  // The ledger alone must say what a file owes (§12.3). An ACTIVE file with
+  // no DEBT line — activated before the fix and never backfilled — cannot.
+  it('flags an ACTIVE file whose ledger has no DEBT line', async () => {
+    const file = await createFile('300.00');
+    const plan = await createActivePlan(file.id);
+    const installment = await prisma.installment.create({
+      data: { planId: plan.id, seq: 1, dueDate: new Date(), amount: '300.00', paidAmount: '0.00', status: 'PENDING' },
+    });
+
+    await reconciliation.checkFileLedgerBalance();
+    const finding = await prisma.reconciliationFinding.findFirst({ where: { checkName: 'FILE_LEDGER_BALANCE', entityId: file.id } });
+    expect(finding).toMatchObject({ expected: '30000', actual: '0' });
+
+    await prisma.reconciliationFinding.deleteMany({ where: { entityId: file.id } });
     await prisma.installment.delete({ where: { id: installment.id } });
     await prisma.installmentPlan.delete({ where: { id: plan.id } });
     await prisma.receivableFile.delete({ where: { id: file.id } });

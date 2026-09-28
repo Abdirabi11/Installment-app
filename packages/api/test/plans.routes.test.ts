@@ -228,8 +228,10 @@ describe('activation — down payment and bookkeeping', () => {
     expect(dp?.receiptNo).toBeTruthy();
     expect(await h.prisma.collectionAllocation.count({ where: { collectionId: dp?.id ?? '' } })).toBe(0);
 
+    // The debt first (the whole totalAmount), then the down payment's credit.
     const ledger = await readLedger(h, { fileId: file.fileId });
     expect(ledger).toEqual([
+      expect.objectContaining({ entryType: 'DEBT', debit: '100000', credit: '0', sourceType: 'ReceivableFile', sourceId: file.fileId }),
       expect.objectContaining({ entryType: 'COLLECTION', credit: '20000', debit: '0', sourceType: 'Collection', sourceId: dp?.id }),
     ]);
 
@@ -244,10 +246,12 @@ describe('activation — down payment and bookkeeping', () => {
     await expectBooksBalance(h);
   });
 
-  it('activation without a down payment writes no collection and no ledger entry', async () => {
+  it('activation without a down payment writes no collection — only the DEBT line for the whole file', async () => {
     const file = await createActiveFile(h, '60000', { planType: 'EQUAL', count: 3, intervalType: 'MONTHLY', firstDueDate: day(30) });
     expect(await h.prisma.collection.count({ where: { fileId: file.fileId } })).toBe(0);
-    expect(await readLedger(h, { fileId: file.fileId })).toEqual([]);
+    expect(await readLedger(h, { fileId: file.fileId })).toEqual([
+      expect.objectContaining({ entryType: 'DEBT', debit: '60000', credit: '0', sourceType: 'ReceivableFile', sourceId: file.fileId }),
+    ]);
     await expectBooksBalance(h);
   });
 });
@@ -303,7 +307,8 @@ describe('activation — only once', () => {
     ]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 422]);
     expect(await h.prisma.collection.count({ where: { fileId, isDownPayment: true } })).toBe(1);
-    expect(await readLedger(h, { fileId })).toHaveLength(1);
+    // One activation's bookkeeping, not two: one DEBT, one down-payment credit.
+    expect((await readLedger(h, { fileId })).map((e) => e.entryType)).toEqual(['DEBT', 'COLLECTION']);
     expect(await h.prisma.auditLog.count({ where: { action: 'plan.activate', entityId: planId } })).toBe(1);
     await expectBooksBalance(h);
   });
