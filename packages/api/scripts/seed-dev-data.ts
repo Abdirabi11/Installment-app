@@ -1,6 +1,10 @@
 // Development data seeder — a realistic, time-travelled book of business so
 // the dashboard, aging report, statements and CRM timelines have something
-// to show.
+// to show: the client's six branches (Avcılar, İstwest, Agora, Beylikdüzü,
+// Ataşehir, Beykent), each with a branch manager and two agents, ~45
+// patients and corporate clients on dental treatment plans, and a payment
+// history that differs per branch so the executive branch comparison has a
+// real spread.
 //
 //   pnpm --filter @alacak-takip/api run seed:dev        (reads packages/api/.env)
 //
@@ -181,6 +185,8 @@ const wipe = async (): Promise<void> => {
 };
 
 // ══════════ Organisation ══════════
+// The client's six branches (all İstanbul), each with a branch manager and
+// two collection agents.
 type Actor = { id: string; name: string; auth: AuthContext };
 const actor = (id: string, name: string, role: Role, branchId: string | null): Actor => ({
   id,
@@ -188,9 +194,56 @@ const actor = (id: string, name: string, role: Role, branchId: string | null): A
   auth: { userId: id, role, branchId, sessionId: randomUUID() },
 });
 
-const seedOrganisation = async () => {
-  const ist = await prisma.branch.create({ data: { code: `${BRANCH_PREFIX}IST`, name: 'İstanbul Kadıköy Şubesi' } });
-  const ank = await prisma.branch.create({ data: { code: `${BRANCH_PREFIX}ANK`, name: 'Ankara Çankaya Şubesi' } });
+const BRANCHES = [
+  { key: 'avc', code: `${BRANCH_PREFIX}AVC`, name: 'Avcılar Şubesi', district: 'Avcılar' },
+  { key: 'isw', code: `${BRANCH_PREFIX}ISW`, name: 'İstwest Şubesi', district: 'Bahçelievler' },
+  { key: 'agr', code: `${BRANCH_PREFIX}AGR`, name: 'Agora Şubesi', district: 'Esenyurt' },
+  { key: 'byl', code: `${BRANCH_PREFIX}BYL`, name: 'Beylikdüzü Şubesi', district: 'Beylikdüzü' },
+  { key: 'ats', code: `${BRANCH_PREFIX}ATS`, name: 'Ataşehir Şubesi', district: 'Ataşehir' },
+  { key: 'byk', code: `${BRANCH_PREFIX}BYK`, name: 'Beykent Şubesi', district: 'Büyükçekmece' },
+] as const;
+type BranchKey = (typeof BRANCHES)[number]['key'];
+
+const MANAGERS: ReadonlyArray<{ branch: BranchKey; login: string; name: string }> = [
+  { branch: 'avc', login: 'hakan.celik', name: 'Hakan Çelik' },
+  { branch: 'isw', login: 'derya.yildirim', name: 'Derya Yıldırım' },
+  { branch: 'agr', login: 'serkan.ozdemir', name: 'Serkan Özdemir' },
+  { branch: 'byl', login: 'gulsen.aktas', name: 'Gülşen Aktaş' },
+  { branch: 'ats', login: 'murat.kaplan', name: 'Murat Kaplan' },
+  { branch: 'byk', login: 'nazli.erdem', name: 'Nazlı Erdem' },
+];
+const MANAGER_PERMISSIONS: Permission[] = ['COLLECTION_CANCEL', 'DUE_DATE_CHANGE', 'FILE_CLOSE'];
+
+const AGENTS = [
+  { key: 'ayse', branch: 'avc', login: 'ayse.yilmaz', name: 'Ayşe Yılmaz' },
+  { key: 'mehmet', branch: 'avc', login: 'mehmet.demir', name: 'Mehmet Demir' },
+  { key: 'zeynep', branch: 'isw', login: 'zeynep.arslan', name: 'Zeynep Arslan' },
+  { key: 'can', branch: 'isw', login: 'can.polat', name: 'Can Polat' },
+  { key: 'esra', branch: 'agr', login: 'esra.gunes', name: 'Esra Güneş' },
+  { key: 'emre', branch: 'agr', login: 'emre.kurt', name: 'Emre Kurt' },
+  { key: 'merve', branch: 'byl', login: 'merve.tas', name: 'Merve Taş' },
+  { key: 'onur', branch: 'byl', login: 'onur.aksu', name: 'Onur Aksu' },
+  { key: 'burcu', branch: 'ats', login: 'burcu.yavuz', name: 'Burcu Yavuz' },
+  { key: 'kerem', branch: 'ats', login: 'kerem.ozkan', name: 'Kerem Özkan' },
+  { key: 'seda', branch: 'byk', login: 'seda.korkmaz', name: 'Seda Korkmaz' },
+  { key: 'tolga', branch: 'byk', login: 'tolga.bulut', name: 'Tolga Bulut' },
+] as const satisfies ReadonlyArray<{ key: string; branch: BranchKey; login: string; name: string }>;
+type AgentKey = (typeof AGENTS)[number]['key'];
+
+type Org = {
+  branches: Record<BranchKey, { id: string; name: string; district: string }>;
+  managers: Record<BranchKey, Actor>;
+  agents: Record<AgentKey, Actor>;
+  elif: Actor;
+  owner: Actor;
+};
+
+const seedOrganisation = async (): Promise<Org> => {
+  const branches = {} as Org['branches'];
+  for (const b of BRANCHES) {
+    const row = await prisma.branch.create({ data: { code: b.code, name: b.name } });
+    branches[b.key] = { id: row.id, name: row.name, district: b.district };
+  }
   const passwordHash = await hashPassword(PASSWORD);
   const grantor = (await prisma.user.findFirst({ where: { role: 'SYSTEM_ADMIN' }, select: { id: true } }))?.id;
 
@@ -227,18 +280,25 @@ const seedOrganisation = async () => {
     });
     return actor(id, fullName, role, branchId);
   };
-  const ayse = await mk('ayse.yilmaz', 'Ayşe Yılmaz', 'COLLECTION_AGENT', ist.id);
-  const mehmet = await mk('mehmet.demir', 'Mehmet Demir', 'COLLECTION_AGENT', ist.id);
-  const zeynep = await mk('zeynep.arslan', 'Zeynep Arslan', 'COLLECTION_AGENT', ank.id);
-  const hakan = await mk('hakan.celik', 'Hakan Çelik', 'BRANCH_MANAGER', ist.id, ['COLLECTION_CANCEL', 'DUE_DATE_CHANGE', 'FILE_CLOSE']);
+
+  const managers = {} as Org['managers'];
+  for (const m of MANAGERS) managers[m.branch] = await mk(m.login, m.name, 'BRANCH_MANAGER', branches[m.branch].id, MANAGER_PERMISSIONS);
+  const agents = {} as Org['agents'];
+  for (const a of AGENTS) agents[a.key] = await mk(a.login, a.name, 'COLLECTION_AGENT', branches[a.branch].id);
   const elif = await mk(ACCOUNTING_EMAIL, 'Elif Şahin', 'ACCOUNTING', null, ['REFUND_ISSUE', 'COLLECTION_CANCEL']);
   for (const staff of ACCOUNTING_STAFF) await mk(staff.email, staff.fullName, 'ACCOUNTING', null);
   const owner = await mk(OWNER_EMAIL, 'Kemal Öztürk', 'GENERAL_MANAGER', null, OWNER_PERMISSIONS);
-  console.log(`• 2 branches, 3 agents, 1 branch manager, ${1 + ACCOUNTING_STAFF.length} accounting users, 1 owner (general manager)`);
-  return { ist, ank, ayse, mehmet, zeynep, hakan, elif, owner };
+  console.log(
+    `• ${BRANCHES.length} branches, ${MANAGERS.length} branch managers, ${AGENTS.length} agents, ${1 + ACCOUNTING_STAFF.length} accounting users, 1 owner (general manager)`,
+  );
+  return { branches, managers, agents, elif, owner };
 };
 
 // ══════════ Customers ══════════
+// Patients and corporate clients. The first fourteen carry the hand-written
+// scenarios (targeted payment, manual split, overpayment + refund, advance
+// applied, cancelled payment, weekly plan, …); generated patients below fill
+// every branch out with its own payment-behaviour mix.
 type CustomerSpec = {
   no: string;
   type: 'INDIVIDUAL' | 'COMPANY';
@@ -246,27 +306,27 @@ type CustomerSpec = {
   phone: string;
   email?: string;
   address: string;
-  branch: 'ist' | 'ank';
-  agent: 'ayse' | 'mehmet' | 'zeynep';
+  branch: BranchKey;
+  agent: AgentKey;
   consent: boolean;
   sinceDays: number; // customer since
 };
 
-const CUSTOMERS: readonly CustomerSpec[] = [
-  { no: 'DEV-C001', type: 'INDIVIDUAL', name: 'Ahmet Kaya', phone: '05321234501', email: 'ahmet.kaya@example.com', address: 'Caferağa Mah. Moda Cad. No:12 D:4, Kadıköy/İstanbul', branch: 'ist', agent: 'ayse', consent: true, sinceDays: 200 },
-  { no: 'DEV-C002', type: 'INDIVIDUAL', name: 'Fatma Öztürk', phone: '05331234502', address: 'Fenerbahçe Mah. Bağdat Cad. No:210, Kadıköy/İstanbul', branch: 'ist', agent: 'ayse', consent: true, sinceDays: 190 },
-  { no: 'DEV-C003', type: 'COMPANY', name: 'Anadolu Yapı Malzemeleri Ltd. Şti.', phone: '02164441003', email: 'muhasebe@anadoluyapi.example.com', address: 'Kozyatağı Mah. Değirmen Sok. No:18, Kadıköy/İstanbul', branch: 'ist', agent: 'ayse', consent: true, sinceDays: 170 },
-  { no: 'DEV-C004', type: 'INDIVIDUAL', name: 'Mustafa Aydın', phone: '05441234504', address: 'Osmanağa Mah. Söğütlüçeşme Cad. No:44, Kadıköy/İstanbul', branch: 'ist', agent: 'mehmet', consent: false, sinceDays: 185 },
-  { no: 'DEV-C005', type: 'INDIVIDUAL', name: 'Emine Çelik', phone: '05051234505', email: 'emine.celik@example.com', address: 'Göztepe Mah. Tütüncü Mehmet Efendi Cad. No:7, Kadıköy/İstanbul', branch: 'ist', agent: 'mehmet', consent: true, sinceDays: 140 },
-  { no: 'DEV-C006', type: 'COMPANY', name: 'Boğaziçi Diş Kliniği A.Ş.', phone: '02165551006', email: 'finans@bogazicidis.example.com', address: 'Acıbadem Mah. Çeçen Sok. No:25, Üsküdar/İstanbul', branch: 'ist', agent: 'mehmet', consent: true, sinceDays: 120 },
-  { no: 'DEV-C007', type: 'INDIVIDUAL', name: 'Hüseyin Şahin', phone: '05361234507', address: 'Rasimpaşa Mah. Rıhtım Cad. No:3, Kadıköy/İstanbul', branch: 'ist', agent: 'ayse', consent: true, sinceDays: 95 },
-  { no: 'DEV-C008', type: 'INDIVIDUAL', name: 'Hatice Arslan', phone: '05421234508', email: 'hatice.arslan@example.com', address: 'Suadiye Mah. Plaj Yolu Sok. No:16, Kadıköy/İstanbul', branch: 'ist', agent: 'mehmet', consent: true, sinceDays: 60 },
-  { no: 'DEV-C009', type: 'INDIVIDUAL', name: 'İbrahim Doğan', phone: '05301234509', address: 'Kızılay Mah. Atatürk Blv. No:101, Çankaya/Ankara', branch: 'ank', agent: 'zeynep', consent: true, sinceDays: 200 },
-  { no: 'DEV-C010', type: 'COMPANY', name: 'Başkent Mobilya San. ve Tic. A.Ş.', phone: '03124441010', email: 'cari@baskentmobilya.example.com', address: 'Ostim OSB Mah. 1203. Cad. No:5, Yenimahalle/Ankara', branch: 'ank', agent: 'zeynep', consent: true, sinceDays: 180 },
-  { no: 'DEV-C011', type: 'INDIVIDUAL', name: 'Zehra Kılıç', phone: '05551234511', email: 'zehra.kilic@example.com', address: 'Bahçelievler Mah. 7. Cad. No:22, Çankaya/Ankara', branch: 'ank', agent: 'zeynep', consent: false, sinceDays: 150 },
-  { no: 'DEV-C012', type: 'INDIVIDUAL', name: 'Osman Yıldız', phone: '05061234512', address: 'Ayrancı Mah. Güvenlik Cad. No:66, Çankaya/Ankara', branch: 'ank', agent: 'zeynep', consent: true, sinceDays: 110 },
-  { no: 'DEV-C013', type: 'COMPANY', name: 'Ege Tekstil Dış Ticaret Ltd. Şti.', phone: '02324441013', email: 'odeme@egetekstil.example.com', address: 'Alsancak Mah. Kıbrıs Şehitleri Cad. No:140, Konak/İzmir', branch: 'ank', agent: 'zeynep', consent: true, sinceDays: 70 },
-  { no: 'DEV-C014', type: 'INDIVIDUAL', name: 'Elif Aksoy', phone: '05391234514', address: 'Moda Mah. Şair Nefi Sok. No:9, Kadıköy/İstanbul', branch: 'ist', agent: 'ayse', consent: true, sinceDays: 12 },
+const SCENARIO_CUSTOMERS: readonly CustomerSpec[] = [
+  { no: 'DEV-C001', type: 'INDIVIDUAL', name: 'Ahmet Kaya', phone: '05321234501', email: 'ahmet.kaya@example.com', address: 'Cumhuriyet Mah. Doğan Araslı Blv. No:112 D:4, Esenyurt/İstanbul', branch: 'agr', agent: 'esra', consent: true, sinceDays: 200 },
+  { no: 'DEV-C002', type: 'INDIVIDUAL', name: 'Fatma Öztürk', phone: '05331234502', address: 'Yenibosna Merkez Mah. Çınar Sok. No:21, Bahçelievler/İstanbul', branch: 'isw', agent: 'zeynep', consent: true, sinceDays: 190 },
+  { no: 'DEV-C003', type: 'COMPANY', name: 'Anadolu Yapı Malzemeleri Ltd. Şti.', phone: '02124441003', email: 'muhasebe@anadoluyapi.example.com', address: 'Kocasinan Merkez Mah. Hilal Sok. No:18, Bahçelievler/İstanbul', branch: 'isw', agent: 'can', consent: true, sinceDays: 170 },
+  { no: 'DEV-C004', type: 'INDIVIDUAL', name: 'Mustafa Aydın', phone: '05441234504', address: 'Atatürk Mah. Ataşehir Blv. No:44, Ataşehir/İstanbul', branch: 'ats', agent: 'burcu', consent: false, sinceDays: 185 },
+  { no: 'DEV-C005', type: 'INDIVIDUAL', name: 'Emine Çelik', phone: '05051234505', email: 'emine.celik@example.com', address: 'Barbaros Mah. Mor Sümbül Sok. No:7, Ataşehir/İstanbul', branch: 'ats', agent: 'kerem', consent: true, sinceDays: 140 },
+  { no: 'DEV-C006', type: 'COMPANY', name: 'Marmara Lojistik A.Ş.', phone: '02125551006', email: 'finans@marmaralojistik.example.com', address: 'Adnan Kahveci Mah. Yavuz Sultan Selim Cad. No:25, Beylikdüzü/İstanbul', branch: 'byl', agent: 'merve', consent: true, sinceDays: 120 },
+  { no: 'DEV-C007', type: 'INDIVIDUAL', name: 'Hüseyin Şahin', phone: '05361234507', address: 'Cihangir Mah. Petunya Sok. No:3, Avcılar/İstanbul', branch: 'avc', agent: 'ayse', consent: true, sinceDays: 95 },
+  { no: 'DEV-C008', type: 'INDIVIDUAL', name: 'Hatice Arslan', phone: '05421234508', email: 'hatice.arslan@example.com', address: 'Denizköşkler Mah. Gümüşpala Cad. No:16, Avcılar/İstanbul', branch: 'avc', agent: 'mehmet', consent: true, sinceDays: 60 },
+  { no: 'DEV-C009', type: 'INDIVIDUAL', name: 'İbrahim Doğan', phone: '05301234509', address: 'Barış Mah. Şehit Er Cad. No:101, Beylikdüzü/İstanbul', branch: 'byl', agent: 'onur', consent: true, sinceDays: 200 },
+  { no: 'DEV-C010', type: 'COMPANY', name: 'Başkent Mobilya San. ve Tic. A.Ş.', phone: '02164441010', email: 'cari@baskentmobilya.example.com', address: 'İçerenköy Mah. Karaman Çiftliği Yolu No:5, Ataşehir/İstanbul', branch: 'ats', agent: 'burcu', consent: true, sinceDays: 180 },
+  { no: 'DEV-C011', type: 'INDIVIDUAL', name: 'Zehra Kılıç', phone: '05551234511', email: 'zehra.kilic@example.com', address: 'Cumhuriyet Mah. Beykent Blv. No:22, Büyükçekmece/İstanbul', branch: 'byk', agent: 'seda', consent: false, sinceDays: 150 },
+  { no: 'DEV-C012', type: 'INDIVIDUAL', name: 'Osman Yıldız', phone: '05061234512', address: 'Kavaklı Mah. Hürriyet Cad. No:66, Beylikdüzü/İstanbul', branch: 'byl', agent: 'onur', consent: true, sinceDays: 110 },
+  { no: 'DEV-C013', type: 'COMPANY', name: 'Ege Tekstil Dış Ticaret Ltd. Şti.', phone: '02124441013', email: 'odeme@egetekstil.example.com', address: 'Kıraç Mah. Fatih Cad. No:140, Esenyurt/İstanbul', branch: 'agr', agent: 'emre', consent: true, sinceDays: 70 },
+  { no: 'DEV-C014', type: 'INDIVIDUAL', name: 'Elif Aksoy', phone: '05391234514', address: 'Dizdariye Mah. Mimar Sinan Cad. No:9, Büyükçekmece/İstanbul', branch: 'byk', agent: 'tolga', consent: true, sinceDays: 12 },
 ];
 
 // ══════════ Files, plans and history ══════════
@@ -294,9 +354,9 @@ const onTime = (inst: ReadonlyArray<{ seq: number; due: number; amount: bigint }
 // Paid the first n, then stopped.
 const stoppedAfter = (n: number) => (inst: ReadonlyArray<{ seq: number; due: number; amount: bigint }>): Payment[] => onTime(inst).slice(0, n);
 
-const FILES: readonly FileSpec[] = [
+const SCENARIO_FILES: readonly FileSpec[] = [
   // ── Six months in, stopped paying after two: 3–4 months overdue (90+ bucket) ──
-  { customer: 'DEV-C001', description: 'Buzdolabı + Çamaşır Makinesi', type: 'PRODUCT', total: TL(36_000), openedDay: -182, plan: { count: 12, firstDue: -165 }, payments: stoppedAfter(2) },
+  { customer: 'DEV-C001', description: 'İmplant tedavisi (4 adet)', type: 'TREATMENT', total: TL(36_000), openedDay: -182, plan: { count: 12, firstDue: -165 }, payments: stoppedAfter(2) },
   // ── Paid late every month, then only half: PARTIAL_OVERDUE ──
   {
     customer: 'DEV-C002', description: 'Ortodonti Tedavisi', type: 'TREATMENT', total: TL(24_000), openedDay: -175, plan: { count: 8, firstDue: -160 },
@@ -306,9 +366,9 @@ const FILES: readonly FileSpec[] = [
     ],
   },
   // ── Company, large file, never paid a single installment: everything overdue ──
-  { customer: 'DEV-C003', description: 'İnşaat malzemesi cari hesap', type: 'CURRENT_ACCOUNT', total: TL(185_000), downPayment: TL(25_000), openedDay: -150, plan: { count: 10, firstDue: -120 }, payments: () => [] },
+  { customer: 'DEV-C003', description: 'Çalışan ağız ve diş sağlığı anlaşması', type: 'CONTRACT', total: TL(185_000), downPayment: TL(25_000), openedDay: -150, plan: { count: 10, firstDue: -120 }, payments: () => [] },
   // ── Perfectly on time ──
-  { customer: 'DEV-C004', description: 'Klima (3 adet)', type: 'PRODUCT', total: TL(54_000), downPayment: TL(9_000), openedDay: -180, plan: { count: 9, firstDue: -150 }, payments: onTime },
+  { customer: 'DEV-C004', description: 'Zirkonyum kaplama (8 diş)', type: 'TREATMENT', total: TL(54_000), downPayment: TL(9_000), openedDay: -180, plan: { count: 9, firstDue: -150 }, payments: onTime },
   // ── Paid off in full → COMPLETED ──
   {
     customer: 'DEV-C005', description: 'Diş implantı', type: 'TREATMENT', total: TL(18_000), openedDay: -130, plan: { count: 4, firstDue: -110 },
@@ -316,19 +376,19 @@ const FILES: readonly FileSpec[] = [
   },
   // ── Overpaid the last installment → COMPLETED + an ADVANCE left over (untouched) ──
   {
-    customer: 'DEV-C006', description: 'Klinik ekipman kiralama', type: 'CONTRACT', total: TL(60_000), openedDay: -115, plan: { count: 3, firstDue: -90 },
+    customer: 'DEV-C006', description: 'Kurumsal diş bakım paketi', type: 'CONTRACT', total: TL(60_000), openedDay: -115, plan: { count: 3, firstDue: -90 },
     payments: (inst) => inst.map((i, n) => ({ day: before(i, 1), amount: n === inst.length - 1 ? i.amount + TL(2_750) : i.amount, method: 'TRANSFER' as const, ...(n === inst.length - 1 ? { advance: 'ADVANCE' as const } : {}) })),
   },
   // ── Two missed, then a TARGETED payment on the newest (older overdue acknowledged) ──
   {
-    customer: 'DEV-C007', description: 'Laptop + Yazıcı', type: 'PRODUCT', total: TL(42_000), openedDay: -92, plan: { count: 6, firstDue: -75 },
+    customer: 'DEV-C007', description: 'Tam ağız rehabilitasyonu', type: 'TREATMENT', total: TL(42_000), openedDay: -92, plan: { count: 6, firstDue: -75 },
     payments: (inst) => [{ day: -5, amount: inst[2]?.amount ?? 0n, method: 'EFT' as const, mode: 'TARGET_LAST_OPEN' as const, note: 'Müşteri 3. taksidi ödemek istedi' }],
   },
   // ── Recent, on time so far ──
-  { customer: 'DEV-C008', description: 'Mutfak dolabı', type: 'PRODUCT', total: TL(30_000), openedDay: -58, plan: { count: 6, firstDue: -30 }, payments: onTime },
-  // ── Ankara: overdue since ~3 months, a MANUAL split once ──
+  { customer: 'DEV-C008', description: 'Şeffaf plak ortodonti', type: 'TREATMENT', total: TL(30_000), openedDay: -58, plan: { count: 6, firstDue: -30 }, payments: onTime },
+  // ── Overdue since ~3 months, a MANUAL split once ──
   {
-    customer: 'DEV-C009', description: 'Oto servis bakım paketi', type: 'SERVICE', total: TL(21_000), openedDay: -190, plan: { count: 7, firstDue: -170 },
+    customer: 'DEV-C009', description: 'Üst çene protez', type: 'TREATMENT', total: TL(21_000), openedDay: -190, plan: { count: 7, firstDue: -170 },
     payments: (inst) => [
       ...onTime(inst).slice(0, 3),
       { day: (inst[3]?.due ?? -80) + 20, amount: (inst[3]?.amount ?? 0n) / 2n + (inst[4]?.amount ?? 0n) / 2n, method: 'CASH' as const, mode: 'MANUAL_TWO' as const, note: 'İki taksite bölerek ödedi' },
@@ -338,23 +398,127 @@ const FILES: readonly FileSpec[] = [
   },
   // ── Company, on time; its overpayment later applied to a second file ──
   {
-    customer: 'DEV-C010', description: 'Showroom mobilya siparişi #1', type: 'PRODUCT', total: TL(96_000), downPayment: TL(16_000), openedDay: -178, plan: { count: 4, firstDue: -150 },
+    customer: 'DEV-C010', description: 'Personel implant programı #1', type: 'CONTRACT', total: TL(96_000), downPayment: TL(16_000), openedDay: -178, plan: { count: 4, firstDue: -150 },
     payments: (inst) => inst.map((i, n) => ({ day: before(i, 2), amount: n === inst.length - 1 ? i.amount + TL(5_000) : i.amount, method: 'TRANSFER' as const, ...(n === inst.length - 1 ? { advance: 'ADVANCE' as const } : {}) })),
   },
-  { customer: 'DEV-C010', description: 'Showroom mobilya siparişi #2', type: 'PRODUCT', total: TL(48_000), openedDay: -40, plan: { count: 6, firstDue: -10 }, payments: () => [] },
+  { customer: 'DEV-C010', description: 'Personel implant programı #2', type: 'CONTRACT', total: TL(48_000), openedDay: -40, plan: { count: 6, firstDue: -10 }, payments: () => [] },
   // ── 30-ish days overdue ──
-  { customer: 'DEV-C011', description: 'Cilt bakım kürü', type: 'TREATMENT', total: TL(9_600), openedDay: -148, plan: { count: 6, firstDue: -125 }, payments: stoppedAfter(4) },
+  { customer: 'DEV-C011', description: 'Diş beyazlatma + dolgu', type: 'TREATMENT', total: TL(9_600), openedDay: -148, plan: { count: 6, firstDue: -125 }, payments: stoppedAfter(4) },
   // ── On time, weekly plan ──
-  { customer: 'DEV-C012', description: 'Özel ders paketi', type: 'SERVICE', total: TL(8_400), openedDay: -100, plan: { count: 12, firstDue: -84, interval: 'WEEKLY' }, payments: onTime },
+  { customer: 'DEV-C012', description: 'Periodontal tedavi seansları', type: 'TREATMENT', total: TL(8_400), openedDay: -100, plan: { count: 12, firstDue: -84, interval: 'WEEKLY' }, payments: onTime },
   // ── Company, 60-ish days overdue ──
-  { customer: 'DEV-C013', description: 'Kumaş tedariki', type: 'CURRENT_ACCOUNT', total: TL(72_000), openedDay: -68, plan: { count: 4, firstDue: -60 }, payments: stoppedAfter(1) },
+  { customer: 'DEV-C013', description: 'Kurumsal check-up anlaşması', type: 'CONTRACT', total: TL(72_000), openedDay: -68, plan: { count: 4, firstDue: -60 }, payments: stoppedAfter(1) },
   // ── Brand new, first due next month ──
-  { customer: 'DEV-C014', description: 'Televizyon', type: 'PRODUCT', total: TL(27_000), downPayment: TL(3_000), openedDay: -6, plan: { count: 8, firstDue: 24 }, payments: () => [] },
+  { customer: 'DEV-C014', description: 'Gülüş tasarımı (lamina)', type: 'TREATMENT', total: TL(27_000), downPayment: TL(3_000), openedDay: -6, plan: { count: 8, firstDue: 24 }, payments: () => [] },
 ];
+
+
+// ══════════ Generated patients — each branch its own behaviour mix ══════════
+// So the executive dashboard's branch comparison has a real spread:
+// Ataşehir pays on time, Beylikdüzü mostly, Avcılar is middling, İstwest and
+// Agora carry the overdue weight, Beykent is new and small.
+type Behaviour = 'onTime' | 'late' | 'stopped' | 'partial' | 'completed' | 'new';
+const BRANCH_MIX: Record<BranchKey, readonly Behaviour[]> = {
+  ats: ['onTime', 'onTime', 'onTime', 'completed', 'onTime', 'late'],
+  byl: ['onTime', 'onTime', 'late', 'onTime', 'completed'],
+  avc: ['onTime', 'late', 'late', 'stopped', 'onTime'],
+  isw: ['onTime', 'late', 'stopped', 'stopped', 'partial'],
+  agr: ['late', 'stopped', 'stopped', 'partial', 'onTime'],
+  byk: ['new', 'new', 'onTime', 'stopped'],
+};
+
+const FIRST_NAMES = ['Ali', 'Ayşe', 'Burak', 'Cemile', 'Deniz', 'Ebru', 'Ferhat', 'Gizem', 'Halil', 'İrem', 'Kadir', 'Leyla', 'Melek', 'Necati', 'Özge', 'Pınar', 'Recep', 'Sevgi', 'Tuğba', 'Uğur', 'Volkan', 'Yasemin', 'Zafer', 'Bahar', 'Cengiz', 'Dilek', 'Eren', 'Filiz', 'Gökhan', 'Hande'];
+const LAST_NAMES = ['Acar', 'Bozkurt', 'Coşkun', 'Demirci', 'Erdoğan', 'Güler', 'Işık', 'Karaca', 'Metin', 'Oral', 'Sarı', 'Tekin', 'Uysal', 'Yalçın', 'Zengin', 'Aslan', 'Baysal', 'Cömert', 'Duman', 'Ekinci'];
+const STREETS = ['Atatürk Cad.', 'Cumhuriyet Cad.', 'Gül Sok.', 'Lale Sok.', 'İstiklal Cad.', 'Menekşe Sok.', 'Barış Cad.', 'Papatya Sok.'];
+// Treatments with realistic price ranges (TL) and installment counts.
+const TREATMENTS: ReadonlyArray<{ name: string; min: number; max: number; counts: readonly number[] }> = [
+  { name: 'İmplant tedavisi', min: 25_000, max: 60_000, counts: [6, 8, 10, 12] },
+  { name: 'Ortodonti tedavisi', min: 20_000, max: 45_000, counts: [8, 10, 12] },
+  { name: 'Zirkonyum kaplama', min: 30_000, max: 70_000, counts: [6, 8, 10] },
+  { name: 'Kanal tedavisi + kron', min: 8_000, max: 18_000, counts: [3, 4, 6] },
+  { name: 'Hareketli protez', min: 15_000, max: 35_000, counts: [4, 6, 8] },
+  { name: 'Diş beyazlatma', min: 4_000, max: 9_000, counts: [3, 4] },
+  { name: 'Lamina veneer', min: 40_000, max: 90_000, counts: [8, 10, 12] },
+  { name: 'Dolgu ve diş eti tedavisi', min: 3_000, max: 8_000, counts: [3, 4] },
+];
+const ascii = (s: string): string =>
+  s.toLocaleLowerCase('tr').replace(/[çğıöşü]/g, (ch) => ({ ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u' })[ch] ?? ch).replace(/[^a-z]/g, '');
+const round100 = (n: number): number => Math.round(n / 100) * 100;
+const between = (lo: number, hi: number): number => lo + Math.floor(rand() * (hi - lo + 1));
+
+type Installments = ReadonlyArray<{ seq: number; due: number; amount: bigint }>;
+const lateBy = (lo: number, hi: number) => (inst: Installments): Payment[] =>
+  inst.filter((i) => i.due <= -hi).map((i) => ({ day: i.due + between(lo, hi), amount: i.amount, method: pick(METHODS) }));
+const partialLatest = (inst: Installments): Payment[] => {
+  const due = inst.filter((i) => i.due <= 0);
+  const last = due[due.length - 1];
+  return [...onTime(due.slice(0, -1)), ...(last ? [{ day: Math.min(last.due + 3, 0), amount: last.amount / 2n, method: 'CASH' as const, note: 'Taksidin yarısı' }] : [])];
+};
+const payoff = (inst: Installments): Payment[] => inst.map((i) => ({ day: Math.min(i.due - between(0, 3), -2), amount: i.amount, method: pick(METHODS) }));
+
+const GENERATED_CUSTOMERS: CustomerSpec[] = [];
+const GENERATED_FILES: FileSpec[] = [];
+{
+  let n = 0;
+  for (const b of BRANCHES) {
+    const branchAgents = AGENTS.filter((a) => a.branch === b.key);
+    BRANCH_MIX[b.key].forEach((behaviour, idx) => {
+      n++;
+      const first = FIRST_NAMES[(n * 7) % FIRST_NAMES.length] ?? 'Ali';
+      const last = LAST_NAMES[(n * 11) % LAST_NAMES.length] ?? 'Acar';
+      const no = `DEV-C${String(100 + n)}`;
+      const agent = branchAgents[idx % branchAgents.length]?.key ?? branchAgents[0]!.key;
+      const treatment = TREATMENTS[between(0, TREATMENTS.length - 1)]!;
+      const total = round100(between(treatment.min, treatment.max));
+      const count = behaviour === 'completed' ? between(3, 5) : treatment.counts[between(0, treatment.counts.length - 1)]!;
+      const withDown = rand() < 0.35 && total >= 10_000;
+      const down = withDown ? round100(total * (0.1 + rand() * 0.1)) : 0;
+      const openedDay =
+        behaviour === 'new' ? -between(3, 14)
+        : behaviour === 'completed' ? -(count * 31 + between(20, 40))
+        : behaviour === 'stopped' ? -between(130, 220)
+        : -between(70, 210);
+      const firstDue = behaviour === 'new' ? between(10, 25) : openedDay + between(15, 30);
+      const payments =
+        behaviour === 'onTime' ? onTime
+        : behaviour === 'late' ? lateBy(8, 25)
+        : behaviour === 'stopped' ? stoppedAfter(between(1, 3))
+        : behaviour === 'partial' ? partialLatest
+        : behaviour === 'completed' ? payoff
+        : () => [];
+      const hasEmail = rand() < 0.5;
+      GENERATED_CUSTOMERS.push({
+        no,
+        type: 'INDIVIDUAL',
+        name: `${first} ${last}`,
+        phone: `0${530 + (n % 30)}${String((2_000_000 + n * 104_729) % 10_000_000).padStart(7, '0')}`,
+        ...(hasEmail ? { email: `${ascii(first)}.${ascii(last)}${n}@example.com` } : {}),
+        address: `${pick(['Merkez', 'Yeni', 'Cumhuriyet', 'Fatih', 'Yıldız'])} Mah. ${pick(STREETS)} No:${between(1, 180)}, ${b.district}/İstanbul`,
+        branch: b.key,
+        agent,
+        consent: rand() < 0.85,
+        sinceDays: -openedDay + between(0, 20),
+      });
+      GENERATED_FILES.push({
+        customer: no,
+        description: treatment.name,
+        type: 'TREATMENT',
+        total: TL(total),
+        ...(down > 0 ? { downPayment: TL(down) } : {}),
+        openedDay,
+        plan: { count, firstDue },
+        payments,
+      });
+    });
+  }
+}
+
+const CUSTOMERS: readonly CustomerSpec[] = [...SCENARIO_CUSTOMERS, ...GENERATED_CUSTOMERS];
+const FILES: readonly FileSpec[] = [...SCENARIO_FILES, ...GENERATED_FILES];
 
 type SeededFile = { id: string; fileNo: string; customerId: string; agent: Actor; spec: FileSpec; installments: Array<{ id: string; seq: number; due: number; amount: bigint }> };
 
-const seedFilesAndHistory = async (org: Awaited<ReturnType<typeof seedOrganisation>>, customers: Map<string, { id: string; agent: Actor; branchId: string }>) => {
+const seedFilesAndHistory = async (org: Org, customers: Map<string, { id: string; agent: Actor; branchId: string }>) => {
   const files: SeededFile[] = [];
   let collections = 0;
   const posted: Array<{ fileId: string; collectionId: string; day: number }> = [];
@@ -443,7 +607,7 @@ const seedFilesAndHistory = async (org: Awaited<ReturnType<typeof seedOrganisati
       META,
       at(-20, 15, 5),
     );
-    await cancelCollection(org.hakan.auth, oops.id, 'Tahsilat yanlış müşteri dosyasına girilmiş', undefined, META, at(-19, 9, 40));
+    await cancelCollection(org.managers.avc.auth, oops.id, 'Tahsilat yanlış müşteri dosyasına girilmiş', undefined, META, at(-19, 9, 40));
     collections++;
   }
 
@@ -474,7 +638,7 @@ const seedFilesAndHistory = async (org: Awaited<ReturnType<typeof seedOrganisati
 };
 
 // ══════════ CRM: promises, interactions, tasks ══════════
-const seedCrm = async (org: Awaited<ReturnType<typeof seedOrganisation>>, files: SeededFile[]) => {
+const seedCrm = async (org: Org, files: SeededFile[]) => {
   const byCustomer = (no: string) => files.find((f) => f.spec.customer === no);
   let promises = 0;
   let interactions = 0;
@@ -507,7 +671,7 @@ const seedCrm = async (org: Awaited<ReturnType<typeof seedOrganisation>>, files:
   await talk(ahmet, -95, 11, 'PHONE', 'PROMISE_GIVEN', 'Ay sonunda iki taksidi birden ödeyeceğini söyledi.');
   await promise(ahmet, -95, -80, TL(6_000), 'PHONE', 'Ay sonunda iki taksit');
   await talk(ahmet, -75, 10, 'PHONE', 'UNREACHABLE', 'Söz tutulmadı, ulaşılamadı.');
-  await talk(ahmet, -40, 16, 'IN_PERSON', 'REQUESTS_RESTRUCTURE', 'Şubeye geldi; işini kaybettiğini, vadeyi uzatmak istediğini söyledi.', org.hakan);
+  await talk(ahmet, -40, 16, 'IN_PERSON', 'REQUESTS_RESTRUCTURE', 'Şubeye geldi; işini kaybettiğini, vadeyi uzatmak istediğini söyledi.', org.managers.agr);
   await talk(ahmet, -3, 12, 'PHONE', 'PROMISE_GIVEN', 'Önümüzdeki hafta 3.000 TL ödeyecek.');
   await promise(ahmet, -3, 5, TL(3_000), 'PHONE', 'Maaş yatınca');
 
@@ -521,9 +685,9 @@ const seedCrm = async (org: Awaited<ReturnType<typeof seedOrganisation>>, files:
   // Anadolu Yapı — never paid; dispute, legal route looming.
   const anadolu = byCustomer('DEV-C003');
   await talk(anadolu, -110, 10, 'EMAIL', 'OTHER', 'Fatura ve ödeme planı muhasebeye e-postayla iletildi.');
-  await talk(anadolu, -85, 11, 'PHONE', 'DISPUTES', 'Teslim edilen malzemenin bir kısmının kusurlu olduğunu iddia ediyor.');
-  await talk(anadolu, -60, 14, 'IN_PERSON', 'DISPUTES', 'Şantiyede görüşüldü; tutanak istendi.', org.hakan);
-  await promise(anadolu, -30, -20, TL(20_000), 'PHONE', 'Kusur iddiası çözülürse ödeme');
+  await talk(anadolu, -85, 11, 'PHONE', 'DISPUTES', 'Anlaşma kapsamı dışındaki tedavilerin faturalandığını iddia ediyor.');
+  await talk(anadolu, -60, 14, 'IN_PERSON', 'DISPUTES', 'Firma yetkilisiyle görüşüldü; tutanak istendi.', org.managers.isw);
+  await promise(anadolu, -30, -20, TL(20_000), 'PHONE', 'Fatura itirazı çözülürse ödeme');
   await talk(anadolu, -10, 10, 'PHONE', 'LEGAL_MATTER', 'Avukatlarıyla görüşmemizi istediler.');
 
   // Hüseyin Şahin — targeted payment after a promise.
@@ -532,10 +696,10 @@ const seedCrm = async (org: Awaited<ReturnType<typeof seedOrganisation>>, files:
   await talk(huseyin, -12, 17, 'PHONE', 'PROMISE_GIVEN', 'Önce 3. taksidi ödemek istiyor.');
   await promise(huseyin, -12, -4, TL(7_000), 'PHONE');
 
-  // İbrahim Doğan — overdue in Ankara.
+  // İbrahim Doğan — overdue, Beylikdüzü.
   const ibrahim = byCustomer('DEV-C009');
   await talk(ibrahim, -60, 10, 'SMS', 'OTHER', 'Hatırlatma SMS’i.');
-  await talk(ibrahim, -58, 11, 'PHONE', 'WILL_PAY', 'Aracı satınca kapatacağını söylüyor.');
+  await talk(ibrahim, -58, 11, 'PHONE', 'WILL_PAY', 'Prim ödemesi gelince kapatacağını söylüyor.');
   await talk(ibrahim, -2, 15, 'PHONE', 'PAID_TO_VERIFY', 'Havale yaptığını söylüyor — dekont istendi.');
   await promise(ibrahim, -2, 3, TL(6_000), 'PHONE', 'Dekont gelince kontrol');
 
@@ -556,7 +720,7 @@ const seedCrm = async (org: Awaited<ReturnType<typeof seedOrganisation>>, files:
 
   // A friendly word with the on-time customers too.
   await talk(byCustomer('DEV-C004'), -35, 12, 'SMS', 'OTHER', 'Düzenli ödeme için teşekkür SMS’i.');
-  await talk(byCustomer('DEV-C014'), -6, 11, 'IN_PERSON', 'WILL_PAY', 'Satış sırasında ödeme planı anlatıldı.');
+  await talk(byCustomer('DEV-C014'), -6, 11, 'IN_PERSON', 'WILL_PAY', 'Tedavi planı ve ödeme takvimi muayenede anlatıldı.');
 
   // Manual tasks: some open, one in progress, some done.
   const task = async (f: SeededFile | undefined, type: string, due: number, priority: string, owner?: Actor) => {
@@ -565,7 +729,7 @@ const seedCrm = async (org: Awaited<ReturnType<typeof seedOrganisation>>, files:
     tasks++;
     return t;
   };
-  await task(anadolu, 'LEGAL_PREP', 3, 'URGENT', org.hakan);
+  await task(anadolu, 'LEGAL_PREP', 3, 'URGENT', org.managers.isw);
   await task(anadolu, 'DOCUMENT_REQUEST', -2, 'HIGH');
   await task(ahmet, 'PROMISE_FOLLOWUP', 5, 'HIGH');
   await task(ibrahim, 'DOCUMENT_REQUEST', 1, 'NORMAL');
@@ -596,8 +760,8 @@ const main = async (): Promise<void> => {
 
   const customers = new Map<string, { id: string; agent: Actor; branchId: string }>();
   for (const spec of CUSTOMERS) {
-    const agent = org[spec.agent];
-    const branchId = spec.branch === 'ist' ? org.ist.id : org.ank.id;
+    const agent = org.agents[spec.agent];
+    const branchId = org.branches[spec.branch].id;
     const created = await createCustomer(
       agent.auth,
       createCustomerSchema.parse({
@@ -654,7 +818,11 @@ const main = async (): Promise<void> => {
   console.log(`  ${OWNER_EMAIL}  — clinic owner (GENERAL_MANAGER): every branch, executive summary, all sensitive permissions`);
   console.log(`  ${ACCOUNTING_EMAIL}  — accounting lead (refunds, collection cancellation)`);
   for (const staff of ACCOUNTING_STAFF) console.log(`  ${staff.email}  — accounting staff`);
-  for (const u of ['ayse.yilmaz', 'mehmet.demir', 'zeynep.arslan', 'hakan.celik']) console.log(`  ${u}@${EMAIL_DOMAIN}`);
+  for (const b of BRANCHES) {
+    const m = MANAGERS.find((x) => x.branch === b.key);
+    const agents = AGENTS.filter((x) => x.branch === b.key).map((x) => `${x.login}@${EMAIL_DOMAIN}`);
+    console.log(`  ${b.name}: ${m ? `${m.login}@${EMAIL_DOMAIN} (şube müdürü), ` : ''}${agents.join(', ')}`);
+  }
   console.log('  (owner and accounting: 2FA is mandatory for these roles, so the first login walks through TOTP enrollment.)');
 };
 
