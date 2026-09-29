@@ -189,9 +189,16 @@ describe('overpayment (INV-7)', () => {
   });
 
   // D2 (regression test).
-  it('REFUND: the extra is held for refund, and an accountant can then pay it out', async () => {
+  it('REFUND: only a supervisor may flag the extra for refund; an accountant can then pay it out', async () => {
     const file = await standardFile();
-    const res = await post(h, h.agent, file.fileId, { amount: '110000', remainderDisposition: { kind: 'REFUND' } });
+    // A collection agent can never create a refundable balance (Beta audit:
+    // the fabricated-overpayment → refund path).
+    const byAgent = await post(h, h.agent, file.fileId, { amount: '110000', remainderDisposition: { kind: 'REFUND' } });
+    expect(byAgent.status).toBe(422);
+    expect(byAgent.body.error?.code).toBe('REFUND_DISPOSITION_REQUIRES_SUPERVISOR');
+    expect(await readAdvances(h)).toEqual([]);
+
+    const res = await post(h, h.manager, file.fileId, { amount: '110000', remainderDisposition: { kind: 'REFUND' } });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(await readAdvances(h)).toEqual(expect.arrayContaining([expect.objectContaining({ amount: '10000', usedAmount: '0' })]));
     await expectBooksBalance(h);

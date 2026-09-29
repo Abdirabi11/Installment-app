@@ -1,6 +1,7 @@
 import type { PostCollectionInput, RemainderDispositionInput, SearchCollectionInput } from '@alacak-takip/shared';
 import {
   allocate,
+  checkCollectionControls,
   checkTransition,
   deriveInstallmentStatus,
   fileTransitions,
@@ -10,6 +11,7 @@ import {
 } from '@alacak-takip/domain';
 import { Role, type Prisma } from '@prisma/client';
 
+import { env } from '../config/env.js';
 import { prisma } from '../db.js';
 import { events, type DomainEvent } from '../events/events.js';
 import type { TraceContext } from '../middlewares/traceContext.js';
@@ -17,7 +19,7 @@ import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { writeAuditLog } from './audit.service.js';
 import { fileScopeFilter } from './file.service.js';
-import { localDateToJsDate, toLocalDate } from './localDate.util.js';
+import { istanbulDate, localDateToJsDate, toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
 import { assertFileInScope } from './scopeGuard.js';
 import { generateReceiptNo } from './sequence.util.js';
@@ -154,6 +156,16 @@ const applyRemainderDisposition = async (
     }
   }
 };
+
+// Posting-control limits (env.ts), in minor units for the domain check.
+const COLLECTION_LIMITS = {
+  backdateWindowDays: env.BACKDATE_WINDOW_DAYS,
+  maxCollectionAmount: BigInt(env.COLLECTION_MAX_TRY) * 100n,
+  staffOverpaymentLimit: BigInt(env.STAFF_OVERPAYMENT_LIMIT_TRY) * 100n,
+};
+// Who may backdate past the window and handle large or refundable
+// overpayments: everyone above a collection agent.
+const SUPERVISOR_ROLES: ReadonlySet<Role> = new Set([Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER]);
 
 // ══════════ Lock hierarchy for financial mutations on a file — §9.1 ══════════
 // Every transaction that changes a file's installments or status (posting,
@@ -542,6 +554,8 @@ const postCollectionCore = async (
     trace: TraceContext | undefined;
     meta: { ip: string | null; userAgent: string | null };
     replacesId?: string;
+    // A correction's own stated reason also covers its backdating.
+    correctionReason?: string;
   },
 ): Promise<{ dto: CollectionDto; pendingEvent: PendingEvent }> => {
   const { auth, fileId, input, idempotencyKey, now } = params;
@@ -603,6 +617,26 @@ const postCollectionCore = async (
       'An older overdue installment exists; resubmit with targetedAcknowledged: true to proceed',
     );
   }
+
+  // Posting controls: no future or pre-file dates, supervisor + reason for
+  // backdating past the window, a ceiling per collection, and no staff-made
+  // refundable overpayment (domain collection/controls.ts). "Today" is the
+  // İstanbul date — the day the staff member is actually living in.
+  const controls = checkCollectionControls({
+    amount: input.amount,
+    remainder,
+    disposition: input.remainderDisposition?.kind ?? null,
+    paidAt: input.paidAt,
+    today: istanbulDate(now),
+    fileOpenedOn: istanbulDate(plan.activatedAt ?? file.openedAt),
+    authority: SUPERVISOR_ROLES.has(auth.role) ? 'SUPERVISOR' : 'STAFF',
+    backdateReason: input.backdateReason ?? params.correctionReason ?? null,
+    limits: COLLECTION_LIMITS,
+  });
+  if (!controls.ok) {
+    throw new DomainError(controls.error.code, controls.error.message);
+  }
+  const backdated = controls.value.backdatedDays > env.BACKDATE_WINDOW_DAYS;
 
   // INV-7
   if (remainder > 0n && !input.remainderDisposition) {
@@ -699,6 +733,10 @@ const postCollectionCore = async (
       remainder: remainder.toString(),
       remainderDisposition: input.remainderDisposition?.kind ?? null,
       targetedAcknowledged: input.targetedAcknowledged ?? false,
+      paidAt: localDateToJsDate(input.paidAt).toISOString().slice(0, 10),
+      ...(backdated
+        ? { backdatedDays: controls.value.backdatedDays, backdateReason: input.backdateReason ?? params.correctionReason ?? null }
+        : {}),
       ...(params.replacesId !== undefined ? { replacesId: params.replacesId } : {}),
     },
     ip: params.meta.ip,
@@ -1012,6 +1050,7 @@ export const correctCollection = async (
         trace,
         meta,
         replacesId: collectionId,
+        correctionReason: reason,
       });
 
       await writeAuditLog(tx, trace, {

@@ -25,6 +25,9 @@ export const collectionFormSchema = z.object({
   targetedInstallmentId: z.string(),
   dispositionKind: z.enum(['', 'ADVANCE', 'OFFSET', 'REFUND']),
   offsetTargetFileId: z.string(),
+  // Only asked for when a supervisor backdates past the window; the form
+  // checks its length itself (see collection-form.tsx).
+  backdateReason: z.string().trim().max(1000, 'En fazla 1000 karakter.'),
 });
 
 export type CollectionFormValues = z.infer<typeof collectionFormSchema>;

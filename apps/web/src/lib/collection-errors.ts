@@ -33,6 +33,14 @@ export const COLLECTION_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   ADVANCE_CUSTOMER_MISMATCH: 'Avans bu dosyanın müşterisine ait değil.',
   NOTHING_TO_APPLY: 'Seçilen dosyada ödenecek açık taksit yok; başka bir dosya veya seçenek belirleyin.',
   OUT_OF_SCOPE: 'Bu dosya (veya mahsup edilecek dosya) yetki alanınızın dışında.',
+  // posting controls (domain checkCollectionControls)
+  PAID_AT_IN_FUTURE: 'Ödeme tarihi ileri bir tarih olamaz.',
+  PAID_AT_BEFORE_FILE: 'Ödeme tarihi dosyanın açıldığı tarihten önce olamaz.',
+  BACKDATE_REQUIRES_SUPERVISOR: '3 günden eski tarihli tahsilatı yalnızca şube müdürü, muhasebe veya genel müdür girebilir.',
+  BACKDATE_REASON_REQUIRED: 'Geriye tarihli tahsilat için en az 10 karakterlik bir gerekçe girin.',
+  COLLECTION_AMOUNT_OVER_LIMIT: 'Tek seferde girilebilecek en yüksek tahsilat tutarı aşıldı. Tutarı kontrol edin.',
+  REFUND_DISPOSITION_REQUIRES_SUPERVISOR: 'Fazla ödemeyi iade için yalnızca şube müdürü, muhasebe veya genel müdür işaretleyebilir.',
+  OVERPAYMENT_REQUIRES_SUPERVISOR: 'Bu büyüklükte bir fazla ödemeyi yalnızca şube müdürü, muhasebe veya genel müdür girebilir.',
   NOT_FOUND: 'Dosya bulunamadı.',
 };
 

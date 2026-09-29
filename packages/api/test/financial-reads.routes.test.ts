@@ -103,7 +103,7 @@ describe('GET /customers/:id/advances', () => {
 
   it('a voided advance (its payment was cancelled) is history, not balance', async () => {
     const file = await oneInstallment('30000');
-    const posted = await post(h, h.agent, file.fileId, { amount: '40000', remainderDisposition: { kind: 'REFUND' } });
+    const posted = await post(h, h.agent, file.fileId, { amount: '40000', remainderDisposition: { kind: 'ADVANCE' } });
     expect((await advancesOf()).balances).toEqual([{ currency: 'TRY', available: '10000' }]);
     const cancelled = await h.call(h.manager, 'POST', `/collections/${posted.body['id'] as string}/cancel`, { reason: 'Yanlış dosya' });
     expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);

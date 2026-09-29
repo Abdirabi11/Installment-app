@@ -15,6 +15,9 @@ type RemainderDispositionProps = {
   offsetFiles: ReceivableFileItem[] | undefined; // undefined while loading
   offsetError: string | undefined;
   showRequired: boolean;
+  // Flagging an overpayment for refund is for supervisors only — the server
+  // refuses it from a collection agent (REFUND_DISPOSITION_REQUIRES_SUPERVISOR).
+  allowRefund: boolean;
 };
 
 const OPTIONS = [
@@ -45,14 +48,16 @@ export function RemainderDisposition({
   offsetFiles,
   offsetError,
   showRequired,
+  allowRefund,
 }: RemainderDispositionProps) {
+  const options = OPTIONS.filter((o) => allowRefund || o.kind !== 'REFUND');
   return (
     <fieldset className="rounded-md border border-amber-300 bg-amber-50/50 p-4">
       <legend className="px-1 text-sm font-semibold text-amber-900">
         Fazla ödeme{remainder !== null ? `: ${formatMinorUnits(remainder.toString(), currency)}` : ''} — ne yapılsın?
       </legend>
       <div className="mt-1 grid gap-2 sm:grid-cols-3">
-        {OPTIONS.map((o) => {
+        {options.map((o) => {
           const disabled = o.kind === 'OFFSET' && offsetFiles !== undefined && offsetFiles.length === 0;
           return (
             <label

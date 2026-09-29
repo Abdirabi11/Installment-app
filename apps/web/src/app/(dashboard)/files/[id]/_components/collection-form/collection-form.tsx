@@ -18,9 +18,11 @@ import type { PostCollectionRequest } from '@/lib/collection-types';
 import { describeApiError, getApiErrorCode } from '@/lib/errors';
 import { searchFiles } from '@/lib/file-api';
 import type { ReceivableFileItem } from '@/lib/file-types';
+import { BACKDATE_WINDOW_DAYS, daysBack, isPostingSupervisor, MIN_BACKDATE_REASON_LENGTH } from '@/lib/collection-rules';
 import { dateInputToLocalDate, formatLocalDate, localTodayInput } from '@/lib/local-date';
 import { formatMinorUnits } from '@/lib/money-format';
 import { parseMajorAmountToMinorUnits } from '@/lib/money-input';
+import { useAuthStore } from '@/store/auth.store';
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethodInput, string> = {
   CASH: 'Nakit',
@@ -51,6 +53,7 @@ export const defaultCollectionValues = (): CollectionFormValues => ({
   modeKind: 'AUTO',
   targetedInstallmentId: '',
   dispositionKind: '',
+  backdateReason: '',
   offsetTargetFileId: '',
 });
 
@@ -109,6 +112,7 @@ export function CollectionForm({
   const [serverWantsDisposition, setServerWantsDisposition] = useState(false);
   const [warningOpen, setWarningOpen] = useState(false);
   const [triedSubmit, setTriedSubmit] = useState(false);
+  const role = useAuthStore((s) => s.user?.role);
 
   const values = watch();
   const openRows = useMemo(() => rows.filter((r) => r.remaining > 0n), [rows]);
@@ -154,12 +158,20 @@ export function CollectionForm({
 
   const offsetMissing = needsDisposition && values.dispositionKind === 'OFFSET' && !values.offsetTargetFileId;
 
+  // Backdating past the window: supervisors must give a reason; agents
+  // cannot (the server refuses either way — this explains it up front).
+  const supervisor = isPostingSupervisor(role);
+  const backdated = /^\d{4}-\d{2}-\d{2}$/.test(values.paidAt) && daysBack(values.paidAt, localTodayInput()) > BACKDATE_WINDOW_DAYS;
+  const backdateReasonMissing = backdated && supervisor && values.backdateReason.trim().length < MIN_BACKDATE_REASON_LENGTH;
+  const backdateBlocked = backdated && !supervisor;
+
   const submit = (acknowledged: boolean): void => {
     void handleSubmit((v) => {
       setTriedSubmit(true);
       const extraOk = extraValid ? extraValid() : true;
       if (!preview?.ok || !extraOk) return;
       if (needsDisposition && (v.dispositionKind === '' || offsetMissing)) return;
+      if (backdateBlocked || backdateReasonMissing) return;
       if (hasOlderOverdueWarning && !acknowledged) {
         setWarningOpen(true);
         return;
@@ -182,6 +194,7 @@ export function CollectionForm({
             }
           : {}),
         ...(acknowledged ? { targetedAcknowledged: true } : {}),
+        ...(backdated && v.backdateReason.trim() ? { backdateReason: v.backdateReason.trim() } : {}),
       };
       mutation.mutate({ request, rows });
     })();
@@ -224,8 +237,13 @@ export function CollectionForm({
             <label htmlFor="paidAt" className="block text-sm font-medium text-slate-700">
               Ödeme Tarihi
             </label>
-            <input id="paidAt" type="date" max={localTodayInput()} className={inputClass(!!errors.paidAt)} {...register('paidAt')} />
+            <input id="paidAt" type="date" max={localTodayInput()} className={inputClass(!!errors.paidAt || backdateBlocked)} {...register('paidAt')} />
             {errors.paidAt && <p className="mt-1 text-sm text-red-600">{errors.paidAt.message}</p>}
+            {backdateBlocked && (
+              <p role="alert" className="mt-1 text-sm text-red-600">
+                {BACKDATE_WINDOW_DAYS} günden eski tarihli tahsilatı yalnızca şube müdürü, muhasebe veya genel müdür girebilir.
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="method" className="block text-sm font-medium text-slate-700">
@@ -240,6 +258,25 @@ export function CollectionForm({
             </select>
           </div>
         </div>
+        {backdated && supervisor && (
+          <div className="rounded-md border border-amber-300 bg-amber-50/60 p-3">
+            <label htmlFor="backdateReason" className="block text-sm font-medium text-amber-900">
+              Geriye tarihleme gerekçesi
+            </label>
+            <p className="mt-0.5 text-xs text-amber-800">
+              Ödeme tarihi {daysBack(values.paidAt, localTodayInput())} gün önce. Neden bugün girildiğini yazın — gerekçe denetim kaydında saklanır.
+            </p>
+            <textarea
+              id="backdateReason"
+              rows={2}
+              className={`${inputClass(triedSubmit && backdateReasonMissing)} mt-2`}
+              {...register('backdateReason')}
+            />
+            {triedSubmit && backdateReasonMissing && (
+              <p className="mt-1 text-sm text-red-600">En az {MIN_BACKDATE_REASON_LENGTH} karakterlik bir gerekçe girin.</p>
+            )}
+          </div>
+        )}
         <div>
           <label htmlFor="description" className="block text-sm font-medium text-slate-700">
             Açıklama <span className="font-normal text-slate-400">(isteğe bağlı)</span>
@@ -316,6 +353,7 @@ export function CollectionForm({
         {/* ── Remainder (INV-7) ── */}
         {needsDisposition && (
           <RemainderDisposition
+            allowRefund={supervisor}
             remainder={previewRemainder > 0n ? previewRemainder : null}
             currency={file.currency}
             selected={values.dispositionKind}

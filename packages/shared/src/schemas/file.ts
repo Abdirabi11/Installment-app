@@ -15,9 +15,12 @@ export type LegalStatusInput = z.infer<typeof legalStatusSchema>;
 // Wire format for every money field in this API: a base-10 string of minor
 // units (kuruş) — e.g. "123456" for 1,234.56 TRY. Never a decimal string,
 // never a JSON number — both invite float/precision bugs. §4.1.
+// At most 18 digits: every money column is DECIMAL(18,2), whose largest
+// value is 10^18 − 1 kuruş. Anything longer used to reach Postgres and fail
+// there as a 500; now it is a clean validation error.
 export const minorUnitsSchema = z
   .string()
-  .regex(/^\d+$/, 'must be a non-negative integer string of minor units (kuruş)')
+  .regex(/^\d{1,18}$/, 'must be a non-negative integer string of minor units (kuruş), at most 18 digits')
   .transform((v) => BigInt(v));
 export type MinorUnitsInput = z.infer<typeof minorUnitsSchema>;
 
@@ -41,3 +44,11 @@ export const searchFileSchema = paginationSchema.extend({
   customerId: z.string().uuid().optional(),
 });
 export type SearchFileInput = z.infer<typeof searchFileSchema>;
+
+// POST /files/:id/cancel — a file opened by mistake. DRAFT: always (nothing
+// is booked yet). ACTIVE: FILE_CLOSE permission and no live collections
+// (§8 fileTransitions); its DEBT line is reversed, never deleted.
+export const cancelFileSchema = z.object({
+  reason: z.string().trim().min(10, 'reason must be at least 10 characters').max(1000),
+});
+export type CancelFileInput = z.infer<typeof cancelFileSchema>;

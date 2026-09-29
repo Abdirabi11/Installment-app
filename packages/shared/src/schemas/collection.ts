@@ -35,6 +35,9 @@ export const postCollectionSchema = z.object({
   // the UI must show the warning and require this before resubmitting.
   // Stored on the audit log entry so the choice stays auditable.
   targetedAcknowledged: z.boolean().optional(),
+  // Required (by the service) when paidAt is further back than the
+  // backdating window — only supervisors may do that, and it is audited.
+  backdateReason: z.string().max(1000).optional(),
 });
 export type PostCollectionInput = z.infer<typeof postCollectionSchema>;
 
