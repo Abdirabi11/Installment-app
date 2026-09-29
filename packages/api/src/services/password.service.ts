@@ -4,6 +4,7 @@ import { disconnectSessionFamily } from '../realtime/emitter.js';
 import { DomainError, UnauthorizedError } from '../security/errors.js';
 import { hashPassword, verifyPassword } from '../security/password.js';
 import { writeAuditLog, writeSecurityEvent } from './audit.service.js';
+import { lockUserSessions } from './session.service.js';
 
 type Meta = { ip: string | null; userAgent: string | null };
 
@@ -53,6 +54,7 @@ export const changePassword = async (
   const passwordHash = await hashPassword(newPassword);
 
   const { revokedFamilies, revokedCount } = await prisma.$transaction(async (tx) => {
+    await lockUserSessions(tx, userId);
     const current = await tx.session.findUniqueOrThrow({ where: { id: currentSessionId }, select: { familyId: true } });
     // Every other session ends: if the password was compromised, whoever
     // used it must not keep a session past the change. This one stays.

@@ -11,6 +11,7 @@ import { DomainError, NotFoundError } from '../security/errors.js';
 import { hashPassword } from '../security/password.js';
 import { rolesEligibleForPermission } from '../security/rbac.js';
 import { writeAuditLog } from './audit.service.js';
+import { lockUserSessions } from './session.service.js';
 
 // ══════════ SYSTEM_ADMIN user & permission management — §13, §14 ══════════
 // Every mutation writes its AuditLog row inside the same transaction as the
@@ -300,6 +301,7 @@ export const terminateSessions = async (
       familyId = session.familyId;
     }
 
+    await lockUserSessions(tx, targetUserId);
     const revoked = await tx.session.updateMany({
       where: { userId: targetUserId, revokedAt: null, ...(familyId ? { familyId } : {}) },
       data: { revokedAt: now },
@@ -353,6 +355,7 @@ export const resetTotp = async (
       data: { totpEnabled: false, totpSecret: null, totpLastStep: null },
     });
     const cleared = await tx.recoveryCode.deleteMany({ where: { userId: targetUserId, usedAt: null } });
+    await lockUserSessions(tx, targetUserId);
     const revoked = await tx.session.updateMany({ where: { userId: targetUserId, revokedAt: null }, data: { revokedAt: now } });
 
     await writeAuditLog(tx, trace, {
@@ -400,6 +403,7 @@ export const deactivateUser = async (
       throw new DomainError('USER_ALREADY_INACTIVE', 'User is already deactivated');
     }
     await tx.user.update({ where: { id: targetUserId }, data: { isActive: false } });
+    await lockUserSessions(tx, targetUserId);
     const revoked = await tx.session.updateMany({ where: { userId: targetUserId, revokedAt: null }, data: { revokedAt: now } });
 
     await writeAuditLog(tx, trace, {

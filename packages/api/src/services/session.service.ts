@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import type { Session } from '@prisma/client';
+import type { Prisma, Session } from '@prisma/client';
 
 import { prisma } from '../db.js';
 import { logWithContext } from '../observability/logger.js';
@@ -72,34 +72,128 @@ export const createSession = async (
   return { session, refreshToken };
 };
 
-const revokeFamily = (familyId: string): Promise<{ count: number }> =>
-  prisma.session.updateMany({
-    where: { familyId, revokedAt: null },
-    data: { revokedAt: new Date() },
+// Every transaction that creates or revokes a user's sessions takes this
+// lock first (rotation, grace siblings, logout, reuse revocation, admin
+// termination, 2FA reset, password change). Without it a session created
+// concurrently with a revocation could commit after the revoking UPDATE
+// took its snapshot and survive it — a live session in a family just
+// revoked for theft. Per user, so unrelated logins never wait on each other.
+export const lockUserSessions = async (tx: Prisma.TransactionClient, userId: string): Promise<void> => {
+  await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`sessions:${userId}`}, 0))`;
+};
+
+const revokeFamily = (userId: string, familyId: string): Promise<{ count: number }> =>
+  prisma.$transaction(async (tx) => {
+    await lockUserSessions(tx, userId);
+    return tx.session.updateMany({ where: { familyId, revokedAt: null }, data: { revokedAt: new Date() } });
   });
 
-// Explicit logout (§6.1 "Sessions: revocable server-side"): revokes only the
-// one session the presented cookie names, not its whole family — unlike
-// reuse detection, an intentional logout on one device has no reason to
-// sign the user out of a different device's still-valid session.
+// Explicit logout (§6.1 "Sessions: revocable server-side"): ends the login
+// the presented cookie belongs to — its whole rotation family, including
+// any grace-window siblings, so no stray row keeps it alive. Other devices
+// signed in separately are other families and stay signed in.
 export const revokeSessionByToken = async (presentedToken: string): Promise<{ sessionId: string; userId: string } | null> => {
   const tokenHash = hashRefreshToken(presentedToken);
   const existing = await prisma.session.findUnique({ where: { refreshTokenHash: tokenHash } });
   if (!existing || existing.revokedAt) {
     return null;
   }
-  await prisma.session.update({ where: { id: existing.id }, data: { revokedAt: new Date() } });
+  await revokeFamily(existing.userId, existing.familyId);
   return { sessionId: existing.id, userId: existing.userId };
 };
 
+// §6.1 rotation grace window. A full page load spends a refresh, so a
+// reload fired while the previous refresh is still in flight presents the
+// token that refresh just consumed; before this window that was reported as
+// theft and signed the user out everywhere. A consumed token is accepted
+// again only if all of these hold, otherwise it is reuse as before:
+//   - it was consumed by rotation (not by logout, admin termination or
+//     reuse detection) at most ROTATION_GRACE_MS ago;
+//   - the request comes from the same client (IP and user agent) as the
+//     rotation that consumed it — a thief replaying from elsewhere is still
+//     caught, however fast;
+//   - the rotation family is still alive (nobody has ended the session).
+// It then gets a sibling session in the same family; the successor already
+// issued stays valid, since the browser may have kept either cookie.
+export const ROTATION_GRACE_MS = 15_000;
+
+const withinRotationGrace = (row: Session, meta: SessionMeta, now: Date): boolean =>
+  row.rotatedAt !== null &&
+  now.getTime() - row.rotatedAt.getTime() <= ROTATION_GRACE_MS &&
+  row.rotatedByIp === meta.ip &&
+  row.rotatedByUserAgent === meta.userAgent;
+
+// A new row in `from`'s family carrying its MFA and step-up state: rotation
+// proves possession of the refresh token, not of a second factor, so it can
+// keep but never grant either.
+const successorData = (from: Session, meta: SessionMeta, refreshToken: string) => ({
+  userId: from.userId,
+  refreshTokenHash: hashRefreshToken(refreshToken),
+  familyId: from.familyId,
+  ip: meta.ip,
+  userAgent: meta.userAgent,
+  expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
+  mfaAt: from.mfaAt,
+  stepUpAt: from.stepUpAt,
+});
+
+const reportReuse = async (existing: Session, meta: SessionMeta, note: string): Promise<never> => {
+  await revokeFamily(existing.userId, existing.familyId);
+  logWithContext('error', 'refresh token reuse detected — family revoked', {
+    familyId: existing.familyId,
+    userId: existing.userId,
+    sessionId: existing.id,
+    note,
+  });
+  // §14.1 "refresh-token reuse detections" — a reused refresh token means
+  // a stolen token is in play; this is exactly what the security screen
+  // exists to surface.
+  await writeSecurityEvent({
+    eventType: 'SESSION_REVOKED',
+    userId: existing.userId,
+    entityType: 'Session',
+    entityId: existing.familyId,
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+    note,
+  });
+  throw new RefreshTokenReuseError('Refresh token reuse detected');
+};
+
+// A consumed token came back: the grace window above, or reuse. One
+// decision for both the plain case and a lost race, so they cannot drift.
+// The liveness check and the sibling insert happen under the user's
+// session lock, so a revocation is either fully before (no sibling) or
+// fully after (sibling revoked with the rest).
+const handleConsumed = async (row: Session, meta: SessionMeta, now: Date, note: string): Promise<IssuedSession & { userId: string }> => {
+  if (withinRotationGrace(row, meta, now)) {
+    const refreshToken = generateRefreshToken();
+    const sibling = await prisma.$transaction(async (tx) => {
+      await lockUserSessions(tx, row.userId);
+      const alive = await tx.session.count({ where: { familyId: row.familyId, revokedAt: null, expiresAt: { gt: now } } });
+      return alive > 0 ? tx.session.create({ data: successorData(row, meta, refreshToken) }) : null;
+    });
+    if (sibling) {
+      logWithContext('warn', 'refresh token presented again within the rotation grace window — sibling session issued', {
+        familyId: row.familyId,
+        userId: row.userId,
+        sessionId: row.id,
+      });
+      return { session: sibling, refreshToken, userId: row.userId };
+    }
+  }
+  return reportReuse(row, meta, note);
+};
+
 // Rotation with reuse detection (§6.1): each refresh consumes the current
-// Session row (revokedAt set) and issues a brand new row in the same
-// family. Presenting an already-consumed or unknown token revokes the whole
-// family and is reported as reuse — a reused refresh token means a stolen
-// token is in play.
+// Session row (revokedAt + rotatedAt set) and issues a brand new row in the
+// same family. Presenting an already-consumed token outside the grace
+// window above revokes the whole family and is reported as reuse — a
+// reused refresh token means a stolen token is in play.
 export const rotateSession = async (
   presentedToken: string,
   meta: SessionMeta,
+  now: Date = new Date(),
 ): Promise<IssuedSession & { userId: string }> => {
   const tokenHash = hashRefreshToken(presentedToken);
   const existing = await prisma.session.findUnique({ where: { refreshTokenHash: tokenHash } });
@@ -109,62 +203,33 @@ export const rotateSession = async (
   }
 
   if (existing.revokedAt) {
-    await revokeFamily(existing.familyId);
-    logWithContext('error', 'refresh token reuse detected — family revoked', {
-      familyId: existing.familyId,
-      userId: existing.userId,
-      sessionId: existing.id,
-    });
-    // §14.1 "refresh-token reuse detections" — a reused refresh token means
-    // a stolen token is in play; this is exactly what the security screen
-    // exists to surface.
-    await writeSecurityEvent({
-      eventType: 'SESSION_REVOKED',
-      userId: existing.userId,
-      entityType: 'Session',
-      entityId: existing.familyId,
-      ip: meta.ip,
-      userAgent: meta.userAgent,
-      note: 'refresh_token_reuse',
-    });
-    throw new RefreshTokenReuseError('Refresh token reuse detected');
+    return handleConsumed(existing, meta, now, 'refresh_token_reuse');
   }
 
-  if (existing.expiresAt < new Date()) {
+  if (existing.expiresAt < now) {
     throw new RefreshTokenInvalidError('Refresh token expired');
   }
 
-  // Atomic compare-and-swap: only the first concurrent request to claim this
-  // row succeeds; a loser treats it as reuse rather than silently retrying.
-  const claim = await prisma.session.updateMany({
-    where: { id: existing.id, revokedAt: null },
-    data: { revokedAt: new Date() },
+  // Claim and successor commit together under the user's session lock: a
+  // concurrent request for the same token waits, then finds the token
+  // consumed and the successor already in place — never a family with no
+  // live row, never a successor slipping past a revocation.
+  const refreshToken = generateRefreshToken();
+  const session = await prisma.$transaction(async (tx) => {
+    await lockUserSessions(tx, existing.userId);
+    const claim = await tx.session.updateMany({
+      where: { id: existing.id, revokedAt: null },
+      data: { revokedAt: now, rotatedAt: now, rotatedByIp: meta.ip, rotatedByUserAgent: meta.userAgent },
+    });
+    if (claim.count === 0) return null;
+    return tx.session.create({ data: successorData(existing, meta, refreshToken) });
   });
-  if (claim.count === 0) {
-    await revokeFamily(existing.familyId);
-    logWithContext('error', 'refresh token reuse detected (race) — family revoked', {
-      familyId: existing.familyId,
-      userId: existing.userId,
-      sessionId: existing.id,
-    });
-    await writeSecurityEvent({
-      eventType: 'SESSION_REVOKED',
-      userId: existing.userId,
-      entityType: 'Session',
-      entityId: existing.familyId,
-      ip: meta.ip,
-      userAgent: meta.userAgent,
-      note: 'refresh_token_reuse_race',
-    });
-    throw new RefreshTokenReuseError('Refresh token reuse detected');
-  }
 
-  // mfaAt carries over: rotation proves possession of the refresh token,
-  // not of a second factor, so it can keep but never grant MFA status.
-  const { session, refreshToken } = await createSession(existing.userId, meta, existing.mfaAt, existing.familyId);
-  if (existing.stepUpAt) {
-    await prisma.session.update({ where: { id: session.id }, data: { stepUpAt: existing.stepUpAt } });
-    session.stepUpAt = existing.stepUpAt;
+  if (!session) {
+    // Lost the race: another request rotated this token first. Same client
+    // within the window (two tabs, a reload) → sibling; anything else → reuse.
+    const consumed = await prisma.session.findUniqueOrThrow({ where: { id: existing.id } });
+    return handleConsumed(consumed, meta, now, 'refresh_token_reuse_race');
   }
 
   return { session, refreshToken, userId: existing.userId };

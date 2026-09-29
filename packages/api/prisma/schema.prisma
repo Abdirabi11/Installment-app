@@ -73,6 +73,12 @@ model Session {
   mfaAt            DateTime?           // when this session passed 2FA (TOTP / recovery code / enrollment); carried across rotation
   expiresAt        DateTime
   revokedAt        DateTime?
+  // Set only when the row was consumed by refresh rotation (never by
+  // logout, admin termination or reuse detection), with the rotating
+  // request's client — the §6.1 rotation grace window keys off these.
+  rotatedAt          DateTime?
+  rotatedByIp        String?
+  rotatedByUserAgent String?
   createdAt        DateTime @default(now())
   @@index([userId, revokedAt])
   @@index([familyId, revokedAt]) // per-request liveness check (session.service assertSessionAlive)
