@@ -22,7 +22,9 @@ const isApiErrorBody = (data: unknown): data is ApiErrorBody =>
 // show next to its fields, instead of every call site re-deriving it.
 export const getApiErrorMessage = (error: unknown, fallback = 'Something went wrong. Please try again.'): string => {
   if (isAxiosError(error) && isApiErrorBody(error.response?.data)) {
-    return error.response.data.error.message;
+    // Turkish text for the codes any screen can hit; the server's own
+    // (English, developer-facing) message otherwise.
+    return COMMON_ERROR_MESSAGES[error.response.data.error.code] ?? error.response.data.error.message;
   }
   if (error instanceof Error) {
     return error.message;
@@ -71,6 +73,7 @@ export const describeApiError = (error: unknown, messages: Readonly<Record<strin
 
 const COMMON_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   VALIDATION_ERROR: 'Girilen bilgiler geçersiz; işaretli alanları kontrol edin.',
+  ASSIGNEE_NOT_IN_BRANCH: 'Sorumlu personel, kaydın şubesinde çalışan aktif bir tahsilat personeli veya şube müdürü olmalıdır.',
   ROLE_NOT_ELIGIBLE: 'Bu işlem için rolünüz yetkili değil.',
   PERMISSION_MISSING: 'Bu işlem için gerekli yetkiye sahip değilsiniz.',
   STEP_UP_REQUIRED: 'Bu işlem için kimlik doğrulama kodunuzu yeniden girmeniz gerekiyor.',

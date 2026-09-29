@@ -5,6 +5,7 @@ import { prisma } from '../db.js';
 import type { TraceContext } from '../middlewares/traceContext.js';
 import type { AuthContext } from '../security/authContext.js';
 import { ForbiddenError, NotFoundError } from '../security/errors.js';
+import { assertAssignableInBranch } from './assignee.util.js';
 import { writeAuditLog } from './audit.service.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
 import { generateFileNo } from './sequence.util.js';
@@ -92,6 +93,9 @@ export const createFile = async (
 ): Promise<ReceivableFileDto> => {
   assertFileAccess(auth);
   const { branchId, assignedUserId } = constrainToScope(auth, input.branchId, input.assignedUserId);
+  if (assignedUserId !== undefined) {
+    await assertAssignableInBranch(prisma, assignedUserId, branchId);
+  }
 
   // The customer must already be visible to this actor's scope — a file
   // cannot be opened for a customer the caller couldn't otherwise see.

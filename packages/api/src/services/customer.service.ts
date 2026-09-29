@@ -6,6 +6,7 @@ import type { TraceContext } from '../middlewares/traceContext.js';
 import type { AuthContext } from '../security/authContext.js';
 import { computeBlindIndex, decrypt, encrypt } from '../security/encryption.js';
 import { ForbiddenError, NotFoundError } from '../security/errors.js';
+import { assertAssignableInBranch } from './assignee.util.js';
 import { writeAuditLog } from './audit.service.js';
 
 // §13.1 — Scope is enforced in the repository/service layer, not the route,
@@ -132,6 +133,9 @@ export const createCustomer = async (
 ): Promise<CustomerDetailDto> => {
   assertCustomerAccess(auth);
   const { branchId, assignedUserId } = constrainToScope(auth, input.branchId, input.assignedUserId);
+  if (assignedUserId !== undefined) {
+    await assertAssignableInBranch(prisma, assignedUserId, branchId);
+  }
 
   const customer = await prisma.$transaction(async (tx) => {
     const created = await tx.customer.create({
@@ -197,6 +201,11 @@ export const updateCustomer = async (
     const branchId = input.branchId ?? existing.branchId;
     const assignedUserId = input.assignedUserId ?? existing.assignedUserId ?? undefined;
     const constrained = constrainToScope(auth, branchId, assignedUserId);
+    // Only when this update touches assignment — an unrelated edit (a phone
+    // number) must not fail on an assignment made before this rule existed.
+    if ((input.assignedUserId !== undefined || input.branchId !== undefined) && constrained.assignedUserId !== undefined) {
+      await assertAssignableInBranch(tx, constrained.assignedUserId, constrained.branchId);
+    }
 
     const result = await tx.customer.update({
       where: { id },
