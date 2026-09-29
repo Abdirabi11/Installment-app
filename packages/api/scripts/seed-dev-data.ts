@@ -9,13 +9,14 @@
 // business data (customers, files, plans, collections, ledger, advances,
 // refunds, promises, tasks, interactions, documents, …) and the users /
 // branches a previous run created (…@dev.alacak.test, owner@example.com,
-// accounting@example.com, DEV-*), so it can be re-run for a fresh state.
+// accounting*@example.com, DEV-*), so it can be re-run for a fresh state.
 // Admin accounts and anything else are untouched.
 //
 // Standard logins (password AgentPassword2026!): owner@example.com — the
 // clinic owner, GENERAL_MANAGER with every permission the operation matrix
-// allows that role (§13.2); accounting@example.com — ACCOUNTING. Both roles
-// require TOTP, enrolled on first login.
+// allows that role (§13.2); accounting@example.com — ACCOUNTING lead, plus
+// accounting.staff1/2@example.com (ACCOUNTING, no extra permissions). Both
+// roles require TOTP, enrolled on first login.
 // audit_logs rows stay: they are append-only by design (INV-9).
 //
 // Every financial fact is produced by the real services — createFile,
@@ -65,7 +66,13 @@ const EMAIL_DOMAIN = 'dev.alacak.test';
 // The standard demo logins, outside EMAIL_DOMAIN so they are easy to type.
 const OWNER_EMAIL = 'owner@example.com';
 const ACCOUNTING_EMAIL = 'accounting@example.com';
-const STANDARD_EMAILS = [OWNER_EMAIL, ACCOUNTING_EMAIL];
+// The rest of the accounting team: the role only, no sensitive permissions
+// (refunds and cancellations stay with the lead, accounting@example.com).
+const ACCOUNTING_STAFF = [
+  { email: 'accounting.staff1@example.com', fullName: 'Burak Aydın' },
+  { email: 'accounting.staff2@example.com', fullName: 'Selin Koç' },
+];
+const STANDARD_EMAILS = [OWNER_EMAIL, ACCOUNTING_EMAIL, ...ACCOUNTING_STAFF.map((a) => a.email)];
 // Everything the operation matrix (§13.2) lets a GENERAL_MANAGER do on
 // top of the role baseline. Each still needs a fresh TOTP step-up at use.
 const OWNER_PERMISSIONS: Permission[] = [
@@ -225,8 +232,9 @@ const seedOrganisation = async () => {
   const zeynep = await mk('zeynep.arslan', 'Zeynep Arslan', 'COLLECTION_AGENT', ank.id);
   const hakan = await mk('hakan.celik', 'Hakan Çelik', 'BRANCH_MANAGER', ist.id, ['COLLECTION_CANCEL', 'DUE_DATE_CHANGE', 'FILE_CLOSE']);
   const elif = await mk(ACCOUNTING_EMAIL, 'Elif Şahin', 'ACCOUNTING', null, ['REFUND_ISSUE', 'COLLECTION_CANCEL']);
+  for (const staff of ACCOUNTING_STAFF) await mk(staff.email, staff.fullName, 'ACCOUNTING', null);
   const owner = await mk(OWNER_EMAIL, 'Kemal Öztürk', 'GENERAL_MANAGER', null, OWNER_PERMISSIONS);
-  console.log('• 2 branches, 3 agents, 1 branch manager, 1 accounting user, 1 owner (general manager)');
+  console.log(`• 2 branches, 3 agents, 1 branch manager, ${1 + ACCOUNTING_STAFF.length} accounting users, 1 owner (general manager)`);
   return { ist, ank, ayse, mehmet, zeynep, hakan, elif, owner };
 };
 
@@ -644,7 +652,8 @@ const main = async (): Promise<void> => {
   console.log('✔ nightly reconciliation: 0 mismatches');
   console.log(`\nLog in with any of these (password ${PASSWORD}):`);
   console.log(`  ${OWNER_EMAIL}  — clinic owner (GENERAL_MANAGER): every branch, executive summary, all sensitive permissions`);
-  console.log(`  ${ACCOUNTING_EMAIL}  — accounting`);
+  console.log(`  ${ACCOUNTING_EMAIL}  — accounting lead (refunds, collection cancellation)`);
+  for (const staff of ACCOUNTING_STAFF) console.log(`  ${staff.email}  — accounting staff`);
   for (const u of ['ayse.yilmaz', 'mehmet.demir', 'zeynep.arslan', 'hakan.celik']) console.log(`  ${u}@${EMAIL_DOMAIN}`);
   console.log('  (owner and accounting: 2FA is mandatory for these roles, so the first login walks through TOTP enrollment.)');
 };
