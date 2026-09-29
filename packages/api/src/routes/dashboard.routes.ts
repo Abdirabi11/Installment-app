@@ -1,7 +1,7 @@
-import { dashboardFilterSchema } from '@alacak-takip/shared';
+import { dashboardFilterSchema, executiveSummaryQuerySchema } from '@alacak-takip/shared';
 import { Router, type Router as RouterType } from 'express';
 
-import { getDashboardHandler } from '../handlers/dashboard.handlers.js';
+import { getDashboardHandler, getExecutiveSummaryHandler } from '../handlers/dashboard.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
 import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
 import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
@@ -16,4 +16,15 @@ dashboardRouter.get(
   rbacMiddleware('VIEW_DASHBOARD'),
   validate({ query: dashboardFilterSchema }),
   getDashboardHandler,
+);
+
+// Owner / general-manager summary: every branch, so GENERAL_MANAGER and
+// ACCOUNTING only (enforced in executive.service.ts, §13.1).
+dashboardRouter.get(
+  '/dashboard/executive',
+  authMiddleware,
+  globalApiRateLimiter,
+  rbacMiddleware('VIEW_DASHBOARD'),
+  validate({ query: executiveSummaryQuerySchema }),
+  getExecutiveSummaryHandler,
 );

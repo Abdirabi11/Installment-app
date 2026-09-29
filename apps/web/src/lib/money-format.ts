@@ -31,3 +31,17 @@ export const formatRatio = (ratio: number): string => PERCENT.format(ratio);
 // Plain decimals (e.g. an average score): 42,5
 const DECIMAL_1 = new Intl.NumberFormat('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 1 });
 export const formatDecimal = (n: number): string => DECIMAL_1.format(n);
+
+// Whole units for headline figures (executive summary): 548.600 ₺. Rounded
+// half away from zero in bigint — kuruş never pass through a float.
+export const formatMinorUnitsWhole = (minorUnits: string | bigint, currency: string): string => {
+  const value = typeof minorUnits === 'bigint' ? minorUnits : BigInt(minorUnits);
+  const negative = value < 0n;
+  const abs = negative ? -value : value;
+  const whole = (abs + 50n) / 100n;
+  return `${negative && whole > 0n ? '-' : ''}${GROUPED_INTEGER.format(whole)} ${currencySign(currency)}`;
+};
+
+// Basis points (10000 = 100%) as a percentage: %36,4 — "—" when there is
+// nothing to measure (null).
+export const formatBps = (bps: number | null): string => (bps === null ? '—' : PERCENT.format(bps / 10_000));

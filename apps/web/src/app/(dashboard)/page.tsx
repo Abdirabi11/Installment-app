@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useMemo } from 'react';
 
 import { DashboardFiltersBar } from './_components/dashboard-filters';
+import { ExecutiveSummary } from './_components/executive/executive-summary';
 import { KpiCard } from './_components/kpi-card';
 import { getDashboard } from '@/lib/dashboard-api';
 import { formatDashboardAmount } from '@/lib/dashboard-money';
@@ -98,10 +99,20 @@ export default function DashboardPage() {
   }
 
   const isForbidden = isAxiosError(query.error) && query.error.response?.status === 403;
+  // The owner / general manager gets the visual executive summary first;
+  // the detailed indicators stay underneath.
+  const isExecutive = user.role === 'GENERAL_MANAGER';
 
   return (
     <div className="flex flex-col gap-6">
       <h1 className="text-xl font-semibold text-slate-900">Gösterge Paneli</h1>
+
+      {isExecutive && (
+        <>
+          <ExecutiveSummary dateFrom={filters.dateFrom} dateTo={filters.dateTo} />
+          <h2 className="mt-4 border-t border-slate-200 pt-6 text-lg font-semibold text-slate-900">Detaylı Göstergeler</h2>
+        </>
+      )}
 
       <DashboardFiltersBar role={user.role} filters={filters} onChange={updateFilter} />
 

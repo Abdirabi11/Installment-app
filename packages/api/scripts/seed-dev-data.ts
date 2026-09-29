@@ -8,8 +8,14 @@
 // DATABASE_URL points at a local database. Every run first WIPES all
 // business data (customers, files, plans, collections, ledger, advances,
 // refunds, promises, tasks, interactions, documents, …) and the users /
-// branches a previous run created (…@dev.alacak.test, DEV-*), so it can be
-// re-run for a fresh state. Admin accounts and anything else are untouched.
+// branches a previous run created (…@dev.alacak.test, owner@example.com,
+// accounting@example.com, DEV-*), so it can be re-run for a fresh state.
+// Admin accounts and anything else are untouched.
+//
+// Standard logins (password AgentPassword2026!): owner@example.com — the
+// clinic owner, GENERAL_MANAGER with every permission the operation matrix
+// allows that role (§13.2); accounting@example.com — ACCOUNTING. Both roles
+// require TOTP, enrolled on first login.
 // audit_logs rows stay: they are append-only by design (INV-9).
 //
 // Every financial fact is produced by the real services — createFile,
@@ -41,7 +47,9 @@ import { prisma } from '../src/db.js';
 import { redis } from '../src/redis.js';
 import type { AuthContext } from '../src/security/authContext.js';
 import { hashPassword } from '../src/security/password.js';
+import { rolesEligibleForPermission } from '../src/security/rbac.js';
 import { agingTaskGenerator, dailyStatusSweep } from '../src/services/aging.service.js';
+import { writeAuditLog } from '../src/services/audit.service.js';
 import { cancelCollection, postCollection } from '../src/services/collection.service.js';
 import { createCustomer } from '../src/services/customer.service.js';
 import { createFile } from '../src/services/file.service.js';
@@ -54,6 +62,22 @@ import { createTask, updateTask } from '../src/services/task.service.js';
 
 const PASSWORD = 'AgentPassword2026!';
 const EMAIL_DOMAIN = 'dev.alacak.test';
+// The standard demo logins, outside EMAIL_DOMAIN so they are easy to type.
+const OWNER_EMAIL = 'owner@example.com';
+const ACCOUNTING_EMAIL = 'accounting@example.com';
+const STANDARD_EMAILS = [OWNER_EMAIL, ACCOUNTING_EMAIL];
+// Everything the operation matrix (§13.2) lets a GENERAL_MANAGER do on
+// top of the role baseline. Each still needs a fresh TOTP step-up at use.
+const OWNER_PERMISSIONS: Permission[] = [
+  'RESTRUCTURE_APPROVE',
+  'COLLECTION_CANCEL',
+  'REFUND_ISSUE',
+  'DEBT_REDUCE',
+  'DEBT_WRITE_OFF',
+  'DUE_DATE_CHANGE',
+  'LEGAL_TRANSFER',
+  'FILE_CLOSE',
+];
 const BRANCH_PREFIX = 'DEV-';
 const META = { ip: '127.0.0.1', userAgent: 'seed-dev-data' } as const;
 
@@ -113,7 +137,9 @@ const vkn = (): string => String(1_000_000_000 + Math.floor(rand() * 8_999_999_9
 
 // ══════════ Wipe ══════════
 const wipe = async (): Promise<void> => {
-  const seededUsers = (await prisma.user.findMany({ where: { email: { endsWith: `@${EMAIL_DOMAIN}` } }, select: { id: true } })).map((u) => u.id);
+  const seededUsers = (
+    await prisma.user.findMany({ where: { OR: [{ email: { endsWith: `@${EMAIL_DOMAIN}` } }, { email: { in: STANDARD_EMAILS } }] }, select: { id: true } })
+  ).map((u) => u.id);
   // Children before parents; everything business-side goes.
   await prisma.reconciliationFinding.deleteMany({});
   await prisma.domainEventLog.deleteMany({});
@@ -161,22 +187,47 @@ const seedOrganisation = async () => {
   const passwordHash = await hashPassword(PASSWORD);
   const grantor = (await prisma.user.findFirst({ where: { role: 'SYSTEM_ADMIN' }, select: { id: true } }))?.id;
 
-  const mk = async (email: string, fullName: string, role: Role, branchId: string | null, permissions: Permission[] = []): Promise<Actor> => {
-    const u = await prisma.user.create({
-      data: { email: `${email}@${EMAIL_DOMAIN}`, fullName, role, branchId, passwordHash, mustChangePassword: false, isActive: true },
-    });
+  // `login` is a full address or a name under EMAIL_DOMAIN. Permission
+  // grants go the way admin.service's grantPermission does them: only to a
+  // role the matrix makes eligible, each with its permission.grant audit
+  // row in the same transaction (§13, INV-8).
+  const mk = async (login: string, fullName: string, role: Role, branchId: string | null, permissions: Permission[] = []): Promise<Actor> => {
+    const email = login.includes('@') ? login : `${login}@${EMAIL_DOMAIN}`;
     for (const permission of permissions) {
-      await prisma.userPermission.create({ data: { userId: u.id, permission, grantedBy: grantor ?? u.id } });
+      if (!rolesEligibleForPermission(permission).includes(role)) {
+        throw new Error(`seed: ${permission} does not apply to role ${role}`);
+      }
     }
-    return actor(u.id, fullName, role, branchId);
+    const id = await prisma.$transaction(async (tx) => {
+      const u = await tx.user.create({
+        data: { email, fullName, role, branchId, passwordHash, mustChangePassword: false, isActive: true },
+      });
+      for (const permission of permissions) {
+        const grantedBy = grantor ?? u.id;
+        await tx.userPermission.create({ data: { userId: u.id, permission, grantedBy } });
+        await writeAuditLog(tx, undefined, {
+          userId: grantedBy,
+          action: 'permission.grant',
+          entityType: 'UserPermission',
+          entityId: `${u.id}:${permission}`,
+          newValue: { targetUserId: u.id, permission, grantedBy, expiresAt: null },
+          ip: META.ip,
+          userAgent: META.userAgent,
+          note: 'Geliştirme verisi (seed:dev)',
+        });
+      }
+      return u.id;
+    });
+    return actor(id, fullName, role, branchId);
   };
   const ayse = await mk('ayse.yilmaz', 'Ayşe Yılmaz', 'COLLECTION_AGENT', ist.id);
   const mehmet = await mk('mehmet.demir', 'Mehmet Demir', 'COLLECTION_AGENT', ist.id);
   const zeynep = await mk('zeynep.arslan', 'Zeynep Arslan', 'COLLECTION_AGENT', ank.id);
   const hakan = await mk('hakan.celik', 'Hakan Çelik', 'BRANCH_MANAGER', ist.id, ['COLLECTION_CANCEL', 'DUE_DATE_CHANGE', 'FILE_CLOSE']);
-  const elif = await mk('elif.sahin', 'Elif Şahin', 'ACCOUNTING', null, ['REFUND_ISSUE', 'COLLECTION_CANCEL']);
-  console.log('• 2 branches, 3 agents, 1 branch manager, 1 accounting user');
-  return { ist, ank, ayse, mehmet, zeynep, hakan, elif };
+  const elif = await mk(ACCOUNTING_EMAIL, 'Elif Şahin', 'ACCOUNTING', null, ['REFUND_ISSUE', 'COLLECTION_CANCEL']);
+  const owner = await mk(OWNER_EMAIL, 'Kemal Öztürk', 'GENERAL_MANAGER', null, OWNER_PERMISSIONS);
+  console.log('• 2 branches, 3 agents, 1 branch manager, 1 accounting user, 1 owner (general manager)');
+  return { ist, ank, ayse, mehmet, zeynep, hakan, elif, owner };
 };
 
 // ══════════ Customers ══════════
@@ -592,8 +643,10 @@ const main = async (): Promise<void> => {
   console.log(`• advances with a balance: ${advances.filter((a) => a.amount.greaterThan(a.usedAmount)).length}`);
   console.log('✔ nightly reconciliation: 0 mismatches');
   console.log(`\nLog in with any of these (password ${PASSWORD}):`);
-  for (const u of ['ayse.yilmaz', 'mehmet.demir', 'zeynep.arslan', 'hakan.celik', 'elif.sahin']) console.log(`  ${u}@${EMAIL_DOMAIN}`);
-  console.log('  (elif.sahin is ACCOUNTING: 2FA is mandatory, so the first login walks through TOTP enrollment.)');
+  console.log(`  ${OWNER_EMAIL}  — clinic owner (GENERAL_MANAGER): every branch, executive summary, all sensitive permissions`);
+  console.log(`  ${ACCOUNTING_EMAIL}  — accounting`);
+  for (const u of ['ayse.yilmaz', 'mehmet.demir', 'zeynep.arslan', 'hakan.celik']) console.log(`  ${u}@${EMAIL_DOMAIN}`);
+  console.log('  (owner and accounting: 2FA is mandatory for these roles, so the first login walks through TOTP enrollment.)');
 };
 
 main()

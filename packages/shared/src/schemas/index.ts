@@ -14,3 +14,4 @@ export * from './statement.js';
 export * from './task.js';
 export * from './webhook.js';
 export * from './interaction.js';
+export * from './executive.js';

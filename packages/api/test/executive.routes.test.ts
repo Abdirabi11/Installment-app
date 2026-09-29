@@ -1,0 +1,194 @@
+import { randomUUID } from 'node:crypto';
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { createActiveFile, day, post, setupHarness, type Actor, type Harness } from './support/moneyHarness.js';
+
+// GET /dashboard/executive — the owner / general-manager summary. Built on
+// a fresh branch with a known portfolio so every figure of that branch can
+// be asserted exactly; the company-wide total shares the database with the
+// other suites, so it is checked through invariants instead.
+let h: Harness;
+let gm: Actor;
+let admin: Actor;
+
+const ymd = (d: { year: number; month: number; day: number }): string =>
+  `${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
+const PERIOD = `dateFrom=${ymd(day(-45))}&dateTo=${ymd(day(0))}`;
+
+type Figures = Record<string, unknown> & {
+  branchId: string | null;
+  totalDebt: string;
+  settled: string;
+  notYetDue: string;
+  overdue: string;
+  overdueByBucket: Record<string, string>;
+  rank?: number;
+};
+type Summary = {
+  asOf: string;
+  dateFrom: string;
+  dateTo: string;
+  total: Figures;
+  branches: Figures[];
+  upcoming: Record<string, string>;
+  monthlyCollections: { month: string; amount: string }[];
+};
+
+beforeAll(async () => {
+  h = await setupHarness('EXEC');
+  const { signAccessToken } = await import('../src/security/jwt.js');
+  const make = async (role: 'GENERAL_MANAGER' | 'SYSTEM_ADMIN', name: string): Promise<Actor> => {
+    const user = await h.prisma.user.create({
+      data: { email: `${h.tag.toLowerCase()}-${name}@example.com`, passwordHash: 'x', fullName: `${h.tag} ${name}`, role },
+    });
+    const session = await h.prisma.session.create({
+      data: { userId: user.id, refreshTokenHash: `${h.tag}-${name}-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000), mfaAt: new Date() },
+    });
+    return { id: user.id, sessionId: session.id, token: await signAccessToken({ sub: user.id, role, branchId: null, sessionId: session.id, mfa: true }) };
+  };
+  gm = await make('GENERAL_MANAGER', 'gm');
+  admin = await make('SYSTEM_ADMIN', 'admin');
+
+  // File A: 1.200,00 = 200,00 down payment (collected at activation) + two
+  // installments of 500,00 due 40 and 10 days ago. A 300,00 payment then
+  // goes to the oldest: 200,00 left 40 days late (31–60), 500,00 left 10
+  // days late (8–30).
+  const a = await createActiveFile(
+    h,
+    '120000',
+    {
+      planType: 'CUSTOM',
+      count: 2,
+      intervalType: 'MONTHLY',
+      firstDueDate: day(-40),
+      customLines: [
+        { dueDate: day(-40), amount: '50000' },
+        { dueDate: day(-10), amount: '50000' },
+      ],
+    },
+    '20000',
+  );
+  const paid = await post(h, h.agent, a.fileId, { amount: '30000' });
+  expect(paid.status, JSON.stringify(paid.body)).toBe(201);
+
+  // File B: 900,00 in three installments, all in the future: in 5, 45 and
+  // 100 days.
+  const b = await createActiveFile(h, '90000', {
+    planType: 'CUSTOM',
+    count: 3,
+    intervalType: 'MONTHLY',
+    firstDueDate: day(5),
+    customLines: [
+      { dueDate: day(5), amount: '30000' },
+      { dueDate: day(45), amount: '30000' },
+      { dueDate: day(100), amount: '30000' },
+    ],
+  });
+
+  // A payment later cancelled (reversed): never counted as collected.
+  const mistaken = await post(h, h.agent, b.fileId, { amount: '10000' });
+  expect(mistaken.status, JSON.stringify(mistaken.body)).toBe(201);
+  const cancelled = await h.call(h.manager, 'POST', `/collections/${mistaken.body['id'] as string}/cancel`, { reason: 'posted to the wrong file' });
+  expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
+
+  // File C: 100,00 due 2 days ago, paid in full → COMPLETED. Out of the
+  // active portfolio, but its cash and its due installment count in the
+  // period.
+  const c = await createActiveFile(h, '10000', { planType: 'CUSTOM', count: 1, intervalType: 'MONTHLY', firstDueDate: day(-2), customLines: [{ dueDate: day(-2), amount: '10000' }] });
+  const settledC = await post(h, h.agent, c.fileId, { amount: '10000' });
+  expect(settledC.status, JSON.stringify(settledC.body)).toBe(201);
+  expect((await h.prisma.receivableFile.findUniqueOrThrow({ where: { id: c.fileId } })).status).toBe('COMPLETED');
+
+  const { redis } = await import('../src/redis.js');
+  const stale = await redis.keys('dashboard:v1:ALL:executive:*');
+  if (stale.length > 0) await redis.del(...stale);
+}, 120_000);
+
+afterAll(async () => {
+  const ids = [gm, admin].map((a) => a.id);
+  await h.prisma.session.deleteMany({ where: { userId: { in: ids } } });
+  await h.prisma.user.deleteMany({ where: { id: { in: ids } } });
+  await h.close();
+}, 60_000);
+
+const summary = async (actor: Actor, query = PERIOD): Promise<Summary> => {
+  const res = await h.call(actor, 'GET', `/dashboard/executive?${query}`);
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res.body as unknown as Summary;
+};
+
+const big = (s: string): bigint => BigInt(s);
+const sumBuckets = (b: Record<string, string>): bigint => Object.values(b).reduce((acc, v) => acc + big(v), 0n);
+
+describe('GET /dashboard/executive', () => {
+  it('reports the branch exactly: active portfolio only, period cash from every file, cancelled cash excluded', async () => {
+    const s = await summary(gm);
+    const mine = s.branches.find((b) => b.branchId === h.branch.id);
+    expect(mine).toBeDefined();
+    expect(mine).toMatchObject({
+      activeFileCount: 2,
+      overdueFileCount: 1,
+      totalDebt: '210000',
+      settled: '50000', // 200,00 down payment + 300,00 paid
+      notYetDue: '90000',
+      overdue: '70000',
+      overdueByBucket: { EARLY: '0', FOLLOW_UP: '50000', SERIOUS: '20000', CRITICAL: '0', LEGAL_CANDIDATE: '0' },
+      collectedInPeriod: '60000', // A's 500,00 + C's 100,00; B's cancelled 100,00 excluded
+      dueInPeriod: '110000', // A's two installments + C's
+      paidOfDueInPeriod: '40000',
+      settledBps: 2380, // 50.000 / 210.000, floored
+      overdueShareBps: 4375, // 70.000 / 160.000
+      periodCollectionBps: 3636, // 40.000 / 110.000, floored
+    });
+  });
+
+  it('the company total is the sum of the branches, and every part adds up', async () => {
+    const s = await summary(gm);
+    const t = s.total;
+    expect(t.branchId).toBeNull();
+    for (const key of ['totalDebt', 'settled', 'notYetDue', 'overdue', 'collectedInPeriod', 'dueInPeriod', 'paidOfDueInPeriod'] as const) {
+      expect(s.branches.reduce((acc, b) => acc + big(b[key] as string), 0n), key).toBe(big(t[key] as string));
+    }
+    for (const f of [t, ...s.branches]) {
+      expect(big(f.settled) + big(f.notYetDue) + big(f.overdue)).toBe(big(f.totalDebt));
+      expect(sumBuckets(f.overdueByBucket)).toBe(big(f.overdue));
+    }
+    expect(sumBuckets(s.upcoming)).toBe(big(t.notYetDue));
+  });
+
+  it('ranks branches 1..n and echoes the window it used', async () => {
+    const s = await summary(gm);
+    expect(s.branches.map((b) => b.rank)).toEqual(s.branches.map((_, i) => i + 1));
+    expect(s.dateFrom).toBe(ymd(day(-45)));
+    expect(s.dateTo).toBe(ymd(day(0)));
+    expect(s.asOf).toBe(ymd(day(0)));
+  });
+
+  it('gives six months of collections ending with the current month, including this branch’s cash', async () => {
+    const s = await summary(gm);
+    expect(s.monthlyCollections).toHaveLength(6);
+    expect(s.monthlyCollections.at(-1)?.month).toBe(ymd(day(0)).slice(0, 7));
+    expect(big(s.monthlyCollections.at(-1)?.amount ?? '0')).toBeGreaterThanOrEqual(60000n);
+  });
+
+  it('defaults the window to month-to-date', async () => {
+    const s = await summary(gm, '');
+    expect(s.dateFrom).toBe(`${ymd(day(0)).slice(0, 8)}01`);
+    expect(s.dateTo).toBe(ymd(day(0)));
+  });
+
+  it('accounting sees the same summary; branch staff and SYSTEM_ADMIN are refused', async () => {
+    const acct = await summary(h.accounting);
+    expect(acct.branches.find((b) => b.branchId === h.branch.id)).toMatchObject({ totalDebt: '210000' });
+    expect((await h.call(h.manager, 'GET', `/dashboard/executive?${PERIOD}`)).status).toBe(403);
+    expect((await h.call(h.agent, 'GET', `/dashboard/executive?${PERIOD}`)).status).toBe(403);
+    expect((await h.call(admin, 'GET', `/dashboard/executive?${PERIOD}`)).status).toBe(403);
+  });
+
+  it('rejects a window that ends before it starts', async () => {
+    const res = await h.call(gm, 'GET', `/dashboard/executive?dateFrom=${ymd(day(0))}&dateTo=${ymd(day(-5))}`);
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(res.status).toBeLessThan(500);
+  });
+});

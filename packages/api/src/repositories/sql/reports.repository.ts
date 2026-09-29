@@ -655,3 +655,186 @@ export const getDashboardKpis = async (
     averageRiskScore: Number(row.averageRiskScore),
   };
 };
+
+// ══════════════════════════════════════════════════════════════════════
+// Executive summary — the owner / general-manager view. Per branch plus an
+// all-branches total (GROUPING SETS), in one pass so every figure on the
+// page comes from the same snapshot:
+//   - portfolio (ACTIVE files): file total, and the open balance of their
+//     ACTIVE plans split into not-yet-overdue and overdue (by installment
+//     status, as the dashboard does), overdue further aged by days past due
+//     and not-yet-overdue by days until due;
+//   - period: cash collected (non-cancelled collections, any file status —
+//     a file completed this month was still collected this month) and the
+//     installments due in the window with what has been paid on them.
+// Per-file pre-aggregation first: joining installments and collections
+// straight onto files would multiply one by the other.
+// ══════════════════════════════════════════════════════════════════════
+const executiveRowSchema = z.object({
+  branchId: z.string().uuid().nullable(),
+  branchName: z.string().nullable(),
+  activeFileCount: countSchema,
+  overdueFileCount: countSchema,
+  totalDebt: decimalLikeSchema,
+  notYetDue: decimalLikeSchema,
+  overdue: decimalLikeSchema,
+  overdueEarly: decimalLikeSchema,
+  overdueFollowUp: decimalLikeSchema,
+  overdueSerious: decimalLikeSchema,
+  overdueCritical: decimalLikeSchema,
+  overdueLegal: decimalLikeSchema,
+  upcoming0To30: decimalLikeSchema,
+  upcoming31To60: decimalLikeSchema,
+  upcoming61To90: decimalLikeSchema,
+  upcoming90Plus: decimalLikeSchema,
+  collectedInPeriod: decimalLikeSchema,
+  dueInPeriod: decimalLikeSchema,
+  paidOfDueInPeriod: decimalLikeSchema,
+});
+
+// Money as bigint minor units; the service derives ratios and ranking.
+export type ExecutiveRow = {
+  branchId: string | null;
+  branchName: string | null;
+  activeFileCount: number;
+  overdueFileCount: number;
+  totalDebt: bigint;
+  notYetDue: bigint;
+  overdue: bigint;
+  overdueByBucket: { EARLY: bigint; FOLLOW_UP: bigint; SERIOUS: bigint; CRITICAL: bigint; LEGAL_CANDIDATE: bigint };
+  upcoming: { due0To30: bigint; due31To60: bigint; due61To90: bigint; due90Plus: bigint };
+  collectedInPeriod: bigint;
+  dueInPeriod: bigint;
+  paidOfDueInPeriod: bigint;
+};
+
+// Dates are YYYY-MM-DD calendar dates; asOf is "today", injected.
+export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf: string): Promise<ExecutiveRow[]> => {
+  const rows = await prisma.$queryRaw`
+    WITH inst AS (
+      SELECT
+        i."planId",
+        i.amount,
+        i."paidAmount",
+        i."dueDate",
+        (i.amount - i."paidAmount") AS remaining,
+        i.status IN ('OVERDUE', 'PARTIAL_OVERDUE') AS "isOverdue",
+        (${asOf}::date - i."dueDate") AS "daysLate"
+      FROM "Installment" i
+    ),
+    per_file_inst AS (
+      SELECT
+        p."fileId" AS "fileId",
+        SUM(remaining) FILTER (WHERE NOT "isOverdue") AS "notYetDue",
+        SUM(remaining) FILTER (WHERE "isOverdue") AS overdue,
+        SUM(remaining) FILTER (WHERE "isOverdue" AND "daysLate" <= 7) AS "overdueEarly",
+        SUM(remaining) FILTER (WHERE "isOverdue" AND "daysLate" BETWEEN 8 AND 30) AS "overdueFollowUp",
+        SUM(remaining) FILTER (WHERE "isOverdue" AND "daysLate" BETWEEN 31 AND 60) AS "overdueSerious",
+        SUM(remaining) FILTER (WHERE "isOverdue" AND "daysLate" BETWEEN 61 AND 90) AS "overdueCritical",
+        SUM(remaining) FILTER (WHERE "isOverdue" AND "daysLate" > 90) AS "overdueLegal",
+        SUM(remaining) FILTER (WHERE NOT "isOverdue" AND -"daysLate" <= 30) AS "upcoming0To30",
+        SUM(remaining) FILTER (WHERE NOT "isOverdue" AND -"daysLate" BETWEEN 31 AND 60) AS "upcoming31To60",
+        SUM(remaining) FILTER (WHERE NOT "isOverdue" AND -"daysLate" BETWEEN 61 AND 90) AS "upcoming61To90",
+        SUM(remaining) FILTER (WHERE NOT "isOverdue" AND -"daysLate" > 90) AS "upcoming90Plus",
+        BOOL_OR("isOverdue" AND remaining > 0) AS "hasOverdue",
+        SUM(amount) FILTER (WHERE "dueDate" BETWEEN ${dateFrom}::date AND ${dateTo}::date) AS "dueInPeriod",
+        SUM("paidAmount") FILTER (WHERE "dueDate" BETWEEN ${dateFrom}::date AND ${dateTo}::date) AS "paidOfDueInPeriod"
+      FROM inst
+      JOIN "InstallmentPlan" p ON p.id = inst."planId" AND p.status = 'ACTIVE'
+      GROUP BY p."fileId"
+    ),
+    per_file_coll AS (
+      SELECT c."fileId" AS "fileId", SUM(c.amount) AS collected
+      FROM "Collection" c
+      WHERE c."cancelledAt" IS NULL AND c."paidAt" BETWEEN ${dateFrom}::date AND ${dateTo}::date
+      GROUP BY c."fileId"
+    ),
+    per_file AS (
+      SELECT
+        f.id,
+        f."branchId",
+        f.status = 'ACTIVE' AS "isActive",
+        f.status NOT IN ('DRAFT', 'CANCELLED') AS "isLive",
+        f."totalAmount",
+        pfi.*,
+        pfc.collected
+      FROM "ReceivableFile" f
+      LEFT JOIN per_file_inst pfi ON pfi."fileId" = f.id
+      LEFT JOIN per_file_coll pfc ON pfc."fileId" = f.id
+    )
+    SELECT
+      b.id AS "branchId",
+      b.name AS "branchName",
+      COUNT(pf.id) FILTER (WHERE pf."isActive") AS "activeFileCount",
+      COUNT(pf.id) FILTER (WHERE pf."isActive" AND pf."hasOverdue") AS "overdueFileCount",
+      COALESCE(SUM(pf."totalAmount") FILTER (WHERE pf."isActive"), 0) AS "totalDebt",
+      COALESCE(SUM(pf."notYetDue") FILTER (WHERE pf."isActive"), 0) AS "notYetDue",
+      COALESCE(SUM(pf.overdue) FILTER (WHERE pf."isActive"), 0) AS overdue,
+      COALESCE(SUM(pf."overdueEarly") FILTER (WHERE pf."isActive"), 0) AS "overdueEarly",
+      COALESCE(SUM(pf."overdueFollowUp") FILTER (WHERE pf."isActive"), 0) AS "overdueFollowUp",
+      COALESCE(SUM(pf."overdueSerious") FILTER (WHERE pf."isActive"), 0) AS "overdueSerious",
+      COALESCE(SUM(pf."overdueCritical") FILTER (WHERE pf."isActive"), 0) AS "overdueCritical",
+      COALESCE(SUM(pf."overdueLegal") FILTER (WHERE pf."isActive"), 0) AS "overdueLegal",
+      COALESCE(SUM(pf."upcoming0To30") FILTER (WHERE pf."isActive"), 0) AS "upcoming0To30",
+      COALESCE(SUM(pf."upcoming31To60") FILTER (WHERE pf."isActive"), 0) AS "upcoming31To60",
+      COALESCE(SUM(pf."upcoming61To90") FILTER (WHERE pf."isActive"), 0) AS "upcoming61To90",
+      COALESCE(SUM(pf."upcoming90Plus") FILTER (WHERE pf."isActive"), 0) AS "upcoming90Plus",
+      COALESCE(SUM(pf.collected), 0) AS "collectedInPeriod",
+      COALESCE(SUM(pf."dueInPeriod") FILTER (WHERE pf."isLive"), 0) AS "dueInPeriod",
+      COALESCE(SUM(pf."paidOfDueInPeriod") FILTER (WHERE pf."isLive"), 0) AS "paidOfDueInPeriod"
+    FROM "Branch" b
+    LEFT JOIN per_file pf ON pf."branchId" = b.id
+    GROUP BY GROUPING SETS ((b.id, b.name), ())
+    -- a closed branch with no files is not worth a row; the total always is
+    HAVING GROUPING(b.id) = 1 OR BOOL_OR(b."isActive") OR COUNT(pf.id) > 0
+    ORDER BY GROUPING(b.id), b.name
+  `;
+
+  const m = (d: Prisma.Decimal): bigint => decimalToMinorUnits(d);
+  return z
+    .array(executiveRowSchema)
+    .parse(rows)
+    .map((r) => ({
+      branchId: r.branchId,
+      branchName: r.branchName,
+      activeFileCount: Number(r.activeFileCount),
+      overdueFileCount: Number(r.overdueFileCount),
+      totalDebt: m(r.totalDebt),
+      notYetDue: m(r.notYetDue),
+      overdue: m(r.overdue),
+      overdueByBucket: {
+        EARLY: m(r.overdueEarly),
+        FOLLOW_UP: m(r.overdueFollowUp),
+        SERIOUS: m(r.overdueSerious),
+        CRITICAL: m(r.overdueCritical),
+        LEGAL_CANDIDATE: m(r.overdueLegal),
+      },
+      upcoming: {
+        due0To30: m(r.upcoming0To30),
+        due31To60: m(r.upcoming31To60),
+        due61To90: m(r.upcoming61To90),
+        due90Plus: m(r.upcoming90Plus),
+      },
+      collectedInPeriod: m(r.collectedInPeriod),
+      dueInPeriod: m(r.dueInPeriod),
+      paidOfDueInPeriod: m(r.paidOfDueInPeriod),
+    }));
+};
+
+const monthlyCollectionRowSchema = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/), amount: decimalLikeSchema });
+
+// Cash collected per calendar month in [fromDate, asOf]; months with no
+// collections are simply absent (the service fills them with zero).
+export const getMonthlyCollections = async (fromDate: string, asOf: string): Promise<{ month: string; amount: bigint }[]> => {
+  const rows = await prisma.$queryRaw`
+    SELECT to_char(date_trunc('month', c."paidAt"), 'YYYY-MM') AS month, SUM(c.amount) AS amount
+    FROM "Collection" c
+    WHERE c."cancelledAt" IS NULL AND c."paidAt" BETWEEN ${fromDate}::date AND ${asOf}::date
+    GROUP BY 1
+    ORDER BY 1
+  `;
+  return z
+    .array(monthlyCollectionRowSchema)
+    .parse(rows)
+    .map((r) => ({ month: r.month, amount: decimalToMinorUnits(r.amount) }));
+};

@@ -1,0 +1,145 @@
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+
+import { rankBranches, ratioBps, splitPortfolio, trailingMonths, yearMonthKey, type BranchPerformance } from '../src/executive/executive.js';
+
+describe('ratioBps', () => {
+  it('floors to whole basis points', () => {
+    expect(ratioBps(1n, 3n)).toBe(3333);
+    expect(ratioBps(2n, 3n)).toBe(6666);
+    expect(ratioBps(50n, 100n)).toBe(5000);
+    expect(ratioBps(100n, 100n)).toBe(10000);
+    expect(ratioBps(0n, 100n)).toBe(0);
+  });
+
+  it('is exact for kuruş amounts far beyond Number.MAX_SAFE_INTEGER', () => {
+    const whole = 10n ** 20n; // 1e18 TL in kuruş
+    expect(ratioBps(whole / 4n, whole)).toBe(2500);
+    expect(ratioBps(whole - 1n, whole)).toBe(9999);
+  });
+
+  it('returns null (no data) when the denominator is zero — never 0% or 100%', () => {
+    expect(ratioBps(0n, 0n)).toBeNull();
+  });
+
+  it('refuses negative inputs', () => {
+    expect(() => ratioBps(-1n, 10n)).toThrow(RangeError);
+    expect(() => ratioBps(1n, -10n)).toThrow(RangeError);
+  });
+
+  it('property: 0 ≤ bps ≤ 10000 whenever part ≤ whole, and bps·whole ≤ part·10000 < (bps+1)·whole', () => {
+    fc.assert(
+      fc.property(fc.bigInt({ min: 1n, max: 10n ** 18n }), fc.bigInt({ min: 0n, max: 10n ** 18n }), (whole, raw) => {
+        const part = raw % (whole + 1n);
+        const bps = ratioBps(part, whole);
+        expect(bps).not.toBeNull();
+        const b = BigInt(bps as number);
+        expect(b >= 0n && b <= 10000n).toBe(true);
+        expect(b * whole <= part * 10000n && part * 10000n < (b + 1n) * whole).toBe(true);
+      }),
+    );
+  });
+});
+
+describe('splitPortfolio', () => {
+  it('settled = total − (not yet due + overdue)', () => {
+    expect(splitPortfolio({ totalDebt: 100_000n, notYetDue: 50_000n, overdue: 20_000n })).toEqual({ settled: 30_000n, outstanding: 70_000n });
+  });
+
+  it('a fully paid portfolio is all settled; an untouched one has nothing settled', () => {
+    expect(splitPortfolio({ totalDebt: 5_000n, notYetDue: 0n, overdue: 0n })).toEqual({ settled: 5_000n, outstanding: 0n });
+    expect(splitPortfolio({ totalDebt: 5_000n, notYetDue: 3_000n, overdue: 2_000n })).toEqual({ settled: 0n, outstanding: 5_000n });
+    expect(splitPortfolio({ totalDebt: 0n, notYetDue: 0n, overdue: 0n })).toEqual({ settled: 0n, outstanding: 0n });
+  });
+
+  it('refuses to clamp an INV-1 violation (outstanding above total debt)', () => {
+    expect(() => splitPortfolio({ totalDebt: 100n, notYetDue: 80n, overdue: 21n })).toThrow(/INV-1/);
+  });
+
+  it('refuses negative amounts', () => {
+    expect(() => splitPortfolio({ totalDebt: -1n, notYetDue: 0n, overdue: 0n })).toThrow(RangeError);
+    expect(() => splitPortfolio({ totalDebt: 10n, notYetDue: -1n, overdue: 0n })).toThrow(RangeError);
+    expect(() => splitPortfolio({ totalDebt: 10n, notYetDue: 0n, overdue: -1n })).toThrow(RangeError);
+  });
+
+  it('property: the three parts always sum back to the total exactly', () => {
+    fc.assert(
+      fc.property(fc.bigInt({ min: 0n, max: 10n ** 16n }), fc.bigInt({ min: 0n, max: 10n ** 16n }), fc.bigInt({ min: 0n, max: 10n ** 16n }), (a, b, c) => {
+        const totalDebt = a + b + c;
+        const { settled, outstanding } = splitPortfolio({ totalDebt, notYetDue: b, overdue: c });
+        expect(settled + b + c).toBe(totalDebt);
+        expect(outstanding).toBe(b + c);
+        expect(settled).toBe(a);
+      }),
+    );
+  });
+});
+
+describe('rankBranches', () => {
+  const row = (branchId: string, branchName: string, periodCollectionBps: number | null, overdueShareBps: number | null): BranchPerformance => ({
+    branchId,
+    branchName,
+    periodCollectionBps,
+    overdueShareBps,
+  });
+
+  it('ranks by period collection rate, best first', () => {
+    const ranked = rankBranches([row('a', 'Ankara', 6000, 1000), row('b', 'İzmir', 9000, 5000), row('c', 'Bursa', 7500, 0)]);
+    expect(ranked.map((r) => [r.branchId, r.rank])).toEqual([
+      ['b', 1],
+      ['c', 2],
+      ['a', 3],
+    ]);
+  });
+
+  it('breaks a tie with the smaller overdue share', () => {
+    const ranked = rankBranches([row('a', 'Ankara', 8000, 3000), row('b', 'Bursa', 8000, 1000)]);
+    expect(ranked.map((r) => r.branchId)).toEqual(['b', 'a']);
+  });
+
+  it('puts "no data" (null) last on either key', () => {
+    const ranked = rankBranches([row('n', 'Ankara', null, 0), row('x', 'Bursa', 0, 9000), row('y', 'Çorum', 0, null)]);
+    expect(ranked.map((r) => r.branchId)).toEqual(['x', 'y', 'n']);
+  });
+
+  it('falls back to Turkish name order, then id, so the result never depends on input order', () => {
+    const rows = [row('2', 'Çankaya', 5000, 5000), row('1', 'Cihangir', 5000, 5000), row('3', 'Çankaya', 5000, 5000)];
+    const expected = ['1', '2', '3']; // C < Ç in Turkish; equal names by id
+    expect(rankBranches(rows).map((r) => r.branchId)).toEqual(expected);
+    expect(rankBranches([...rows].reverse()).map((r) => r.branchId)).toEqual(expected);
+  });
+
+  it('does not mutate its input and keeps the extra fields', () => {
+    const rows = [{ ...row('a', 'A', 1, 1), extra: 'x' }, { ...row('b', 'B', 2, 1), extra: 'y' }];
+    const snapshot = JSON.stringify(rows);
+    const ranked = rankBranches(rows);
+    expect(JSON.stringify(rows)).toBe(snapshot);
+    expect(ranked[0]).toMatchObject({ branchId: 'b', extra: 'y', rank: 1 });
+  });
+
+  it('handles an empty list', () => {
+    expect(rankBranches([])).toEqual([]);
+  });
+});
+
+describe('trailingMonths', () => {
+  it('lists the months ending with asOf’s month, oldest first, across a year boundary', () => {
+    expect(trailingMonths({ year: 2026, month: 2, day: 28 }, 4).map(yearMonthKey)).toEqual(['2025-11', '2025-12', '2026-01', '2026-02']);
+  });
+
+  it('a single month is the current one', () => {
+    expect(trailingMonths({ year: 2026, month: 9, day: 29 }, 1)).toEqual([{ year: 2026, month: 9 }]);
+  });
+
+  it('twelve months back from January', () => {
+    const months = trailingMonths({ year: 2026, month: 1, day: 1 }, 12).map(yearMonthKey);
+    expect(months[0]).toBe('2025-02');
+    expect(months[11]).toBe('2026-01');
+    expect(new Set(months).size).toBe(12);
+  });
+
+  it('rejects a non-positive or fractional count', () => {
+    expect(() => trailingMonths({ year: 2026, month: 1, day: 1 }, 0)).toThrow(RangeError);
+    expect(() => trailingMonths({ year: 2026, month: 1, day: 1 }, 1.5)).toThrow(RangeError);
+  });
+});
