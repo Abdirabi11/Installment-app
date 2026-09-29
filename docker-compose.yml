@@ -15,6 +15,9 @@ x-api-env: &api-env
   ENCRYPTION_KEY: ${ENCRYPTION_KEY}
   BLIND_INDEX_KEY: ${BLIND_INDEX_KEY}
   CORS_ORIGIN: ${CORS_ORIGIN}
+  # One proxy in front of the API: Caddy. Without this every request looks
+  # like it comes from Caddy — one shared IP rate limit for the whole staff.
+  TRUST_PROXY_HOPS: "1"
   COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
   S3_ENDPOINT: ${S3_ENDPOINT}
   S3_REGION: ${S3_REGION:-us-east-1}

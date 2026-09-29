@@ -45,3 +45,9 @@ export const searchCustomersHandler = async (req: Request, res: Response): Promi
   const result = await searchCustomers(auth, query);
   res.status(200).json(result);
 };
+
+export const searchCustomersByBodyHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const result = await searchCustomers(auth, req.body as SearchCustomerInput);
+  res.status(200).json(result);
+};

@@ -1,7 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
 
-import { logWithContext } from '../observability/logger.js';
+import { loggableRoute, logWithContext } from '../observability/logger.js';
 import { writeSecurityEvent } from '../services/audit.service.js';
 import {
   DomainError,
@@ -100,7 +100,7 @@ export const errorMiddleware = async (
 
   logWithContext('error', 'unhandled error', {
     requestId,
-    route: req.originalUrl,
+    route: loggableRoute(req.originalUrl),
     error: err instanceof Error ? { name: err.name, message: err.message, stack: err.stack } : err,
   });
   const body: ErrorBody = { error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } };

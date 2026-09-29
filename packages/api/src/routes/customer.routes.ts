@@ -1,9 +1,10 @@
-import { createCustomerSchema, idParamSchema, searchCustomerSchema, updateCustomerSchema } from '@alacak-takip/shared';
+import { createCustomerSchema, idParamSchema, searchCustomerQuerySchema, searchCustomerSchema, updateCustomerSchema } from '@alacak-takip/shared';
 import { Router, type Router as RouterType } from 'express';
 
 import {
   createCustomerHandler,
   getCustomerHandler,
+  searchCustomersByBodyHandler,
   searchCustomersHandler,
   updateCustomerHandler,
 } from '../handlers/customer.handlers.js';
@@ -28,8 +29,18 @@ customerRouter.get(
   '/customers',
   authMiddleware,
   globalApiRateLimiter,
-  validate({ query: searchCustomerSchema }),
+  validate({ query: searchCustomerQuerySchema }),
   searchCustomersHandler,
+);
+// A read, but POST: T.C. Kimlik / passport / tax numbers must never be part
+// of a URL (KVKK — access logs, history, proxies). No Idempotency-Key: it
+// writes nothing (see the exemption list in idempotency.routes.test.ts).
+customerRouter.post(
+  '/customers/search',
+  authMiddleware,
+  globalApiRateLimiter,
+  validate({ body: searchCustomerSchema }),
+  searchCustomersByBodyHandler,
 );
 customerRouter.get(
   '/customers/:id',

@@ -22,6 +22,21 @@ const envSchema = z
     ENCRYPTION_KEY: z.string().min(1, 'ENCRYPTION_KEY is required'),
     BLIND_INDEX_KEY: z.string().min(1, 'BLIND_INDEX_KEY is required'),
     CORS_ORIGIN: z.string().min(1, 'CORS_ORIGIN is required'),
+    // Reverse proxies in front of the API whose X-Forwarded-For Express may
+    // trust (§6.4). 0 = none (the API faces clients directly — local dev).
+    // docker-compose sets 1: Caddy, which overwrites any client-supplied
+    // X-Forwarded-For, so req.ip is the real client and a spoofed header
+    // cannot dodge the IP rate limits. Never set it higher than the actual
+    // number of proxies: each extra hop trusts a header a client controls.
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+    // Collection posting controls (collection/controls.ts in the domain).
+    // Whole lira. A collection dated more than BACKDATE_WINDOW_DAYS ago needs
+    // a supervisor and a reason; no collection above COLLECTION_MAX_TRY; a
+    // collection agent may bank at most STAFF_OVERPAYMENT_LIMIT_TRY of
+    // overpayment and may never flag one for refund.
+    BACKDATE_WINDOW_DAYS: z.coerce.number().int().min(0).max(31).default(3),
+    COLLECTION_MAX_TRY: z.coerce.number().int().positive().max(1_000_000_000).default(1_000_000),
+    STAFF_OVERPAYMENT_LIMIT_TRY: z.coerce.number().int().min(0).max(1_000_000_000).default(10_000),
     COOKIE_DOMAIN: z.string().optional(),
     S3_ENDPOINT: z.string().min(1, 'S3_ENDPOINT is required'),
     S3_REGION: z.string().min(1, 'S3_REGION is required'),

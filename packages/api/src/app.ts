@@ -28,6 +28,9 @@ import { webhookRouter } from './routes/webhook.routes.js';
 
 export const createApp = (): Express => {
   const app = express();
+  // req.ip must be the client, not Caddy — every IP rate limit, audit row
+  // and the refresh grace window key off it (TRUST_PROXY_HOPS in env.ts).
+  app.set('trust proxy', env.TRUST_PROXY_HOPS);
 
   app.use(helmet());
   app.use(cors({ origin: env.CORS_ORIGIN, credentials: true }));

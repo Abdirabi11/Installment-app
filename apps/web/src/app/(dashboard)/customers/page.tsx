@@ -29,9 +29,9 @@ type SearchMode = 'q' | 'nationalId' | 'passportNo' | 'taxNo';
 
 const SEARCH_MODE_CONFIG: Record<SearchMode, { label: string; placeholder: string; maxLength: number; inputMode: 'text' | 'numeric' }> = {
   q: { label: 'Ad / Telefon / Müşteri No', placeholder: 'Ara…', maxLength: 255, inputMode: 'text' },
-  nationalId: { label: 'TCKN (Blind Index)', placeholder: '11 haneli TCKN', maxLength: 11, inputMode: 'numeric' },
-  passportNo: { label: 'Pasaport No (Blind Index)', placeholder: 'Pasaport numarası', maxLength: 20, inputMode: 'text' },
-  taxNo: { label: 'Vergi No (Blind Index)', placeholder: '10 veya 11 haneli VKN', maxLength: 11, inputMode: 'numeric' },
+  nationalId: { label: 'T.C. Kimlik No', placeholder: '11 haneli TCKN', maxLength: 11, inputMode: 'numeric' },
+  passportNo: { label: 'Pasaport No', placeholder: 'Pasaport numarası', maxLength: 20, inputMode: 'text' },
+  taxNo: { label: 'Vergi No', placeholder: '10 veya 11 haneli VKN', maxLength: 11, inputMode: 'numeric' },
 };
 
 export default function CustomersPage() {

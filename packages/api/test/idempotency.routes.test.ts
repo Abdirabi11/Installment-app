@@ -162,6 +162,7 @@ const EXEMPT: Record<string, string> = {
   'POST /auth/totp/enroll/start': 'response is a TOTP secret, which must not be cached',
   'POST /auth/totp/enroll/verify': 'compare-and-swap on the pending secret; response holds recovery codes',
   'POST /auth/password': 'request hash would cover two passwords; a resend fails CURRENT_PASSWORD_INCORRECT harmlessly',
+  'POST /customers/search': 'a read: POST only so identity numbers stay out of URLs (KVKK); writes nothing',
 };
 
 type RouteInfo = { method: string; path: string; idempotent: boolean };

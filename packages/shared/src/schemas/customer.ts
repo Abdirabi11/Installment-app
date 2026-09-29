@@ -42,6 +42,19 @@ export type CreateCustomerInput = z.infer<typeof createCustomerSchema>;
 export const updateCustomerSchema = customerBaseSchema.omit({ customerNo: true }).partial();
 export type UpdateCustomerInput = z.infer<typeof updateCustomerSchema>;
 
+// GET /customers — name/phone/customer-no, branch, risk. Strict: an
+// identity number in a URL would land in access logs, browser history and
+// proxies (KVKK), so any other key is refused rather than ignored.
+export const searchCustomerQuerySchema = paginationSchema
+  .extend({
+    q: z.string().min(1).max(255).optional(),
+    branchId: z.string().uuid().optional(),
+    riskLevel: riskLevelSchema.optional(),
+  })
+  .strict();
+
+// POST /customers/search — the same, plus exact lookups by T.C. Kimlik No,
+// passport or tax number, which travel only in the request body.
 export const searchCustomerSchema = paginationSchema.extend({
   q: z.string().min(1).max(255).optional(),
   nationalId: nationalIdSchema.optional(),
