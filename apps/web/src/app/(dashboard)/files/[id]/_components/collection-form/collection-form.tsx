@@ -217,7 +217,7 @@ export function CollectionForm({
             <label htmlFor="amount" className="block text-sm font-medium text-slate-700">
               Tutar ({file.currency})
             </label>
-            <input id="amount" inputMode="decimal" placeholder="0.00" autoFocus={autoFocus} className={inputClass(!!errors.amount)} {...register('amount')} />
+            <input id="amount" inputMode="decimal" placeholder="0,00" autoFocus={autoFocus} className={inputClass(!!errors.amount)} {...register('amount')} />
             {errors.amount && <p className="mt-1 text-sm text-red-600">{errors.amount.message}</p>}
           </div>
           <div>

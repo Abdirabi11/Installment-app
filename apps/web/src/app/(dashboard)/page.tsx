@@ -10,30 +10,39 @@ import { DashboardFiltersBar } from './_components/dashboard-filters';
 import { KpiCard } from './_components/kpi-card';
 import { getDashboard } from '@/lib/dashboard-api';
 import { formatDashboardAmount } from '@/lib/dashboard-money';
+import { formatCount, formatDecimal } from '@/lib/money-format';
 import type { DashboardFilters, DashboardKpis } from '@/lib/dashboard-types';
 import { getApiErrorMessage } from '@/lib/errors';
 import { useRealtimeDashboard } from '@/lib/socket';
 import { useAuthStore } from '@/store/auth.store';
 
-type KpiDef = { key: keyof DashboardKpis; label: string; money?: true };
+type KpiDef = { key: keyof DashboardKpis; label: string; kind: 'money' | 'count' | 'score' };
 
 // The repository's actual eleven fields (packages/api/src/repositories/sql/
 // reports.repository.ts's DashboardKpis) — §16 calls this "10 indicators",
 // the real query returns one more; the grid follows what the endpoint
 // returns.
 const KPI_DEFS: KpiDef[] = [
-  { key: 'totalOutstandingBalance', label: 'Toplam Açık Alacak', money: true },
-  { key: 'totalOverdueAmount', label: 'Toplam Gecikmiş Alacak', money: true },
-  { key: 'totalCollectedToday', label: 'Bugün Tahsil Edilen', money: true },
-  { key: 'totalCollectedInPeriod', label: 'Dönem İçi Tahsilat', money: true },
-  { key: 'totalFileCount', label: 'Toplam Dosya Sayısı' },
-  { key: 'activeFileCount', label: 'Aktif Dosya Sayısı' },
-  { key: 'overdueFileCount', label: 'Gecikmiş Dosya Sayısı' },
-  { key: 'openTaskCount', label: 'Açık Görev Sayısı' },
-  { key: 'pendingPromiseCount', label: 'Bekleyen Ödeme Sözü' },
-  { key: 'highRiskCustomerCount', label: 'Yüksek Riskli Müşteri Sayısı' },
-  { key: 'averageRiskScore', label: 'Ortalama Risk Skoru' },
+  { key: 'totalOutstandingBalance', label: 'Toplam Açık Alacak', kind: 'money' },
+  { key: 'totalOverdueAmount', label: 'Toplam Gecikmiş Alacak', kind: 'money' },
+  { key: 'totalCollectedToday', label: 'Bugün Tahsil Edilen', kind: 'money' },
+  { key: 'totalCollectedInPeriod', label: 'Dönem İçi Tahsilat', kind: 'money' },
+  { key: 'totalFileCount', label: 'Toplam Dosya Sayısı', kind: 'count' },
+  { key: 'activeFileCount', label: 'Aktif Dosya Sayısı', kind: 'count' },
+  { key: 'overdueFileCount', label: 'Gecikmiş Dosya Sayısı', kind: 'count' },
+  { key: 'openTaskCount', label: 'Açık Görev Sayısı', kind: 'count' },
+  { key: 'pendingPromiseCount', label: 'Bekleyen Ödeme Sözü', kind: 'count' },
+  { key: 'highRiskCustomerCount', label: 'Yüksek Riskli Müşteri Sayısı', kind: 'count' },
+  { key: 'averageRiskScore', label: 'Ortalama Risk Skoru', kind: 'score' },
 ];
+
+// Turkish formatting for every KPI: 405.700,00 ₺ · 1.234 · 42,5
+const formatKpi = (def: KpiDef, kpis: DashboardKpis): string => {
+  const value = kpis[def.key];
+  if (def.kind === 'money') return formatDashboardAmount(String(value));
+  if (def.kind === 'score') return formatDecimal(Number(value));
+  return formatCount(Number(value));
+};
 
 const filtersFromSearchParams = (params: URLSearchParams): DashboardFilters => {
   const branchId = params.get('branchId');
@@ -60,12 +69,14 @@ export default function DashboardPage() {
 
   const filters = useMemo(() => filtersFromSearchParams(searchParams), [searchParams]);
 
-  const updateFilter = (key: keyof DashboardFilters, value: string): void => {
+  const updateFilter = (patch: Partial<Record<keyof DashboardFilters, string>>): void => {
     const params = new URLSearchParams(searchParams.toString());
-    if (value) {
-      params.set(key, value);
-    } else {
-      params.delete(key);
+    for (const [key, value] of Object.entries(patch)) {
+      if (value) {
+        params.set(key, value);
+      } else {
+        params.delete(key);
+      }
     }
     router.replace(params.size > 0 ? `?${params.toString()}` : '?', { scroll: false });
   };
@@ -90,19 +101,19 @@ export default function DashboardPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="text-xl font-semibold text-slate-900">Dashboard</h1>
+      <h1 className="text-xl font-semibold text-slate-900">Gösterge Paneli</h1>
 
       <DashboardFiltersBar role={user.role} filters={filters} onChange={updateFilter} />
 
       {query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
 
       {query.isError && isForbidden && (
-        <p className="text-sm text-slate-500">Bu rol için dashboard verisine erişim bulunmuyor.</p>
+        <p className="text-sm text-slate-500">Bu rol için gösterge paneli verisine erişim bulunmuyor.</p>
       )}
 
       {query.isError && !isForbidden && (
         <p role="alert" className="text-sm text-red-600">
-          {getApiErrorMessage(query.error, 'Dashboard verileri yüklenemedi.')}
+          {getApiErrorMessage(query.error, 'Gösterge paneli verileri yüklenemedi.')}
         </p>
       )}
 
@@ -112,7 +123,7 @@ export default function DashboardPage() {
             <KpiCard
               key={def.key}
               label={def.label}
-              value={def.money ? formatDashboardAmount(query.data[def.key] as string) : String(query.data[def.key])}
+              value={formatKpi(def, query.data)}
             />
           ))}
         </div>

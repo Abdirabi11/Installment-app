@@ -70,7 +70,7 @@ export function ManualSplitTable({ rows, inputs, manual, amount, currency, onCha
                       inputMode="decimal"
                       aria-label={`Taksit ${row.seq} için tutar`}
                       aria-invalid={issue !== undefined}
-                      placeholder="0.00"
+                      placeholder="0,00"
                       value={inputs[row.id] ?? ''}
                       onChange={(e) => onChange(row.id, e.target.value)}
                       className={`w-32 rounded-md border px-2 py-1.5 text-right ${

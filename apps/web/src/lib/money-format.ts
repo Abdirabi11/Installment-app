@@ -1,8 +1,33 @@
 import { money, parseCurrency, toMajorUnitsString } from '@alacak-takip/shared';
 
-// Unlike dashboard-money.ts's DashboardKpis (which carry no currency field
-// at all), every ReceivableFile/Installment DTO has its own `currency` —
-// this formats a minor-units string against whatever that record's actual
-// currency is, never a hardcoded assumption.
-export const formatMinorUnits = (minorUnits: string, currency: string): string =>
-  `${toMajorUnitsString(money(BigInt(minorUnits), parseCurrency(currency)))} ${currency}`;
+// Turkish number formatting (tr-TR): "." groups thousands, "," is the
+// decimal separator, the currency sign follows the amount — 405.700,00 ₺.
+//
+// Money never passes through a float: toMajorUnitsString (packages/shared)
+// splits the bigint minor units exactly ("405700.00"), Intl groups the whole
+// part as a BigInt ("405.700"), and the fraction is appended as it is.
+
+const GROUPED_INTEGER = new Intl.NumberFormat('tr-TR', { useGrouping: true, maximumFractionDigits: 0 });
+
+const CURRENCY_SIGN: Readonly<Record<string, string>> = { TRY: '₺', USD: '$', EUR: '€', GBP: '£' };
+export const currencySign = (currency: string): string => CURRENCY_SIGN[currency] ?? currency;
+
+export const formatMinorUnits = (minorUnits: string | bigint, currency: string): string => {
+  const value = typeof minorUnits === 'bigint' ? minorUnits : BigInt(minorUnits);
+  const negative = value < 0n;
+  const major = toMajorUnitsString(money(negative ? -value : value, parseCurrency(currency))); // "405700.00"
+  const [whole = '0', fraction] = major.split('.');
+  const grouped = GROUPED_INTEGER.format(BigInt(whole));
+  return `${negative ? '-' : ''}${grouped}${fraction ? `,${fraction}` : ''} ${currencySign(currency)}`;
+};
+
+// Counts: 1.234
+export const formatCount = (n: number): string => GROUPED_INTEGER.format(n);
+
+// Ratios shown as percentages — not money, so a number is fine: %85,3
+const PERCENT = new Intl.NumberFormat('tr-TR', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
+export const formatRatio = (ratio: number): string => PERCENT.format(ratio);
+
+// Plain decimals (e.g. an average score): 42,5
+const DECIMAL_1 = new Intl.NumberFormat('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+export const formatDecimal = (n: number): string => DECIMAL_1.format(n);

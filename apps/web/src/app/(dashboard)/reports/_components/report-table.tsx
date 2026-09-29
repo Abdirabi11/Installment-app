@@ -1,46 +1,55 @@
+import type { ReportTypeInput } from '@alacak-takip/shared';
+
+import { useLookupNames } from '@/lib/lookup-api';
+import { reportColumns, rowEmphasis, type RowEmphasis } from '@/lib/report-columns';
 import type { ReportRow } from '@/lib/report-types';
 
-const formatCell = (value: unknown): string => {
-  if (value === null || value === undefined) return '—';
-  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
-    return new Date(value).toLocaleDateString('tr-TR');
-  }
-  return String(value);
+const ROW_CLASS: Record<RowEmphasis, string> = {
+  none: '',
+  subtotal: 'bg-slate-50 font-medium text-slate-900',
+  total: 'bg-slate-100 font-semibold text-slate-900',
 };
 
-// Every report row (reports.repository.ts) is a flat object with different
-// keys per report type — mirrors the backend's own export renderer
-// philosophy (exports/renderers.ts: "one column-from-keys renderer covers
-// all of them") rather than five bespoke table components.
-export function ReportTable({ rows }: { rows: ReportRow[] }) {
+// Rows differ per report type (reports.repository.ts); report-columns.ts
+// maps each to Turkish headers and formatted cells — ids become names,
+// minor units become "405.700,00 ₺", roll-up rows are emphasised.
+export function ReportTable({ reportType, rows }: { reportType: ReportTypeInput; rows: ReportRow[] }) {
+  const lookups = useLookupNames();
+
   if (rows.length === 0) {
     return <p className="text-sm text-slate-500">Seçilen filtreler için veri bulunamadı.</p>;
   }
 
-  const columns = Object.keys(rows[0] as ReportRow);
+  const columns = reportColumns(reportType);
 
   return (
     <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
       <table className="min-w-full divide-y divide-slate-200 text-sm">
-        <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+        <thead className="bg-slate-50 text-xs font-medium text-slate-500">
           <tr>
             {columns.map((col) => (
-              <th key={col} className="whitespace-nowrap px-4 py-3">
-                {col}
+              <th key={col.key} scope="col" className={`whitespace-nowrap px-4 py-3 ${col.align === 'right' ? 'text-right' : 'text-left'}`}>
+                {col.header}
               </th>
             ))}
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
-          {rows.map((row, index) => (
-            <tr key={index}>
-              {columns.map((col) => (
-                <td key={col} className="whitespace-nowrap px-4 py-2 text-slate-700">
-                  {formatCell(row[col])}
-                </td>
-              ))}
-            </tr>
-          ))}
+          {rows.map((row, index) => {
+            const emphasis = rowEmphasis(reportType, row);
+            return (
+              <tr key={index} className={ROW_CLASS[emphasis]}>
+                {columns.map((col) => (
+                  <td
+                    key={col.key}
+                    className={`whitespace-nowrap px-4 py-2 ${emphasis === 'none' ? 'text-slate-700' : ''} ${col.align === 'right' ? 'text-right tabular-nums' : 'text-left'}`}
+                  >
+                    {col.render(row, lookups)}
+                  </td>
+                ))}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>

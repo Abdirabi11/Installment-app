@@ -12,7 +12,7 @@ type MenuItem = { label: string; href: string };
 // Dosyaları/Tahsilatlar (previously wired to routes with no page behind
 // them yet) now resolve to real list views too.
 const MENU_ITEMS: MenuItem[] = [
-  { label: 'Dashboard', href: '/' },
+  { label: 'Gösterge Paneli', href: '/' },
   { label: 'Müşteriler', href: '/customers' },
   { label: 'Alacak Dosyaları', href: '/files' },
   { label: 'Tahsilatlar', href: '/collections' },

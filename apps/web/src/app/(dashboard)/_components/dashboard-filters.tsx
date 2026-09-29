@@ -2,6 +2,8 @@
 
 import { fileStatusSchema, riskLevelSchema, type FileStatusInput, type RiskLevelInput } from '@alacak-takip/shared';
 
+import { BranchSelect, StaffSelect } from './filters/lookup-selects';
+
 import type { Role } from '@/lib/auth-types';
 import type { DashboardFilters } from '@/lib/dashboard-types';
 
@@ -9,7 +11,7 @@ const FILE_STATUS_LABELS: Record<FileStatusInput, string> = {
   DRAFT: 'Taslak',
   ACTIVE: 'Aktif',
   COMPLETED: 'Tamamlandı',
-  WRITTEN_OFF: 'Silindi (Write-off)',
+  WRITTEN_OFF: 'Silindi',
   CANCELLED: 'İptal',
 };
 
@@ -23,10 +25,11 @@ const RISK_LEVEL_LABELS: Record<RiskLevelInput, string> = {
 type DashboardFiltersBarProps = {
   role: Role;
   filters: DashboardFilters;
-  // value === '' means "clear this filter" — the page owns the actual
-  // DashboardFilters object (built via conditional spreads, never an
-  // explicit `undefined` field) and turns that back into URL search params.
-  onChange: (key: keyof DashboardFilters, value: string) => void;
+  // One patch per user action; value === '' means "clear this filter". The
+  // page owns the DashboardFilters object and turns the patch into URL
+  // search params in a single update (two separate updates in one tick
+  // would each start from the same stale URL, and the second would win).
+  onChange: (patch: Partial<Record<keyof DashboardFilters, string>>) => void;
 };
 
 // §16's "6 filters": branchId/staffId/dateFrom/dateTo/riskLevel/fileStatus
@@ -36,9 +39,8 @@ type DashboardFiltersBarProps = {
 // (packages/api/src/security/scope.ts) actually honors them for — an
 // agent's branch/staff are forced to their own regardless of what's sent,
 // and a branch manager's branch is forced too, so a control that couldn't
-// change anything isn't shown. Both are plain UUID inputs rather than
-// dropdowns: the API has no branch/staff directory endpoint yet to
-// populate one from.
+// change anything isn't shown. Both are dropdowns of names from
+// /lookups/branches and /lookups/staff (value = the id).
 export function DashboardFiltersBar({ role, filters, onChange }: DashboardFiltersBarProps) {
   const canFilterByBranch = role === 'ACCOUNTING' || role === 'GENERAL_MANAGER';
   const canFilterByStaff = canFilterByBranch || role === 'BRANCH_MANAGER';
@@ -50,7 +52,7 @@ export function DashboardFiltersBar({ role, filters, onChange }: DashboardFilter
         <input
           type="date"
           value={filters.dateFrom ?? ''}
-          onChange={(e) => onChange('dateFrom', e.target.value)}
+          onChange={(e) => onChange({ dateFrom: e.target.value })}
           className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
         />
       </label>
@@ -60,34 +62,26 @@ export function DashboardFiltersBar({ role, filters, onChange }: DashboardFilter
         <input
           type="date"
           value={filters.dateTo ?? ''}
-          onChange={(e) => onChange('dateTo', e.target.value)}
+          onChange={(e) => onChange({ dateTo: e.target.value })}
           className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
         />
       </label>
 
       {canFilterByBranch && (
         <label className="flex flex-col gap-1 text-sm">
-          <span className="text-slate-600">Şube (ID)</span>
-          <input
-            type="text"
-            placeholder="Tüm şubeler"
+          <span className="text-slate-600">Şube</span>
+          <BranchSelect
             value={filters.branchId ?? ''}
-            onChange={(e) => onChange('branchId', e.target.value)}
-            className="w-48 rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+            // A staff member picked under another branch no longer fits.
+            onChange={(id) => onChange({ branchId: id, staffId: '' })}
           />
         </label>
       )}
 
       {canFilterByStaff && (
         <label className="flex flex-col gap-1 text-sm">
-          <span className="text-slate-600">Personel (ID)</span>
-          <input
-            type="text"
-            placeholder="Tüm personel"
-            value={filters.staffId ?? ''}
-            onChange={(e) => onChange('staffId', e.target.value)}
-            className="w-48 rounded-md border border-slate-300 px-2 py-1.5 text-sm"
-          />
+          <span className="text-slate-600">Personel</span>
+          <StaffSelect value={filters.staffId ?? ''} onChange={(id) => onChange({ staffId: id })} branchId={filters.branchId} />
         </label>
       )}
 
@@ -95,7 +89,7 @@ export function DashboardFiltersBar({ role, filters, onChange }: DashboardFilter
         <span className="text-slate-600">Borç Durumu</span>
         <select
           value={filters.fileStatus ?? ''}
-          onChange={(e) => onChange('fileStatus', e.target.value)}
+          onChange={(e) => onChange({ fileStatus: e.target.value })}
           className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
         >
           <option value="">Tümü</option>
@@ -111,7 +105,7 @@ export function DashboardFiltersBar({ role, filters, onChange }: DashboardFilter
         <span className="text-slate-600">Risk Seviyesi</span>
         <select
           value={filters.riskLevel ?? ''}
-          onChange={(e) => onChange('riskLevel', e.target.value)}
+          onChange={(e) => onChange({ riskLevel: e.target.value })}
           className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
         >
           <option value="">Tümü</option>

@@ -5,6 +5,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useFieldArray, useForm } from 'react-hook-form';
 import { z } from 'zod';
 
+import { parseMajorAmountToMinorUnits } from '@/lib/money-input';
+
 const PLAN_TYPE_LABELS: Record<PlanTypeInput, string> = {
   EQUAL: 'Eşit Taksit',
   CUSTOM: 'Özel',
@@ -38,7 +40,7 @@ export const planStepSchema = z.object({
   intervalType: intervalTypeSchema,
   firstDueDate: z.string().min(1, 'Tarih gerekli'),
   fixedDueDay: z.string(),
-  customLines: z.array(z.object({ dueDate: z.string().min(1, 'Tarih gerekli'), amount: z.string().regex(/^\d+(\.\d{1,2})?$/, 'Geçerli bir tutar girin') })),
+  customLines: z.array(z.object({ dueDate: z.string().min(1, 'Tarih gerekli'), amount: z.string().refine((v) => (parseMajorAmountToMinorUnits(v) ?? 0n) > 0n, 'Geçerli bir tutar girin (ör. 1.250,50)') })),
 });
 export type PlanStepValues = z.infer<typeof planStepSchema>;
 
@@ -185,7 +187,7 @@ export function StepPlanConfig({ defaultValues, onBack, onNext }: StepPlanConfig
                 <input
                   type="text"
                   inputMode="decimal"
-                  placeholder="0.00"
+                  placeholder="0,00"
                   className="w-32 rounded-md border border-slate-300 px-2 py-1.5 text-sm"
                   {...register(`customLines.${index}.amount` as const)}
                 />

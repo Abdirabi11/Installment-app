@@ -32,11 +32,11 @@ export const parseMajorAmountToMinorUnits = (input: string): bigint | null => {
   return BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'));
 };
 
-// The inverse for pre-filling an input: 150050n → "1500.50" — the same
-// form formatMinorUnits displays amounts in, and it round-trips through the
-// parser above.
+// The inverse for pre-filling an input: 150050n → "1500,50" — Turkish
+// decimal comma like every displayed amount (no grouping, so it round-trips
+// through the parser above).
 export const minorUnitsToInputValue = (minor: bigint): string => {
   const whole = minor / 100n;
   const fraction = (minor % 100n).toString().padStart(2, '0');
-  return `${whole}.${fraction}`;
+  return `${whole},${fraction}`;
 };

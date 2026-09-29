@@ -12,7 +12,7 @@ export const collectionFormSchema = z.object({
     .string()
     .trim()
     .min(1, 'Tutar girin.')
-    .refine((v) => parseMajorAmountToMinorUnits(v) !== null, 'Geçerli bir tutar girin (ör. 1250.50 veya 1250,50).')
+    .refine((v) => parseMajorAmountToMinorUnits(v) !== null, 'Geçerli bir tutar girin (ör. 1.250,50).')
     .refine((v) => (parseMajorAmountToMinorUnits(v) ?? 0n) > 0n, 'Tutar sıfırdan büyük olmalıdır.'),
   paidAt: z
     .string()

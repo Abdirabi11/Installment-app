@@ -28,7 +28,7 @@ const schema = z
     promisedAt: z.string().min(1, 'Söz tarihini girin.'),
     amount: z
       .string()
-      .refine((v) => (parseMajorAmountToMinorUnits(v) ?? 0n) > 0n, 'Geçerli bir tutar girin (ör. 1250.50 veya 1250,50).'),
+      .refine((v) => (parseMajorAmountToMinorUnits(v) ?? 0n) > 0n, 'Geçerli bir tutar girin (ör. 1.250,50).'),
     channel: channelSchema,
     note: z.string().max(1000, 'En fazla 1000 karakter.'),
   })
@@ -143,7 +143,7 @@ export function PromiseDialog({ customer: fixed, initialChannel = 'PHONE', initi
         <div className="grid gap-4 sm:grid-cols-[1fr_1fr]">
           <Field label="Tutar" error={errors.amount?.message}>
             <div className="relative">
-              <input inputMode="decimal" placeholder="0.00" className={`${inputCls(!!errors.amount)} pr-14 text-lg font-semibold`} {...register('amount')} />
+              <input inputMode="decimal" placeholder="0,00" className={`${inputCls(!!errors.amount)} pr-14 text-lg font-semibold`} {...register('amount')} />
               <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm font-medium text-slate-400">{currency}</span>
             </div>
           </Field>

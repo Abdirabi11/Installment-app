@@ -1,15 +1,17 @@
 'use client';
 
-import { paymentMethodSchema, reportTypeSchema, type PaymentMethodInput, type ReportTypeInput } from '@alacak-takip/shared';
+import { paymentMethodSchema, reportTypeSchema, type ExportFormatInput, type PaymentMethodInput, type ReportTypeInput } from '@alacak-takip/shared';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 
 import { ReportTable } from './_components/report-table';
+import { BranchSelect, StaffSelect } from '../_components/filters/lookup-selects';
 import type { ToastItem } from '../_components/toast';
 import { ToastStack } from '../_components/toast';
 import { getApiErrorMessage } from '@/lib/errors';
 import { useKeyedIdempotency } from '@/lib/idempotency';
 import { getReport, requestExport } from '@/lib/report-api';
+import { PAYMENT_METHOD_LABELS } from '@/lib/report-columns';
 import type { ExportReadyPayload, ReportFilters, RequestExportInput } from '@/lib/report-types';
 import { useExportReadyNotifications } from '@/lib/socket';
 import { useAuthStore } from '@/store/auth.store';
@@ -26,15 +28,7 @@ const REPORT_TYPE_LABELS: Record<ReportTypeInput, string> = {
 // point-in-time snapshots and never take a date range; the other three do
 // (export.service.ts's requestExport rejects them without one).
 const REPORTS_NEEDING_DATE_RANGE: ReadonlySet<ReportTypeInput> = new Set(['FINANCIAL_SUMMARY', 'COLLECTION_REPORT', 'STAFF_PERFORMANCE']);
-const PAYMENT_METHOD_LABELS: Record<PaymentMethodInput, string> = {
-  CASH: 'Nakit',
-  TRANSFER: 'Havale',
-  EFT: 'EFT',
-  CREDIT_CARD: 'Kredi Kartı',
-  CHEQUE: 'Çek',
-  PROMISSORY_NOTE: 'Senet',
-  OTHER: 'Diğer',
-};
+const EXPORT_FORMAT_LABELS: Record<ExportFormatInput, string> = { CSV: 'CSV', EXCEL: 'Excel', PDF: 'PDF' };
 
 const todayInputValue = (): string => new Date().toISOString().slice(0, 10);
 const startOfMonthInputValue = (): string => {
@@ -77,7 +71,7 @@ export default function ReportsPage() {
       ...prev,
       {
         id: crypto.randomUUID(),
-        message: `${REPORT_TYPE_LABELS[payload.reportType]} (${payload.format}) hazır.`,
+        message: `${REPORT_TYPE_LABELS[payload.reportType]} (${EXPORT_FORMAT_LABELS[payload.format]}) hazır.`,
         href: payload.downloadUrl,
         linkLabel: 'İndir',
       },
@@ -153,27 +147,21 @@ export default function ReportsPage() {
 
         {canFilterByBranch && (
           <label className="flex flex-col gap-1 text-sm">
-            <span className="text-slate-600">Şube (ID)</span>
-            <input
-              type="text"
-              placeholder="Tüm şubeler"
+            <span className="text-slate-600">Şube</span>
+            <BranchSelect
               value={branchId}
-              onChange={(e) => setBranchId(e.target.value)}
-              className="w-48 rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+              onChange={(id) => {
+                setBranchId(id);
+                setStaffId('');
+              }}
             />
           </label>
         )}
 
         {reportType === 'COLLECTION_REPORT' && canFilterByStaff && (
           <label className="flex flex-col gap-1 text-sm">
-            <span className="text-slate-600">Personel (ID)</span>
-            <input
-              type="text"
-              placeholder="Tüm personel"
-              value={staffId}
-              onChange={(e) => setStaffId(e.target.value)}
-              className="w-48 rounded-md border border-slate-300 px-2 py-1.5 text-sm"
-            />
+            <span className="text-slate-600">Personel</span>
+            <StaffSelect value={staffId} onChange={setStaffId} branchId={branchId || undefined} />
           </label>
         )}
 
@@ -188,7 +176,7 @@ export default function ReportsPage() {
               <option value="">Tümü</option>
               {paymentMethodSchema.options.map((m) => (
                 <option key={m} value={m}>
-                  {PAYMENT_METHOD_LABELS[m]}
+                  {PAYMENT_METHOD_LABELS[m] ?? m}
                 </option>
               ))}
             </select>
@@ -235,7 +223,7 @@ export default function ReportsPage() {
           {getApiErrorMessage(reportQuery.error, 'Rapor yüklenemedi.')}
         </p>
       )}
-      {reportQuery.isSuccess && <ReportTable rows={reportQuery.data} />}
+      {reportQuery.isSuccess && <ReportTable reportType={reportType} rows={reportQuery.data} />}
     </div>
   );
 }
