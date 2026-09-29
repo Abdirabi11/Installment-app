@@ -31,6 +31,7 @@ export type DomainEvent =
   | { type: 'RestructureApproved'; payload: { requestId: string; fileId: string; newPlanId: string } }
   | { type: 'LegalCandidateFlagged'; payload: { fileId: string; customerId: string; overdueDays: number } }
   | { type: 'FileCompleted'; payload: { fileId: string; customerId: string } }
+  | { type: 'FileCancelled'; payload: { fileId: string; customerId: string; branchId: string; assignedUserId: string | null; fromStatus: string } }
   | { type: 'RiskLevelChanged'; payload: { customerId: string; from: string; to: string; score: number } }
   | { type: 'RefundIssued'; payload: { refundId: string; fileId: string; amount: string } };
 

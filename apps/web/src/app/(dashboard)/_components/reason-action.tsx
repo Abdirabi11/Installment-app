@@ -25,6 +25,9 @@ type ReasonActionProps<T> = {
   errorMessages?: Readonly<Record<string, string>>;
   // Replaces the default trigger styling (e.g. a compact link-style button).
   triggerClassName?: string;
+  // A stricter minimum than adminReasonSchema's, for endpoints that ask for
+  // more (e.g. cancelling a file: 10 characters).
+  minReasonLength?: number;
 };
 
 // Every admin write states why (adminReasonSchema — it becomes the audit
@@ -45,6 +48,7 @@ export function ReasonAction<T>({
   onSuccess,
   errorMessages,
   triggerClassName,
+  minReasonLength,
 }: ReasonActionProps<T>) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
@@ -63,7 +67,9 @@ export function ReasonAction<T>({
   });
 
   const parsed = adminReasonSchema.safeParse({ reason });
-  const reasonError = touched && !parsed.success ? 'Gerekçe en az 3 karakter olmalıdır.' : null;
+  const longEnough = minReasonLength === undefined || reason.trim().length >= minReasonLength;
+  const valid = parsed.success && longEnough;
+  const reasonError = touched && !valid ? `Gerekçe en az ${minReasonLength ?? 3} karakter olmalıdır.` : null;
 
   const danger = tone === 'danger';
   const triggerClass = danger
@@ -95,7 +101,7 @@ export function ReasonAction<T>({
               onSubmit={(e) => {
                 e.preventDefault();
                 setTouched(true);
-                if (parsed.success) mutation.mutate(parsed.data.reason);
+                if (parsed.success && longEnough) mutation.mutate(parsed.data.reason);
               }}
               className="mt-4 flex flex-col gap-3"
             >

@@ -37,3 +37,11 @@ export const createFile = async (input: CreateFileRequest, idempotencyKey: strin
   const response = await apiClient.post<ReceivableFileItem>('/files', input, idempotencyHeaders(idempotencyKey));
   return response.data;
 };
+
+// POST /files/:id/cancel — a file opened by mistake (DRAFT: anyone who
+// works files; ACTIVE: FILE_CLOSE, and only with no live collections).
+export type CancelFileResult = { fileId: string; status: 'CANCELLED'; fromStatus: 'DRAFT' | 'ACTIVE'; closedAt: string };
+export const cancelFile = async (id: string, reason: string, idempotencyKey: string): Promise<CancelFileResult> => {
+  const response = await apiClient.post<CancelFileResult>(`/files/${id}/cancel`, { reason }, idempotencyHeaders(idempotencyKey));
+  return response.data;
+};

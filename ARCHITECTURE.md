@@ -207,6 +207,7 @@ Lockout: exponential backoff per account and per IP, backed by Redis. Failed att
 Sessions: revocable server-side; admin can terminate any session; all terminations audited. Revocation takes effect on the next request, not at JWT expiry: every authenticated request and socket handshake checks that the token's session rotation family still has a live row and the user is active (refresh rotation keeps the family alive; logout, admin termination, reuse detection and 2FA reset do not), and a terminated session's open sockets are disconnected.
 6.2 Data protection
 TCKN, passport number and tax number encrypted at rest with AES-256-GCM, key from environment (KMS in production), separate from database backups. Searchable via a blind index (HMAC of the normalised value) so lookup by TCKN still works without decrypting the column.
+Identity numbers never travel in a URL: lookups by TCKN, passport or tax number are POST /customers/search with the number in the body, and GET /customers is strict (any such query key is refused, not ignored). Request and error logs record the path only, never the query string. Full numbers are still decrypted for in-scope viewers of the customer card — masking plus an audited reveal is pending the client's KVKK decisions (Q5).
 Documents (§37) in a private S3 bucket, no public URLs ever. Access via short-lived signed URLs (5 min) issued only after an authorization check. Every download is audited with user, document, timestamp and IP.
 SHA-256 of every uploaded file stored, so tampering is detectable.
 TLS 1.3 only, HSTS with preload.
@@ -228,6 +229,7 @@ Write endpoints	60 per minute per user
 Report generation	10 per hour per user, queued
 Export (PDF/Excel)	Queued to BullMQ, max 2 concurrent per user
 Refresh has its own, higher limit because the access token lives only in memory: every full page load or new tab spends one refresh, so under the login limit a sixth reload in 15 minutes — or a branch office sharing one NAT IP — was refused and signed out. Refresh guesses no password; its token is 256-bit, rotated on every use, and reuse revokes the family, so the strict login limit buys nothing there. The web client also treats a 429 on refresh as "try again", never as a sign-out.
+Behind the reverse proxy: every IP limit, audit IP and the rotation grace window key off req.ip, so the API must see the client, not Caddy. TRUST_PROXY_HOPS (env) sets Express's trust proxy to the number of proxies in front — 0 locally, 1 in docker-compose (Caddy, which replaces any client-supplied X-Forwarded-For, so a forged header cannot pick its own IP). Setting it above the real number of hops would trust a header clients control.
 Backed by rate-limit-redis so limits hold across API instances. Heavy work (exports, large reports) is never done in the request cycle — the endpoint enqueues a job, returns 202 with a job id, and the client receives the result over Socket.IO or by polling.
 
 Additional protections: body size cap (1 MB JSON, 20 MB multipart), request timeout (30 s), Postgres connection pool bounded with statement_timeout, and a circuit breaker on Twilio and SMTP so a provider outage degrades notifications instead of stalling workers.
@@ -732,6 +734,7 @@ export const fileTransitions: Transition<FileStatus, FileCtx>[] = [
   { from: 'WRITTEN_OFF', to: 'ACTIVE', permission: 'DEBT_WRITE_OFF' },
 ];
 legalStatus transitions independently: NONE → CANDIDATE → TRANSFERRED → IN_PROCEEDINGS → RESOLVED. A file in legal follow-up stays ACTIVE (INV-12).
+Implementation — cancelling a file opened by mistake: POST /files/:id/cancel {reason ≥ 10 chars} (auth → rate limit → RBAC CREATE_FILE → idempotency → Zod). DRAFT → CANCELLED for anyone who can work the file (nothing is booked before activation). ACTIVE → CANCELLED additionally needs CLOSE_FILE (branch manager / GM holding FILE_CLOSE) and the noCollectionsPosted guard over live (non-cancelled) collections — a down payment counts, so money received is never made to disappear this way. Under the file lock (same order as posting): the DEBT line is reversed by an appended REVERSAL (never deleted), the plan and its installments become CANCELLED, the file's PENDING promises and OPEN/IN_PROGRESS tasks are cancelled, the status flips by compare-and-swap, one file.cancel audit row carries the reason; FileCancelled refreshes the dashboards.
 
 Plan: DRAFT → ACTIVE (INV-1 gate) → COMPLETED, or ACTIVE → SUPERSEDED on approved restructuring.
 
@@ -751,6 +754,8 @@ Promise: PENDING → KEPT | PARTIALLY_KEPT | BROKEN by the nightly evaluator; �
 
 9. Allocation engine
 Pure function. No I/O. The most heavily tested code in the system.
+
+Posting controls (domain collection/controls.ts, checked in postCollection before any write): paidAt is never after today (the İstanbul date) nor before the plan's activation; a date more than BACKDATE_WINDOW_DAYS (default 3) back needs a supervisor (branch manager, accounting, GM) and a reason of at least 10 characters, both kept in the collection.post audit row — a correction's own reason covers it; no collection above COLLECTION_MAX_TRY (default 1.000.000 ₺); a collection agent may bank at most STAFF_OVERPAYMENT_LIMIT_TRY (default 10.000 ₺) of overpayment and may never flag one for refund. Every money input is at most 18 digits of kuruş (DECIMAL(18,2)), so an absurd amount is a validation error, not a database failure.
 
 type AllocationMode =
   | { kind: 'AUTO' }
@@ -926,6 +931,7 @@ ACCOUNTING	All branches, financial data; no restructuring approval
 GENERAL_MANAGER	All branches, all data
 SYSTEM_ADMIN	Users, roles, settings — no financial data access
 Scope is enforced in the repository layer, not the route. Every repository function requires an AuthContext parameter and applies the branch/assignment predicate. It is not optional, so it cannot be forgotten.
+Assignment: a customer or file may only be assigned to an active COLLECTION_AGENT or BRANCH_MANAGER of that record's own branch (services/assignee.util.ts), on create and on any update that touches branch or assignee. Agents and branch managers can only create in their own branch, so they can only assign within it.
 
 function scopeFilter(ctx: AuthContext): Prisma.ReceivableFileWhereInput {
   switch (ctx.role) {

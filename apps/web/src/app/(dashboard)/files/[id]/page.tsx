@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 
 import { ApplyAdvanceButton } from './_components/apply-advance-button';
+import { CancelFileButton } from './_components/cancel-file-button';
 import { InstallmentPlanTable } from './_components/installment-plan-table';
 import { RefundButton } from './_components/refund-dialog';
 import { StatementTable } from './_components/statement-table';
@@ -17,7 +18,7 @@ import { formatMinorUnits } from '@/lib/money-format';
 import { getActivePlan } from '@/lib/plan-api';
 import { useRealtimeFile } from '@/lib/socket';
 import { getStatement } from '@/lib/statement-api';
-import { canSeeIssueRefund } from '@/lib/permissions';
+import { canSeeCancelFile, canSeeIssueRefund } from '@/lib/permissions';
 import { useAuthStore } from '@/store/auth.store';
 
 const TYPE_LABELS: Record<ReceivableTypeInput, string> = {
@@ -108,6 +109,7 @@ export default function FileDetailPage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            {canSeeCancelFile(role, file.status) && <CancelFileButton file={file} />}
             {canSeeIssueRefund(role) && <RefundButton file={file} requestStepUp={requestStepUp} />}
             <ApplyAdvanceButton file={file} />
             {file.status === 'ACTIVE' && (

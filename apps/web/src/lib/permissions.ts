@@ -13,3 +13,11 @@ const ISSUE_REFUND_ROLES: readonly Role[] = ['ACCOUNTING', 'GENERAL_MANAGER'];
 
 export const canSeeCancelCollection = (role: Role | undefined): boolean => !!role && CANCEL_COLLECTION_ROLES.includes(role);
 export const canSeeIssueRefund = (role: Role | undefined): boolean => !!role && ISSUE_REFUND_ROLES.includes(role);
+
+// Cancelling a file opened by mistake: a DRAFT by anyone who works files
+// (CREATE_FILE), an ACTIVE one only by CLOSE_FILE roles (plus the FILE_CLOSE
+// grant, which the server checks).
+const CANCEL_DRAFT_FILE_ROLES: readonly Role[] = ['COLLECTION_AGENT', 'BRANCH_MANAGER', 'ACCOUNTING', 'GENERAL_MANAGER'];
+const CLOSE_ACTIVE_FILE_ROLES: readonly Role[] = ['BRANCH_MANAGER', 'GENERAL_MANAGER'];
+export const canSeeCancelFile = (role: Role | undefined, status: string): boolean =>
+  !!role && (status === 'DRAFT' ? CANCEL_DRAFT_FILE_ROLES.includes(role) : status === 'ACTIVE' && CLOSE_ACTIVE_FILE_ROLES.includes(role));

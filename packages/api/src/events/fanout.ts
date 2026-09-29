@@ -69,4 +69,12 @@ export const registerFanoutHandlers = (): void => {
       ),
     );
   });
+
+  // A file cancelled as opened by mistake: its debt leaves every total, so
+  // the dashboards refresh; anyone viewing the file sees it close.
+  events.on('FileCancelled', async (e) => {
+    await invalidateDashboardCache(e.payload.branchId, e.payload.assignedUserId ?? undefined);
+    emitToFile(e.payload.fileId, 'file:cancelled', { fileId: e.payload.fileId });
+    emitToBranch(e.payload.branchId, 'dashboard:invalidate', {});
+  });
 };

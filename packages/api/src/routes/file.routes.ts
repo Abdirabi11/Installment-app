@@ -1,7 +1,7 @@
-import { createFileSchema, idParamSchema, searchFileSchema } from '@alacak-takip/shared';
+import { cancelFileSchema, createFileSchema, idParamSchema, searchFileSchema } from '@alacak-takip/shared';
 import { Router, type Router as RouterType } from 'express';
 
-import { createFileHandler, getFileHandler, searchFilesHandler } from '../handlers/file.handlers.js';
+import { cancelFileHandler, createFileHandler, getFileHandler, searchFilesHandler } from '../handlers/file.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
 import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
@@ -36,4 +36,17 @@ fileRouter.get(
   rbacMiddleware('VIEW_FILE'),
   validate({ params: idParamSchema }),
   getFileHandler,
+);
+// Cancel a file opened by mistake. CREATE_FILE lets anyone who works files
+// cancel a DRAFT; cancelling an ACTIVE one additionally needs CLOSE_FILE
+// (FILE_CLOSE permission), checked in fileLifecycle.service.ts because the
+// rule depends on the file's status.
+fileRouter.post(
+  '/files/:id/cancel',
+  authMiddleware,
+  globalApiRateLimiter,
+  rbacMiddleware('CREATE_FILE'),
+  idempotencyMiddleware,
+  validate({ params: idParamSchema, body: cancelFileSchema }),
+  cancelFileHandler,
 );
