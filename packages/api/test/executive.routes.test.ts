@@ -11,6 +11,11 @@ import { createActiveFile, day, post, setupHarness, type Actor, type Harness } f
 let h: Harness;
 let gm: Actor;
 let admin: Actor;
+// Branches that must not appear: one with no files at all, one whose only
+// file was cancelled.
+let emptyBranch: { id: string };
+let cancelledOnlyBranch: { id: string };
+let cancelledFile: { id: string };
 
 const ymd = (d: { year: number; month: number; day: number }): string =>
   `${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
@@ -100,12 +105,20 @@ beforeAll(async () => {
   expect(settledC.status, JSON.stringify(settledC.body)).toBe(201);
   expect((await h.prisma.receivableFile.findUniqueOrThrow({ where: { id: c.fileId } })).status).toBe('COMPLETED');
 
+  emptyBranch = await h.prisma.branch.create({ data: { code: `${h.tag}-EMPTY`, name: `${h.tag} Empty` } });
+  cancelledOnlyBranch = await h.prisma.branch.create({ data: { code: `${h.tag}-CANC`, name: `${h.tag} Cancelled only` } });
+  cancelledFile = await h.prisma.receivableFile.create({
+    data: { fileNo: `${h.tag}-CANC-1`, customerId: h.customer.id, branchId: cancelledOnlyBranch.id, type: 'TREATMENT', currency: 'TRY', totalAmount: '5000', status: 'CANCELLED' },
+  });
+
   const { redis } = await import('../src/redis.js');
   const stale = await redis.keys('dashboard:v1:ALL:executive:*');
   if (stale.length > 0) await redis.del(...stale);
 }, 120_000);
 
 afterAll(async () => {
+  await h.prisma.receivableFile.delete({ where: { id: cancelledFile.id } });
+  await h.prisma.branch.deleteMany({ where: { id: { in: [emptyBranch.id, cancelledOnlyBranch.id] } } });
   const ids = [gm, admin].map((a) => a.id);
   await h.prisma.session.deleteMany({ where: { userId: { in: ids } } });
   await h.prisma.user.deleteMany({ where: { id: { in: ids } } });
@@ -141,6 +154,14 @@ describe('GET /dashboard/executive', () => {
       overdueShareBps: 4375, // 70.000 / 160.000
       periodCollectionBps: 3636, // 40.000 / 110.000, floored
     });
+  });
+
+  it('leaves out branches with no real file: none at all, or only cancelled ones', async () => {
+    const s = await summary(gm);
+    const ids = s.branches.map((b) => b.branchId);
+    expect(ids).toContain(h.branch.id);
+    expect(ids).not.toContain(emptyBranch.id);
+    expect(ids).not.toContain(cancelledOnlyBranch.id);
   });
 
   it('the company total is the sum of the branches, and every part adds up', async () => {

@@ -785,8 +785,10 @@ export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf
     FROM "Branch" b
     LEFT JOIN per_file pf ON pf."branchId" = b.id
     GROUP BY GROUPING SETS ((b.id, b.name), ())
-    -- a closed branch with no files is not worth a row; the total always is
-    HAVING GROUPING(b.id) = 1 OR BOOL_OR(b."isActive") OR COUNT(pf.id) > 0
+    -- a branch with no real file (active, completed or written off; drafts and
+    -- cancelled files never happened) has nothing to compare, so it gets no
+    -- row whether open or closed; the total row always does
+    HAVING GROUPING(b.id) = 1 OR COUNT(pf.id) FILTER (WHERE pf."isLive") > 0
     ORDER BY GROUPING(b.id), b.name
   `;
 
