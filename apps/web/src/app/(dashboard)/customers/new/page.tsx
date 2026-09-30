@@ -5,12 +5,15 @@ import { createCustomerSchema, customerTypeSchema, type CreateCustomerInput } fr
 import { useMutation } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, type Resolver } from 'react-hook-form';
+
+import { AssignmentFields } from '../../_components/assignment-fields';
 
 import { CommunicationFields } from '../_components/communication-fields';
 import { MaskedPiiInput } from '../_components/masked-pii-input';
 
 import { createCustomer } from '@/lib/customer-api';
+import { blankToUndefined } from '@/lib/form-values';
 import { getApiErrorMessage } from '@/lib/errors';
 import { newIdempotencyKey } from '@/lib/idempotency';
 import { useAuthStore } from '@/store/auth.store';
@@ -19,6 +22,12 @@ const CUSTOMER_TYPE_LABELS: Record<'INDIVIDUAL' | 'COMPANY', string> = {
   INDIVIDUAL: 'Bireysel',
   COMPANY: 'Kurumsal',
 };
+
+// Untouched optional fields (second phone, e-mail, address, ID numbers)
+// submit as "" — fold them to undefined so the shared schema treats them as
+// not given rather than invalid (lib/form-values.ts).
+const resolver: Resolver<CreateCustomerInput> = (values, context, options) =>
+  zodResolver(createCustomerSchema)(blankToUndefined(values) as CreateCustomerInput, context, options);
 
 export default function NewCustomerPage() {
   const router = useRouter();
@@ -32,9 +41,11 @@ export default function NewCustomerPage() {
   const {
     register,
     handleSubmit,
+    watch,
+    setValue,
     formState: { errors },
   } = useForm<CreateCustomerInput>({
-    resolver: zodResolver(createCustomerSchema),
+    resolver,
     defaultValues: {
       type: 'INDIVIDUAL',
       branchId: user?.branchId ?? '',
@@ -157,33 +168,16 @@ export default function NewCustomerPage() {
           />
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div>
-            <label htmlFor="branchId" className="block text-sm font-medium text-slate-700">
-              Şube (ID)
-            </label>
-            <input
-              id="branchId"
-              readOnly={branchLocked}
-              className={`mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500 ${
-                branchLocked ? 'bg-slate-100 text-slate-500' : ''
-              }`}
-              {...register('branchId')}
-            />
-            {errors.branchId && <p className="mt-1 text-sm text-red-600">{errors.branchId.message}</p>}
-          </div>
-          <div>
-            <label htmlFor="assignedUserId" className="block text-sm font-medium text-slate-700">
-              Sorumlu Personel (ID)
-            </label>
-            <input
-              id="assignedUserId"
-              placeholder="Boş bırakılabilir"
-              className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"
-              {...register('assignedUserId')}
-            />
-          </div>
-        </div>
+        <AssignmentFields
+          branch={register('branchId')}
+          assignee={register('assignedUserId', { setValueAs: (v: string) => (v === '' ? undefined : v) })}
+          selectedBranchId={watch('branchId') ?? ''}
+          onBranchChanged={() => setValue('assignedUserId', undefined)}
+          lockedBranchId={branchLocked ? user?.branchId : undefined}
+          allowUnassigned
+          branchError={errors.branchId?.message}
+          assigneeError={errors.assignedUserId?.message}
+        />
 
         <fieldset className="grid grid-cols-1 gap-4 rounded-md border border-slate-200 p-4 sm:grid-cols-3">
           <legend className="px-1 text-sm font-medium text-slate-700">Kimlik Bilgileri (Şifreli Saklanır)</legend>

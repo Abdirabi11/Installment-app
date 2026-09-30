@@ -6,11 +6,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, useRouter } from 'next/navigation';
 import { useForm, type Resolver } from 'react-hook-form';
 
+import { AssignmentFields } from '../../../_components/assignment-fields';
 import { CommunicationFields } from '../../_components/communication-fields';
 import { MaskedPiiInput } from '../../_components/masked-pii-input';
 import { getCustomer, updateCustomer } from '@/lib/customer-api';
 import { getApiErrorMessage } from '@/lib/errors';
+import { blankToUndefined } from '@/lib/form-values';
 import { useIdempotencyKey } from '@/lib/idempotency';
+import { useAuthStore } from '@/store/auth.store';
 
 const CUSTOMER_TYPE_LABELS: Record<'INDIVIDUAL' | 'COMPANY', string> = {
   INDIVIDUAL: 'Bireysel',
@@ -18,15 +21,8 @@ const CUSTOMER_TYPE_LABELS: Record<'INDIVIDUAL' | 'COMPANY', string> = {
 };
 
 // updateCustomerSchema's fields are all optional (a PATCH — an omitted
-// field leaves the column untouched), but a plain HTML form always submits
-// "" for an untouched optional text input, not "missing". Left as-is, ""
-// would fail e.g. phoneAlt's min(5) even though the user never touched it.
-// This wraps zodResolver to fold '' back to undefined first, so "I didn't
-// change this" round-trips correctly through the exact same shared schema
-// rather than requiring a second, form-only copy of its rules.
-const blankToUndefined = (values: Record<string, unknown>): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v === '' ? undefined : v]));
-
+// field leaves the column untouched): blanks fold to undefined, so "I didn't
+// change this" round-trips through the shared schema (lib/form-values.ts).
 const resolver: Resolver<UpdateCustomerInput> = (values, context, options) =>
   zodResolver(updateCustomerSchema)(blankToUndefined(values) as UpdateCustomerInput, context, options);
 
@@ -85,9 +81,15 @@ type EditCustomerFormProps = {
 };
 
 function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProps) {
+  const user = useAuthStore((st) => st.user);
+  // Agents and branch managers keep a customer in their own branch
+  // (constrainToScope forces it server-side anyway).
+  const branchLocked = user?.role === 'COLLECTION_AGENT' || user?.role === 'BRANCH_MANAGER';
   const {
     register,
     handleSubmit,
+    watch,
+    setValue,
     formState: { errors },
   } = useForm<UpdateCustomerInput>({
     resolver,
@@ -140,17 +142,6 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
               </option>
             ))}
           </select>
-        </div>
-        <div>
-          <label htmlFor="branchId" className="block text-sm font-medium text-slate-700">
-            Şube (ID)
-          </label>
-          <input
-            id="branchId"
-            className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"
-            {...register('branchId')}
-          />
-          {errors.branchId && <p className="mt-1 text-sm text-red-600">{errors.branchId.message}</p>}
         </div>
       </div>
 
@@ -218,16 +209,17 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
         />
       </div>
 
-      <div>
-        <label htmlFor="assignedUserId" className="block text-sm font-medium text-slate-700">
-          Sorumlu Personel (ID)
-        </label>
-        <input
-          id="assignedUserId"
-          className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"
-          {...register('assignedUserId')}
-        />
-      </div>
+      <AssignmentFields
+        branch={register('branchId')}
+        assignee={register('assignedUserId', { setValueAs: (v: string) => (v === '' ? undefined : v) })}
+        selectedBranchId={watch('branchId') ?? ''}
+        onBranchChanged={() => setValue('assignedUserId', undefined)}
+        lockedBranchId={branchLocked ? initial.branchId : undefined}
+        currentAssigneeId={initial.assignedUserId}
+        allowUnassigned={false}
+        branchError={errors.branchId?.message}
+        assigneeError={errors.assignedUserId?.message}
+      />
 
       <fieldset className="grid grid-cols-1 gap-4 rounded-md border border-slate-200 p-4 sm:grid-cols-3">
         <legend className="px-1 text-sm font-medium text-slate-700">Kimlik Bilgileri</legend>

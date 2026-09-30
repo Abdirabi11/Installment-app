@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { Pagination } from '../../_components/pagination';
+import { adminUserKeys, listUsers } from '@/lib/admin-api';
 import { getAuditLogs } from '@/lib/audit-api';
 import { getApiErrorMessage } from '@/lib/errors';
 import { useAuthStore } from '@/store/auth.store';
@@ -37,6 +38,10 @@ export default function AuditLogsPage() {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [page, setPage] = useState(1);
+  // Names behind the user filter and the table (a staff of this size fits
+  // one page of the admin user list).
+  const usersQuery = useQuery({ queryKey: adminUserKeys.list({ page: 1, pageSize: 100 }), queryFn: () => listUsers({ page: 1, pageSize: 100 }) });
+  const userName = (id: string): string | undefined => usersQuery.data?.items.find((u) => u.id === id)?.fullName;
   const pageSize = 25;
 
   const params = {
@@ -92,16 +97,23 @@ export default function AuditLogsPage() {
           </select>
         </label>
         <label className="flex flex-col gap-1 text-sm">
-          <span className="text-slate-600">Kullanıcı (ID)</span>
-          <input
-            type="text"
+          <span className="text-slate-600">Kullanıcı</span>
+          <select
             value={userId}
             onChange={(e) => {
               setUserId(e.target.value);
               setPage(1);
             }}
-            className="w-48 rounded-md border border-slate-300 px-2 py-1.5 text-sm"
-          />
+            disabled={!usersQuery.isSuccess}
+            className="w-56 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm"
+          >
+            <option value="">{usersQuery.isPending ? 'Yükleniyor…' : 'Tüm kullanıcılar'}</option>
+            {(usersQuery.data?.items ?? []).map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.fullName} ({u.email}){u.isActive ? '' : ' — pasif'}
+              </option>
+            ))}
+          </select>
         </label>
         <label className="flex flex-col gap-1 text-sm">
           <span className="text-slate-600">IP Adresi</span>
@@ -183,7 +195,7 @@ export default function AuditLogsPage() {
                         '—'
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2 font-mono text-slate-600">{entry.userId ?? '—'}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-slate-600">{entry.userId ? (userName(entry.userId) ?? entry.userId) : '—'}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-slate-600">{entry.entityType}</td>
                     <td className="whitespace-nowrap px-3 py-2 font-mono text-slate-600">{entry.entityId}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-slate-600">{entry.ip ?? '—'}</td>
