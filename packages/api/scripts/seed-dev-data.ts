@@ -1,7 +1,8 @@
 // Development data seeder — a realistic, time-travelled book of business so
 // the dashboard, aging report, statements and CRM timelines have something
-// to show: the client's six branches (Avcılar, İstwest, Agora, Beylikdüzü,
-// Ataşehir, Beykent), each with a branch manager and two agents, ~45
+// to show: the client's ten İstanbul branches (Avcılar, Agora, Bahçeşehir,
+// Beylikdüzü, Beykent, Skule, Ambarlı, Ataşehir, Sefaköy, İstwest), each
+// with a branch manager and two agents, ~65
 // patients and corporate clients on dental treatment plans, and a payment
 // history that differs per branch so the executive branch comparison has a
 // real spread.
@@ -185,7 +186,7 @@ const wipe = async (): Promise<void> => {
 };
 
 // ══════════ Organisation ══════════
-// The client's six branches (all İstanbul), each with a branch manager and
+// The client's ten branches (all İstanbul), each with a branch manager and
 // two collection agents.
 type Actor = { id: string; name: string; auth: AuthContext };
 const actor = (id: string, name: string, role: Role, branchId: string | null): Actor => ({
@@ -196,21 +197,29 @@ const actor = (id: string, name: string, role: Role, branchId: string | null): A
 
 const BRANCHES = [
   { key: 'avc', code: `${BRANCH_PREFIX}AVC`, name: 'Avcılar Şubesi', district: 'Avcılar' },
-  { key: 'isw', code: `${BRANCH_PREFIX}ISW`, name: 'İstwest Şubesi', district: 'Bahçelievler' },
   { key: 'agr', code: `${BRANCH_PREFIX}AGR`, name: 'Agora Şubesi', district: 'Esenyurt' },
+  { key: 'bhc', code: `${BRANCH_PREFIX}BHC`, name: 'Bahçeşehir Şubesi', district: 'Başakşehir' },
   { key: 'byl', code: `${BRANCH_PREFIX}BYL`, name: 'Beylikdüzü Şubesi', district: 'Beylikdüzü' },
-  { key: 'ats', code: `${BRANCH_PREFIX}ATS`, name: 'Ataşehir Şubesi', district: 'Ataşehir' },
   { key: 'byk', code: `${BRANCH_PREFIX}BYK`, name: 'Beykent Şubesi', district: 'Büyükçekmece' },
+  { key: 'sku', code: `${BRANCH_PREFIX}SKU`, name: 'Skule Şubesi', district: 'Esenyurt' },
+  { key: 'amb', code: `${BRANCH_PREFIX}AMB`, name: 'Ambarlı Şubesi', district: 'Avcılar' },
+  { key: 'ats', code: `${BRANCH_PREFIX}ATS`, name: 'Ataşehir Şubesi', district: 'Ataşehir' },
+  { key: 'sfk', code: `${BRANCH_PREFIX}SFK`, name: 'Sefaköy Şubesi', district: 'Küçükçekmece' },
+  { key: 'isw', code: `${BRANCH_PREFIX}ISW`, name: 'İstwest Şubesi', district: 'Bahçelievler' },
 ] as const;
 type BranchKey = (typeof BRANCHES)[number]['key'];
 
 const MANAGERS: ReadonlyArray<{ branch: BranchKey; login: string; name: string }> = [
   { branch: 'avc', login: 'hakan.celik', name: 'Hakan Çelik' },
-  { branch: 'isw', login: 'derya.yildirim', name: 'Derya Yıldırım' },
   { branch: 'agr', login: 'serkan.ozdemir', name: 'Serkan Özdemir' },
+  { branch: 'bhc', login: 'selim.aydemir', name: 'Selim Aydemir' },
   { branch: 'byl', login: 'gulsen.aktas', name: 'Gülşen Aktaş' },
-  { branch: 'ats', login: 'murat.kaplan', name: 'Murat Kaplan' },
   { branch: 'byk', login: 'nazli.erdem', name: 'Nazlı Erdem' },
+  { branch: 'sku', login: 'canan.dogru', name: 'Canan Doğru' },
+  { branch: 'amb', login: 'levent.karatas', name: 'Levent Karataş' },
+  { branch: 'ats', login: 'murat.kaplan', name: 'Murat Kaplan' },
+  { branch: 'sfk', login: 'sibel.ucar', name: 'Sibel Uçar' },
+  { branch: 'isw', login: 'derya.yildirim', name: 'Derya Yıldırım' },
 ];
 const MANAGER_PERMISSIONS: Permission[] = ['COLLECTION_CANCEL', 'DUE_DATE_CHANGE', 'FILE_CLOSE'];
 
@@ -227,6 +236,14 @@ const AGENTS = [
   { key: 'kerem', branch: 'ats', login: 'kerem.ozkan', name: 'Kerem Özkan' },
   { key: 'seda', branch: 'byk', login: 'seda.korkmaz', name: 'Seda Korkmaz' },
   { key: 'tolga', branch: 'byk', login: 'tolga.bulut', name: 'Tolga Bulut' },
+  { key: 'gamze', branch: 'bhc', login: 'gamze.cinar', name: 'Gamze Çınar' },
+  { key: 'berk', branch: 'bhc', login: 'berk.simsek', name: 'Berk Şimşek' },
+  { key: 'ipek', branch: 'sku', login: 'ipek.eren', name: 'İpek Eren' },
+  { key: 'taner', branch: 'sku', login: 'taner.koc', name: 'Taner Koç' },
+  { key: 'ceren', branch: 'amb', login: 'ceren.akin', name: 'Ceren Akın' },
+  { key: 'ozan', branch: 'amb', login: 'ozan.tunc', name: 'Ozan Tunç' },
+  { key: 'nur', branch: 'sfk', login: 'nur.sezer', name: 'Nur Sezer' },
+  { key: 'baris', branch: 'sfk', login: 'baris.keskin', name: 'Barış Keskin' },
 ] as const satisfies ReadonlyArray<{ key: string; branch: BranchKey; login: string; name: string }>;
 type AgentKey = (typeof AGENTS)[number]['key'];
 
@@ -415,16 +432,22 @@ const SCENARIO_FILES: readonly FileSpec[] = [
 
 // ══════════ Generated patients — each branch its own behaviour mix ══════════
 // So the executive dashboard's branch comparison has a real spread:
-// Ataşehir pays on time, Beylikdüzü mostly, Avcılar is middling, İstwest and
-// Agora carry the overdue weight, Beykent is new and small.
-type Behaviour = 'onTime' | 'late' | 'stopped' | 'partial' | 'completed' | 'new';
+// Bahçeşehir and Ataşehir pay on time, Beylikdüzü and Sefaköy mostly,
+// Avcılar and Ambarlı are middling, Skule and İstwest slip, Agora carries
+// the overdue weight and Beykent (new, with defaulted payers) trails.
+// 'defaulted' paid only the first installment, then vanished.
+type Behaviour = 'onTime' | 'late' | 'stopped' | 'defaulted' | 'partial' | 'completed' | 'new';
 const BRANCH_MIX: Record<BranchKey, readonly Behaviour[]> = {
+  bhc: ['onTime', 'onTime', 'completed', 'onTime', 'completed', 'late'],
   ats: ['onTime', 'onTime', 'onTime', 'completed', 'onTime', 'late'],
   byl: ['onTime', 'onTime', 'late', 'onTime', 'completed'],
+  sfk: ['onTime', 'completed', 'late', 'onTime', 'partial'],
   avc: ['onTime', 'late', 'late', 'stopped', 'onTime'],
-  isw: ['onTime', 'late', 'stopped', 'stopped', 'partial'],
-  agr: ['late', 'stopped', 'stopped', 'partial', 'onTime'],
-  byk: ['new', 'new', 'onTime', 'stopped'],
+  amb: ['onTime', 'late', 'stopped', 'partial', 'late'],
+  sku: ['late', 'stopped', 'onTime', 'partial', 'stopped'],
+  isw: ['onTime', 'late', 'onTime', 'defaulted', 'partial'],
+  agr: ['late', 'defaulted', 'onTime', 'stopped', 'partial'],
+  byk: ['new', 'defaulted', 'onTime', 'stopped', 'defaulted'],
 };
 
 const FIRST_NAMES = ['Ali', 'Ayşe', 'Burak', 'Cemile', 'Deniz', 'Ebru', 'Ferhat', 'Gizem', 'Halil', 'İrem', 'Kadir', 'Leyla', 'Melek', 'Necati', 'Özge', 'Pınar', 'Recep', 'Sevgi', 'Tuğba', 'Uğur', 'Volkan', 'Yasemin', 'Zafer', 'Bahar', 'Cengiz', 'Dilek', 'Eren', 'Filiz', 'Gökhan', 'Hande'];
@@ -476,13 +499,14 @@ const GENERATED_FILES: FileSpec[] = [];
       const openedDay =
         behaviour === 'new' ? -between(3, 14)
         : behaviour === 'completed' ? -(count * 31 + between(20, 40))
-        : behaviour === 'stopped' ? -between(130, 220)
+        : behaviour === 'stopped' || behaviour === 'defaulted' ? -between(130, 220)
         : -between(70, 210);
       const firstDue = behaviour === 'new' ? between(10, 25) : openedDay + between(15, 30);
       const payments =
         behaviour === 'onTime' ? onTime
         : behaviour === 'late' ? lateBy(8, 25)
         : behaviour === 'stopped' ? stoppedAfter(between(1, 3))
+        : behaviour === 'defaulted' ? stoppedAfter(1)
         : behaviour === 'partial' ? partialLatest
         : behaviour === 'completed' ? payoff
         : () => [];
