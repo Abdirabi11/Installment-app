@@ -2,11 +2,14 @@ import { createRequire } from 'node:module';
 
 import {
   cellText,
+  formatMinorUnitsPlain,
   minorUnitsToPlainDecimal,
   orderReportRows,
   reportColumns,
+  reportHighlights,
   rowEmphasis,
   type ReportCell,
+  type Highlight,
   type ReportColumn,
   type ReportLookups,
   type ReportRow,
@@ -21,8 +24,9 @@ import PDFDocument from 'pdfkit';
 // ones the web table uses): Turkish headers, branch and staff names instead
 // of ids, amounts in lira rather than raw kuruş, roll-up rows emphasised.
 // Each format presents a cell its own way:
-//   PDF   — "405.700,00 ₺", laid out as a paged table in DejaVu Sans (the
-//           PDF standard fonts cannot draw ş, ğ, ı, İ or ₺);
+//   PDF   — a branded, paged report in IBM Plex Sans (the PDF standard
+//           fonts cannot draw ş, ğ, ı, İ or ₺): summary cards, a grouped
+//           table with the unit in the header ("Aktif Borç (₺)");
 //   Excel — real numbers with ₺ / % / date formats, so they can be summed;
 //   CSV   — ";"-separated, decimal comma, UTF-8 with BOM: how a Turkish-
 //           locale Excel opens a CSV into columns and reads the numbers.
@@ -31,8 +35,9 @@ export type { ReportRow };
 export type ReportDocument = {
   reportType: ReportTypeInput;
   title: string;
-  // Lines under the title: period, branch/staff filter, generation time.
-  subtitle: readonly string[];
+  // What the report covers, shown under the title: period, scope,
+  // generation time — { label: 'Dönem', value: '01.09.2026 – 30.09.2026' }.
+  meta: ReadonlyArray<{ label: string; value: string }>;
   rows: readonly ReportRow[];
   lookups: ReportLookups;
 };
@@ -99,7 +104,7 @@ export const buildExcelWorkbook = async (doc: ReportDocument): Promise<Buffer> =
   const { columns, body } = cellsOf(doc);
 
   sheet.addRow([doc.title]).font = { bold: true, size: 14 };
-  for (const line of doc.subtitle) sheet.addRow([line]).font = { color: { argb: 'FF64748B' } };
+  for (const { label, value } of doc.meta) sheet.addRow([`${label}: ${value}`]).font = { color: { argb: 'FF64748B' } };
   sheet.addRow([]);
 
   if (body.length === 0) {
@@ -203,17 +208,44 @@ export const buildCsv = (doc: ReportDocument): Buffer => {
 };
 
 // ══════════ PDF ══════════
-// DejaVu Sans (dejavu-fonts-ttf, a pinned dependency — Bitstream Vera
-// licence, free to embed): every Turkish letter and ₺.
+// IBM Plex Sans (@ibm/plex-sans, pinned — OFL, free to embed; every Turkish
+// letter and ₺, digits of equal width so amounts line up in columns). The
+// WOFF build: fontkit, which PDFKit embeds fonts with, fails on WOFF2.
 const require = createRequire(import.meta.url);
-const FONT_REGULAR = require.resolve('dejavu-fonts-ttf/ttf/DejaVuSans.ttf');
-const FONT_BOLD = require.resolve('dejavu-fonts-ttf/ttf/DejaVuSans-Bold.ttf');
+const plex = (weight: string): string => require.resolve(`@ibm/plex-sans/fonts/complete/woff/IBMPlexSans-${weight}.woff`);
+const FONT = { regular: plex('Regular'), medium: plex('Medium'), semibold: plex('SemiBold'), bold: plex('Bold') } as const;
+type FontName = keyof typeof FONT;
 
-const PAGE_MARGIN = 36;
-const CELL_PAD_X = 5;
-const CELL_PAD_Y = 4;
+// Slate neutrals and one emerald accent — the web app's palette.
+const INK = '#0F172A';
+const BODY = '#1E293B';
+const MUTED = '#64748B';
+const FAINT = '#94A3B8';
+const RULE = '#E2E8F0';
+const RULE_STRONG = '#CBD5E1';
+const TOTAL_FILL = '#F1F5F9';
+const ACCENT = '#10B981';
+const NEGATIVE = '#BE123C';
+
+const PAGE_MARGIN = 40;
+const BAND_HEIGHT = 34;
+const FOOTER_SPACE = 34;
+const CELL_PAD_X = 6;
+const CELL_PAD_Y = 6;
 const BODY_SIZE = 8.5;
-const COLOR = { text: '#0F172A', muted: '#64748B', header: '#E2E8F0', zebra: '#F8FAFC', subtotal: '#F1F5F9', total: '#E2E8F0', rule: '#CBD5E1' };
+const LABEL_SIZE = 6.5;
+
+export const CONFIDENTIALITY_NOTICE =
+  'Gizli — yalnızca kurum içi kullanım içindir. İçerdiği kişisel veriler 6698 sayılı KVKK kapsamında korunur.';
+
+const upper = (text: string): string => text.toLocaleUpperCase('tr-TR');
+
+// Table text: amounts without the ₺ — the unit is in the column header.
+const pdfCellText = (cell: ReportCell): string => (cell.kind === 'money' && cell.minor !== null ? formatMinorUnitsPlain(cell.minor) : cellText(cell));
+const pdfHeader = (column: ReportColumn, sample: ReportCell | undefined, grouped: boolean): string => {
+  const base = grouped && column.shortHeader ? column.shortHeader : column.header;
+  return sample?.kind === 'money' ? `${base} (₺)` : base;
+};
 
 export const buildPdfReport = async (doc: ReportDocument): Promise<Buffer> =>
   new Promise((resolve, reject) => {
@@ -222,66 +254,125 @@ export const buildPdfReport = async (doc: ReportDocument): Promise<Buffer> =>
     pdf.on('data', (chunk: Buffer) => chunks.push(chunk));
     pdf.on('end', () => resolve(Buffer.concat(chunks)));
     pdf.on('error', reject);
-    pdf.registerFont('Body', FONT_REGULAR);
-    pdf.registerFont('Bold', FONT_BOLD);
+    for (const [name, file] of Object.entries(FONT)) pdf.registerFont(name, file);
 
+    const W = pdf.page.width;
+    const H = pdf.page.height;
     const left = PAGE_MARGIN;
-    const usable = pdf.page.width - 2 * PAGE_MARGIN;
-    const bottom = pdf.page.height - PAGE_MARGIN - 18; // room for the footer
+    const usable = W - 2 * PAGE_MARGIN;
+    const bottom = H - PAGE_MARGIN - FOOTER_SPACE;
+    const font = (name: FontName, size: number, color: string): PDFKit.PDFDocument => pdf.font(name).fontSize(size).fillColor(color);
 
-    pdf.font('Bold').fontSize(16).fillColor(COLOR.text).text(doc.title, left, PAGE_MARGIN);
-    pdf.moveDown(0.3).font('Body').fontSize(9).fillColor(COLOR.muted);
-    for (const line of doc.subtitle) pdf.text(line);
-    pdf.moveDown(0.8);
+    // ── Brand band, on every page ──
+    const drawBand = (): void => {
+      pdf.rect(0, 0, W, BAND_HEIGHT).fill(INK);
+      pdf.roundedRect(left, (BAND_HEIGHT - 12) / 2, 12, 12, 3).fill(ACCENT);
+      font('semibold', 10, '#FFFFFF').text('Alacak Takip', left + 19, BAND_HEIGHT / 2 - 6.5, { lineBreak: false });
+      font('medium', LABEL_SIZE, FAINT).text('GİZLİ · KURUM İÇİ', left, BAND_HEIGHT / 2 - 3.5, { width: usable, align: 'right', characterSpacing: 0.8, lineBreak: false });
+    };
+    drawBand();
+
+    // ── Title and what the report covers ──
+    let y = BAND_HEIGHT + 24;
+    font('bold', 20, INK).text(doc.title, left, y, { lineBreak: false });
+    y += 32;
+    let x = left;
+    for (const { label, value } of doc.meta) {
+      font('medium', LABEL_SIZE, MUTED);
+      const labelText = upper(label);
+      font('regular', 9, BODY);
+      const w = Math.max(pdf.font('medium').fontSize(LABEL_SIZE).widthOfString(labelText, { characterSpacing: 0.6 }), pdf.font('regular').fontSize(9).widthOfString(value));
+      font('medium', LABEL_SIZE, MUTED).text(labelText, x, y, { characterSpacing: 0.6, lineBreak: false });
+      font('regular', 9, BODY).text(value, x, y + 10, { lineBreak: false });
+      x += w + 28;
+    }
+    y += 34;
+
+    // ── Summary cards ──
+    const highlights: Highlight[] = reportHighlights(doc.reportType, doc.rows);
+    if (highlights.length > 0) {
+      const gap = 12;
+      const cardH = 62;
+      const cardW = (usable - gap * (highlights.length - 1)) / highlights.length;
+      highlights.forEach((h, i) => {
+        const cx = left + i * (cardW + gap);
+        pdf.roundedRect(cx, y, cardW, cardH, 6).lineWidth(0.8).strokeColor(RULE).stroke();
+        font('medium', LABEL_SIZE, MUTED).text(upper(h.label), cx + 12, y + 11, { width: cardW - 24, characterSpacing: 0.6, lineBreak: false });
+        font('semibold', 16, h.tone === 'negative' ? NEGATIVE : INK).text(cellText(h.cell), cx + 12, y + 23, { width: cardW - 24, lineBreak: false });
+        if (h.note) font('regular', 7.5, MUTED).text(h.note, cx + 12, y + 44, { width: cardW - 24, lineBreak: false });
+      });
+      y += cardH + 22;
+    }
 
     const { columns, body } = cellsOf(doc);
     if (body.length === 0) {
-      pdf.font('Body').fontSize(11).fillColor(COLOR.text).text(NO_DATA_TEXT);
+      pdf.roundedRect(left, y, usable, 56, 6).fill(TOTAL_FILL);
+      font('regular', 10, MUTED).text(NO_DATA_TEXT, left, y + 22, { width: usable, align: 'center' });
     } else {
       const totalWeight = columns.reduce((s, c) => s + c.width, 0);
       const widths = columns.map((c) => (usable * c.width) / totalWeight);
+      const xs = widths.map((_, i) => left + widths.slice(0, i).reduce((s, w) => s + w, 0));
+      const grouped = columns.some((c) => c.group);
+      const sample = body[0]?.cells ?? [];
+      const headers = columns.map((c, i) => upper(pdfHeader(c, sample[i], grouped)));
+      const alignOf = (i: number): 'left' | 'right' => (columns[i]?.align === 'right' ? 'right' : 'left');
 
-      const rowHeight = (texts: readonly string[], font: 'Body' | 'Bold'): number => {
-        pdf.font(font).fontSize(BODY_SIZE);
-        return Math.max(...texts.map((t, i) => pdf.heightOfString(t, { width: (widths[i] ?? 0) - 2 * CELL_PAD_X }))) + 2 * CELL_PAD_Y;
-      };
-      const drawRow = (texts: readonly string[], y: number, h: number, font: 'Body' | 'Bold', fill: string | null): void => {
-        if (fill) pdf.rect(left, y, usable, h).fill(fill);
-        pdf.font(font).fontSize(BODY_SIZE).fillColor(COLOR.text);
-        let x = left;
-        texts.forEach((t, i) => {
-          const w = widths[i] ?? 0;
-          pdf.text(t, x + CELL_PAD_X, y + CELL_PAD_Y, { width: w - 2 * CELL_PAD_X, align: columns[i]?.align === 'right' ? 'right' : 'left' });
-          x += w;
-        });
-        pdf.moveTo(left, y + h).lineTo(left + usable, y + h).lineWidth(0.4).strokeColor(COLOR.rule).stroke();
+      const textHeight = (texts: readonly string[], name: FontName, size: number, spacing = 0): number => {
+        pdf.font(name).fontSize(size);
+        return Math.max(...texts.map((t, i) => pdf.heightOfString(t, { width: (widths[i] ?? 0) - 2 * CELL_PAD_X, characterSpacing: spacing })));
       };
 
-      const headers = columns.map((c) => c.header);
-      const headerHeight = rowHeight(headers, 'Bold');
-      let y = pdf.y;
+      // Header: an optional group row ("DOSYA" over its columns), then the
+      // column labels, then a firm rule.
       const drawHeader = (): void => {
-        drawRow(headers, y, headerHeight, 'Bold', COLOR.header);
-        y += headerHeight;
+        if (grouped) {
+          let i = 0;
+          while (i < columns.length) {
+            const group = columns[i]?.group;
+            let j = i;
+            while (j + 1 < columns.length && group && columns[j + 1]?.group === group) j++;
+            if (group) {
+              const gx = xs[i] ?? left;
+              const gw = (xs[j] ?? left) + (widths[j] ?? 0) - gx;
+              font('medium', LABEL_SIZE, MUTED).text(upper(group), gx + CELL_PAD_X, y, { width: gw - 2 * CELL_PAD_X, align: 'center', characterSpacing: 0.6, lineBreak: false });
+              pdf.moveTo(gx + CELL_PAD_X, y + 11).lineTo(gx + gw - CELL_PAD_X, y + 11).lineWidth(0.6).strokeColor(RULE_STRONG).stroke();
+            }
+            i = j + 1;
+          }
+          y += 16;
+        }
+        const h = textHeight(headers, 'medium', LABEL_SIZE, 0.5) + 2 * CELL_PAD_Y;
+        headers.forEach((t, i) => {
+          font('medium', LABEL_SIZE, MUTED).text(t, (xs[i] ?? left) + CELL_PAD_X, y + CELL_PAD_Y, { width: (widths[i] ?? 0) - 2 * CELL_PAD_X, align: alignOf(i), characterSpacing: 0.5 });
+        });
+        y += h;
+        pdf.moveTo(left, y).lineTo(left + usable, y).lineWidth(1).strokeColor(INK).stroke();
       };
       drawHeader();
 
-      body.forEach(({ cells, emphasis }, index) => {
-        const texts = cells.map(cellText);
-        const font = emphasis === 'none' ? 'Body' : 'Bold';
-        const h = rowHeight(texts, font);
+      for (const { cells, emphasis } of body) {
+        const texts = cells.map(pdfCellText);
+        const name: FontName = emphasis === 'none' ? 'regular' : 'semibold';
+        const h = textHeight(texts, name, BODY_SIZE) + 2 * CELL_PAD_Y;
         if (y + h > bottom) {
           pdf.addPage();
-          y = PAGE_MARGIN;
+          drawBand();
+          y = BAND_HEIGHT + 22;
           drawHeader(); // every page opens with the column headers
         }
-        const fill = emphasis === 'total' ? COLOR.total : emphasis === 'subtotal' ? COLOR.subtotal : index % 2 === 1 ? COLOR.zebra : null;
-        drawRow(texts, y, h, font, fill);
+        if (emphasis === 'total') {
+          pdf.rect(left, y, usable, h).fill(TOTAL_FILL);
+          pdf.moveTo(left, y).lineTo(left + usable, y).lineWidth(0.8).strokeColor(INK).stroke();
+        }
+        texts.forEach((t, i) => {
+          font(name, BODY_SIZE, emphasis === 'none' ? BODY : INK).text(t, (xs[i] ?? left) + CELL_PAD_X, y + CELL_PAD_Y, { width: (widths[i] ?? 0) - 2 * CELL_PAD_X, align: alignOf(i) });
+        });
         y += h;
-      });
+        if (emphasis !== 'total') pdf.moveTo(left, y).lineTo(left + usable, y).lineWidth(0.5).strokeColor(RULE).stroke();
+      }
     }
 
-    // Footer on every page: what this is, and where you are in it.
+    // ── Footer on every page: confidentiality, and where you are ──
     const range = pdf.bufferedPageRange();
     for (let i = range.start; i < range.start + range.count; i++) {
       pdf.switchToPage(i);
@@ -289,15 +380,10 @@ export const buildPdfReport = async (doc: ReportDocument): Promise<Buffer> =>
       // page; the footer lives there, so the margin is lifted while it is
       // written.
       pdf.page.margins.bottom = 0;
-      pdf
-        .font('Body')
-        .fontSize(7.5)
-        .fillColor(COLOR.muted)
-        .text(`Alacak Takip · ${doc.title} · Sayfa ${i - range.start + 1} / ${range.count}`, left, pdf.page.height - PAGE_MARGIN - 8, {
-          width: usable,
-          align: 'right',
-          lineBreak: false,
-        });
+      const fy = H - PAGE_MARGIN - 10;
+      pdf.moveTo(left, fy - 8).lineTo(left + usable, fy - 8).lineWidth(0.5).strokeColor(RULE).stroke();
+      font('regular', 6.5, FAINT).text(CONFIDENTIALITY_NOTICE, left, fy, { width: usable * 0.72, lineBreak: false });
+      font('medium', 7, MUTED).text(`${doc.title} · Sayfa ${i - range.start + 1} / ${range.count}`, left, fy, { width: usable, align: 'right', lineBreak: false });
     }
     pdf.end();
   });

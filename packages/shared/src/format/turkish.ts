@@ -23,6 +23,10 @@ export const formatMinorUnits = (minorUnits: string | bigint, currency: string):
   return `${negative ? '-' : ''}${grouped}${fraction ? `,${fraction}` : ''} ${currencySign(currency)}`;
 };
 
+// Grouped, two decimals, no currency sign — for tables whose header
+// carries the unit ("Aktif Borç (₺)"): 405.700,00
+export const formatMinorUnitsPlain = (minorUnits: string | bigint): string => formatMinorUnits(minorUnits, 'TRY').replace(/ ₺$/, '');
+
 // Whole units for headline figures (executive summary): 548.600 ₺. Rounded
 // half away from zero in bigint — kuruş never pass through a float.
 export const formatMinorUnitsWhole = (minorUnits: string | bigint, currency: string): string => {

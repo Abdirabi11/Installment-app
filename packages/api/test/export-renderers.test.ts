@@ -1,3 +1,4 @@
+import { cellText, reportHighlights } from '@alacak-takip/shared';
 import ExcelJS from 'exceljs';
 import { describe, expect, it } from 'vitest';
 
@@ -20,7 +21,11 @@ const aging = (rows: ReportDocument['rows'] = [
 ]): ReportDocument => ({
   reportType: 'AGING_REPORT',
   title: 'Yaşlandırma Raporu',
-  subtitle: ['30.09.2026 itibarıyla', 'Tüm şubeler', 'Oluşturulma: 30.09.2026 14:05'],
+  meta: [
+    { label: 'Tarih', value: '30.09.2026 itibarıyla' },
+    { label: 'Kapsam', value: 'Tüm şubeler' },
+    { label: 'Oluşturulma', value: '30.09.2026 14:05' },
+  ],
   rows,
   lookups,
 });
@@ -43,7 +48,7 @@ describe('CSV', () => {
     const staff = buildCsv({
       reportType: 'STAFF_PERFORMANCE',
       title: 'Personel Performansı',
-      subtitle: [],
+      meta: [],
       rows: [{ staffId: 'x', staffName: 'Zeynep Arslan', branchId: BRANCH_B, dueAmount: '15840000', collectedAmount: '15180000', kpi: 0.958 }],
       lookups,
     }).toString('utf8');
@@ -51,7 +56,7 @@ describe('CSV', () => {
     const collections = buildCsv({
       reportType: 'COLLECTION_REPORT',
       title: 'Tahsilat Raporu',
-      subtitle: [],
+      meta: [],
       rows: [{ period: new Date('2026-09-01T00:00:00Z'), branchId: null, staffId: null, method: 'CASH', accountId: null, dimension: 'METHOD', collectionCount: 1234, totalAmount: '123456789' }],
       lookups,
     }).toString('utf8');
@@ -82,7 +87,7 @@ describe('row order', () => {
     const csv = buildCsv({
       reportType: 'COLLECTION_REPORT',
       title: 'Tahsilat Raporu',
-      subtitle: [],
+      meta: [],
       rows: [
         row('2026-08-01', 'TOTAL', {}),
         row('2026-07-01', 'METHOD', { method: 'CASH' }),
@@ -110,7 +115,7 @@ describe('Excel', () => {
     const sheet = await read(await buildExcelWorkbook(aging()));
     expect(sheet.name).toBe('Yaşlandırma Raporu');
     expect(sheet.getCell('A1').value).toBe('Yaşlandırma Raporu');
-    const headerRow = sheet.getRow(6); // row 1 title, 2–4 subtitle, 5 blank
+    const headerRow = sheet.getRow(6); // row 1 title, 2–4 meta lines, 5 blank
     expect(headerRow.values).toEqual([undefined, 'Şube', 'Gecikme Grubu', 'Dosya', 'Taksit', 'Gecikmiş Tutar']);
     const first = sheet.getRow(7);
     expect(first.getCell(1).value).toBe('Ataşehir Şubesi');
@@ -129,7 +134,7 @@ describe('Excel', () => {
 
   it('turns characters Excel forbids in sheet names into dashes', async () => {
     const sheet = await read(
-      await buildExcelWorkbook({ reportType: 'CASH_FLOW', title: '30/60/90 Nakit Akışı', subtitle: [], rows: [], lookups }),
+      await buildExcelWorkbook({ reportType: 'CASH_FLOW', title: '30/60/90 Nakit Akışı', meta: [], rows: [], lookups }),
     );
     expect(sheet.name).toBe('30-60-90 Nakit Akışı');
     expect(sheet.getCell('A3').value).toBe(NO_DATA_TEXT);
@@ -143,11 +148,11 @@ describe('Excel', () => {
 });
 
 describe('PDF', () => {
-  it('embeds DejaVu Sans — the standard PDF fonts cannot draw ş, ğ, ı, İ or ₺ — and not Helvetica', async () => {
+  it('embeds IBM Plex Sans — the standard PDF fonts cannot draw ş, ğ, ı, İ or ₺ — and not Helvetica', async () => {
     const raw = (await buildPdfReport(aging())).toString('latin1');
     expect(raw.startsWith('%PDF')).toBe(true);
-    expect(raw).toMatch(/\/BaseFont \/[A-Z]{6}\+DejaVuSans\b/);
-    expect(raw).toMatch(/\/BaseFont \/[A-Z]{6}\+DejaVuSans-Bold\b/);
+    expect(raw).toMatch(/\/BaseFont \/[A-Z]{6}\+IBMPlexSans\b/);
+    expect(raw).toMatch(/\/BaseFont \/[A-Z]{6}\+IBMPlexSans-SmBld\b/);
     expect(raw).not.toContain('/Helvetica');
   });
 
@@ -159,5 +164,52 @@ describe('PDF', () => {
   it('a long report runs onto more pages instead of off the bottom', async () => {
     const many = Array.from({ length: 150 }, (_, i) => ({ branchId: i % 2 ? BRANCH_A : BRANCH_B, bucket: 'EARLY', fileCount: i, installmentCount: i, totalOverdueAmount: String(i * 10_000) }));
     expect(pdfPages(await buildPdfReport(aging(many)))).toBeGreaterThan(2);
+  });
+});
+
+describe('summary cards (reportHighlights)', () => {
+  const text = (h: { cell: Parameters<typeof cellText>[0] }): string => cellText(h.cell);
+
+  it('financial summary: the cards are the total row — active debt, overdue with its share, collected, files', () => {
+    const cards = reportHighlights('FINANCIAL_SUMMARY', [
+      { branchId: BRANCH_A, branchName: 'Ataşehir Şubesi', fileCount: 5, activeFileCount: 4, completedFileCount: 1, writtenOffFileCount: 0, totalActiveDebt: '100000000', totalOverdue: '15900000', totalCollectedInPeriod: '2000000' },
+      { branchId: null, branchName: null, fileCount: 45, activeFileCount: 34, completedFileCount: 11, writtenOffFileCount: 0, totalActiveDebt: '142420000', totalOverdue: '23678327', totalCollectedInPeriod: '11945499' },
+    ]);
+    expect(cards.map((c) => [c.label, text(c), c.note ?? null, c.tone ?? 'default'])).toEqual([
+      ['Aktif Borç', '1.424.200,00 ₺', '34 aktif dosya', 'default'],
+      ['Gecikmiş Tutar', '236.783,27 ₺', 'Aktif borcun %16,6', 'negative'],
+      ['Dönem Tahsilatı', '119.454,99 ₺', null, 'default'],
+      ['Dosyalar', '45', '11 tamamlandı', 'default'],
+    ]);
+  });
+
+  it('aging: totals from the branch subtotals only (bucket rows are not counted twice)', () => {
+    const cards = reportHighlights('AGING_REPORT', aging([
+      { branchId: BRANCH_A, bucket: 'EARLY', fileCount: 2, installmentCount: 2, totalOverdueAmount: '100000' },
+      { branchId: BRANCH_A, bucket: 'LEGAL_CANDIDATE', fileCount: 1, installmentCount: 3, totalOverdueAmount: '300000' },
+      { branchId: BRANCH_A, bucket: null, fileCount: 3, installmentCount: 5, totalOverdueAmount: '400000' },
+      { branchId: BRANCH_B, bucket: 'EARLY', fileCount: 1, installmentCount: 1, totalOverdueAmount: '100000' },
+      { branchId: BRANCH_B, bucket: null, fileCount: 1, installmentCount: 1, totalOverdueAmount: '100000' },
+    ]).rows);
+    expect(cards.map((c) => [c.label, text(c), c.note ?? null])).toEqual([
+      ['Toplam Gecikmiş', '5.000,00 ₺', null],
+      ['Gecikmiş Dosya', '4', '2 şube'],
+      ['Gecikmiş Taksit', '6', null],
+      ['90+ Gün', '3.000,00 ₺', 'Gecikmenin %60,0'],
+    ]);
+  });
+
+  it('staff: a team rate from the sums, and "—" rather than a made-up rate when nothing was due', () => {
+    const rows = [
+      { staffId: 'a', staffName: 'A', branchId: BRANCH_A, dueAmount: '300000', collectedAmount: '150000', kpi: 0.5 },
+      { staffId: 'b', staffName: 'B', branchId: BRANCH_A, dueAmount: '100000', collectedAmount: '100000', kpi: 1 },
+    ];
+    expect(text(reportHighlights('STAFF_PERFORMANCE', rows)[2] as never)).toBe('%62,5');
+    const idle = rows.map((r) => ({ ...r, dueAmount: '0', collectedAmount: '0', kpi: null }));
+    expect(text(reportHighlights('STAFF_PERFORMANCE', idle)[2] as never)).toBe('—');
+  });
+
+  it('no rows, no cards', () => {
+    expect(reportHighlights('FINANCIAL_SUMMARY', [])).toEqual([]);
   });
 });

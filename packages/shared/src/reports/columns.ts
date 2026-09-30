@@ -34,6 +34,11 @@ export type ReportColumn = {
   align: 'left' | 'right';
   // Relative width, for the PDF and Excel layouts.
   width: number;
+  // Optional grouping for layouts with a two-level header (the PDF):
+  // "Dosya" over Toplam · Aktif · Tamamlanan · Silinen. Flat outputs (the
+  // web table, CSV, Excel) keep using `header`, which stands on its own.
+  group?: string;
+  shortHeader?: string;
   cell: (row: ReportRow, lookups: ReportLookups) => ReportCell;
 };
 
@@ -94,9 +99,10 @@ const toDate = (v: unknown): Date | null => {
   return d && !Number.isNaN(d.getTime()) ? d : null;
 };
 
-const money = (key: string, header: string): ReportColumn => ({
+const money = (key: string, header: string, grouping?: { group: string; shortHeader: string }): ReportColumn => ({
   key,
   header,
+  ...(grouping ?? {}),
   align: 'right',
   width: 1.2,
   cell: (row) => {
@@ -105,9 +111,10 @@ const money = (key: string, header: string): ReportColumn => ({
   },
 });
 
-const count = (key: string, header: string): ReportColumn => ({
+const count = (key: string, header: string, grouping?: { group: string; shortHeader: string }): ReportColumn => ({
   key,
   header,
+  ...(grouping ?? {}),
   align: 'right',
   width: 0.8,
   cell: (row) => ({ kind: 'count', value: num(row, key) }),
@@ -144,10 +151,10 @@ const COLUMNS: Readonly<Record<ReportTypeInput, readonly ReportColumn[]>> = {
       width: 1.6,
       cell: (row) => text(str(row, 'branchId') === null ? 'Genel Toplam' : (str(row, 'branchName') ?? BRANCH_UNKNOWN)),
     },
-    count('fileCount', 'Toplam Dosya'),
-    count('activeFileCount', 'Aktif Dosya'),
-    count('completedFileCount', 'Tamamlanan Dosya'),
-    count('writtenOffFileCount', 'Silinen Dosya'),
+    count('fileCount', 'Toplam Dosya', { group: 'Dosya', shortHeader: 'Toplam' }),
+    count('activeFileCount', 'Aktif Dosya', { group: 'Dosya', shortHeader: 'Aktif' }),
+    count('completedFileCount', 'Tamamlanan Dosya', { group: 'Dosya', shortHeader: 'Tamamlanan' }),
+    count('writtenOffFileCount', 'Silinen Dosya', { group: 'Dosya', shortHeader: 'Silinen' }),
     money('totalActiveDebt', 'Aktif Borç'),
     money('totalOverdue', 'Gecikmiş Tutar'),
     money('totalCollectedInPeriod', 'Dönem Tahsilatı'),
@@ -219,10 +226,10 @@ const COLUMNS: Readonly<Record<ReportTypeInput, readonly ReportColumn[]>> = {
   ],
   CASH_FLOW: [
     branchColumn('Şube', 'Genel Toplam'),
-    money('due0To30', '0–30 Gün'),
-    money('due31To60', '31–60 Gün'),
-    money('due61To90', '61–90 Gün'),
-    money('due90Plus', '90+ Gün'),
+    money('due0To30', '0–30 Gün', { group: 'Vadesi Gelecek', shortHeader: '0–30 Gün' }),
+    money('due31To60', '31–60 Gün', { group: 'Vadesi Gelecek', shortHeader: '31–60 Gün' }),
+    money('due61To90', '61–90 Gün', { group: 'Vadesi Gelecek', shortHeader: '61–90 Gün' }),
+    money('due90Plus', '90+ Gün', { group: 'Vadesi Gelecek', shortHeader: '90+ Gün' }),
     money('totalDue', 'Toplam'),
   ],
   STAFF_PERFORMANCE: [

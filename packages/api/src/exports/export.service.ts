@@ -133,19 +133,20 @@ const GENERATED_AT = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'short', time
 
 // What the file shows under its title: the period and filters it covers,
 // and when it was produced — a printed report must say what it is.
-const subtitleFor = (data: ExportJobData, lookups: ReportLookups, now: Date): string[] => {
+const metaFor = (data: ExportJobData, lookups: ReportLookups, now: Date): ReportDocument['meta'] => {
   const f = data.filters;
-  const lines: string[] = [];
-  if (f.dateFrom && f.dateTo) lines.push(`Dönem: ${formatDateTr(new Date(f.dateFrom))} – ${formatDateTr(new Date(f.dateTo))}`);
-  else lines.push(`${formatDateTr(now)} itibarıyla`);
-  const filters = [
-    f.branchId ? `Şube: ${lookups.branchName(f.branchId) ?? 'Bilinmeyen şube'}` : 'Tüm şubeler',
-    ...(f.staffId ? [`Personel: ${lookups.staffName(f.staffId) ?? 'Bilinmeyen personel'}`] : []),
-    ...(f.method ? [`Ödeme yöntemi: ${PAYMENT_METHOD_NAMES[f.method] ?? f.method}`] : []),
+  const scope = [
+    f.branchId ? (lookups.branchName(f.branchId) ?? 'Bilinmeyen şube') : 'Tüm şubeler',
+    ...(f.staffId ? [lookups.staffName(f.staffId) ?? 'Bilinmeyen personel'] : []),
+    ...(f.method ? [PAYMENT_METHOD_NAMES[f.method] ?? f.method] : []),
+  ].join(' · ');
+  return [
+    f.dateFrom && f.dateTo
+      ? { label: 'Dönem', value: `${formatDateTr(new Date(f.dateFrom))} – ${formatDateTr(new Date(f.dateTo))}` }
+      : { label: 'Tarih', value: `${formatDateTr(now)} itibarıyla` },
+    { label: 'Kapsam', value: scope },
+    { label: 'Oluşturulma', value: GENERATED_AT.format(now) },
   ];
-  lines.push(filters.join(' · '));
-  lines.push(`Oluşturulma: ${GENERATED_AT.format(now)}`);
-  return lines;
 };
 
 // "Yaşlandırma Raporu 2026-09-30.pdf" — the name the browser saves it as.
@@ -154,35 +155,40 @@ const fileNameFor = (data: ExportJobData, now: Date): string => {
   return `${REPORT_TYPE_LABELS[data.reportType].replace(/\//g, '-')} ${day}.${EXTENSION_FOR_FORMAT[data.format]}`;
 };
 
-// The actual work — called from the export Worker (worker.ts), never from
-// an HTTP handler. Fetches via the same raw-SQL repository the live report
-// endpoints use (one source of truth for "what the numbers are"), renders
-// through the same report columns the web table uses (Turkish headers,
-// names, lira), uploads, and signs a download URL that names the file.
-export const runExport = async (data: ExportJobData, jobId: string, now: Date = new Date()): Promise<ExportJobResult> => {
+// Query → names → rendered file, with no storage involved: what runExport
+// uploads, and what a preview or a test can render on its own. Fetches via
+// the same raw-SQL repository the live report endpoints use (one source of
+// truth for "what the numbers are"), renders through the same report
+// columns the web table uses (Turkish headers, names, lira).
+export const renderExport = async (data: ExportJobData, now: Date = new Date()): Promise<{ buffer: Buffer; fileName: string; contentType: string }> => {
   const rows = await fetchReportRows(data);
   const lookups = await lookupsFor(rows, data.filters);
   const doc: ReportDocument = {
     reportType: data.reportType,
     title: REPORT_TYPE_LABELS[data.reportType],
-    subtitle: subtitleFor(data, lookups, now),
+    meta: metaFor(data, lookups, now),
     rows,
     lookups,
   };
-
   const buffer = data.format === 'CSV' ? buildCsv(doc) : data.format === 'EXCEL' ? await buildExcelWorkbook(doc) : await buildPdfReport(doc);
+  return { buffer, fileName: fileNameFor(data, now), contentType: CONTENT_TYPE_FOR_FORMAT[data.format] };
+};
 
-  const ext = EXTENSION_FOR_FORMAT[data.format];
+// The actual work — called from the export Worker (worker.ts), never from
+// an HTTP handler: renders, uploads, and signs a download URL that names
+// the file.
+export const runExport = async (data: ExportJobData, jobId: string, now: Date = new Date()): Promise<ExportJobResult> => {
+  const { buffer, fileName, contentType } = await renderExport(data, now);
+
   // exports/{userId}/{...} — distinct from documents' {customerId}/{documentId}
   // convention (§18): this isn't customer-owned content, it's a report the
   // requesting staff member generated for themselves.
   // Keyed by the job id: unique per export (two exports finishing in the
   // same millisecond can't collide), and a retried job overwrites its own
   // earlier partial upload rather than leaving a second file.
-  const storageKey = `exports/${data.requestedById}/${jobId}.${ext}`;
-  const fileName = fileNameFor(data, now);
+  const storageKey = `exports/${data.requestedById}/${jobId}.${EXTENSION_FOR_FORMAT[data.format]}`;
 
-  await uploadBuffer(storageKey, buffer, CONTENT_TYPE_FOR_FORMAT[data.format]);
+  await uploadBuffer(storageKey, buffer, contentType);
   const downloadUrl = await getDownloadUrl(storageKey, fileName);
 
   return { downloadUrl, storageKey, fileName };

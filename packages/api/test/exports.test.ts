@@ -364,7 +364,7 @@ describe('CSV safety', () => {
     const csv = buildCsv({
       reportType: 'STAFF_PERFORMANCE',
       title: 'Personel Performansı',
-      subtitle: [],
+      meta: [],
       rows: [{ staffId: randomUUID(), staffName: '=cmd', branchId: null, dueAmount: '-1000', collectedAmount: '0', kpi: null }],
       lookups: { branchName: () => null, staffName: () => null },
     }).toString('utf8');
