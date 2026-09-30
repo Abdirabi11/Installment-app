@@ -88,11 +88,10 @@ services:
   # before) for zero-friction local use with S3_ENDPOINT=http://localhost:9000
   # — but the `caddy` service now also TLS-fronts this same API at
   # `s3.{$DOMAIN}` (Caddyfile). A real production deployment should point
-  # S3_ENDPOINT at that HTTPS address instead (.env.example) and firewall
-  # off 9000/9001 at the host or cloud security-group level, so document
-  # uploads/downloads and MinIO's console are never reachable over plain
-  # HTTP from the internet — see the README's "Object storage in
-  # production" note.
+  # S3_ENDPOINT at that HTTPS address instead. 9000/9001 are published on
+  # 127.0.0.1 only, so document uploads/downloads and MinIO's console are
+  # never reachable over plain HTTP from the network, firewall or not — see
+  # the README's "Object storage over HTTPS" note.
   #
   # Image: Chainguard's free MinIO build — quay.io/minio and bitnami/minio
   # both stopped serving free pulls (401/404). Chainguard's free tier only
@@ -109,9 +108,13 @@ services:
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    # Loopback only: reachable from this host (local use, or the console
+    # through an SSH tunnel), never from the network — the bucket holds
+    # identity documents (KVKK). Browsers and the internet reach the S3 API
+    # only through Caddy's TLS front at s3.{$DOMAIN}.
     ports:
-      - "9000:9000" # S3 API — must match S3_ENDPOINT; see comment above
-      - "9001:9001" # web console
+      - "127.0.0.1:9000:9000" # S3 API — must match S3_ENDPOINT; see comment above
+      - "127.0.0.1:9001:9001" # web console — ssh -L 9001:127.0.0.1:9001 <host>
     volumes:
       - minio_data:/data
     healthcheck:

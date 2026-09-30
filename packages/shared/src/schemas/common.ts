@@ -32,3 +32,7 @@ export const paginationSchema = z.object({
   pageSize: z.coerce.number().int().positive().max(100).default(20),
 });
 export type PaginationInput = z.infer<typeof paginationSchema>;
+
+// A boolean in a query string: exactly "true" or "false". Never
+// z.coerce.boolean() — it is Boolean(value), so the string "false" is true.
+export const queryBooleanSchema = z.enum(['true', 'false']).transform((v) => v === 'true');

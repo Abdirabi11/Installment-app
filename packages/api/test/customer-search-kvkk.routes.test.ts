@@ -74,6 +74,23 @@ describe('customer lookup by identity number', () => {
     await h.prisma.branch.delete({ where: { id: other.id } });
   });
 
+  it('the idempotency replay cache never holds the number in plain text', async () => {
+    const rows = await h.prisma.idempotencyRecord.findMany({ where: { userId: h.agent.id } });
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) expect(JSON.stringify(r.responseBody ?? null)).not.toContain(TCKN);
+    // …and a replay still returns it to its owner.
+    const key = `${h.tag}-replay`;
+    const body = { customerNo: `${h.tag}-TCKN2`, type: 'INDIVIDUAL', fullName: `${h.tag} İkinci`, phone: '5550009912', branchId: h.branch.id, nationalId: `8${TCKN.slice(1)}` };
+    const first = await h.call(h.agent, 'POST', '/customers', body, key);
+    const replay = await h.call(h.agent, 'POST', '/customers', body, key);
+    expect([first.status, replay.status]).toEqual([201, 201]);
+    expect(replay.body['nationalId']).toBe(`8${TCKN.slice(1)}`);
+    const stored = await h.prisma.idempotencyRecord.findUniqueOrThrow({ where: { key: `${h.agent.id}:${key}` } }).catch(async () =>
+      h.prisma.idempotencyRecord.findFirstOrThrow({ where: { userId: h.agent.id, key: { contains: key } } }),
+    );
+    expect(JSON.stringify(stored.responseBody)).not.toContain(TCKN.slice(1));
+  });
+
   it('never writes the number to the logs — not from the search, not from the refused GET', async () => {
     await h.call(h.agent, 'GET', `/customers?nationalId=${TCKN}&q=x`);
     await h.call(h.agent, 'POST', '/customers/search', { nationalId: TCKN }, null);

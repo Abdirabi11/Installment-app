@@ -201,9 +201,10 @@ operates the restore drill both follow directly from that decision.
   — no public round-trip needed for the API's own server-side calls
   (`uploadBuffer`, `verifyStoredObject` in `s3.service.ts`). For a real
   internet-facing deployment, set `S3_ENDPOINT=https://s3.${DOMAIN}` in
-  `.env` once `DOMAIN` has real DNS, and firewall off MinIO's `9000`/`9001`
-  host ports at the cloud security-group level so the plain-HTTP path isn't
-  reachable at all. Local/staging with `DOMAIN=localhost` can keep the
+  `.env` once `DOMAIN` has real DNS. MinIO's `9000`/`9001` are published on
+  `127.0.0.1` only, so the plain-HTTP path and the console are never
+  reachable from the network (open the console with
+  `ssh -L 9001:127.0.0.1:9001 <server>`). Local/staging with `DOMAIN=localhost` can keep the
   default `http://localhost:9000` — routing that case through
   `https://s3.localhost` works too, but Caddy's self-signed local
   certificate isn't trusted by Node's default TLS validation, so the `api`/

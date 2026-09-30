@@ -9,9 +9,14 @@ import {
   updateCustomerHandler,
 } from '../handlers/customer.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
-import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
+import { idempotent } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
+
+// A customer response carries the decrypted T.C. Kimlik / passport / tax
+// number: the 24-hour replay cache stores it encrypted, never as a second,
+// plaintext copy of what the Customer table keeps encrypted (KVKK).
+const customerIdempotency = idempotent({ sensitiveResponse: true });
 
 export const customerRouter: RouterType = Router();
 
@@ -21,7 +26,7 @@ customerRouter.post(
   '/customers',
   authMiddleware,
   globalApiRateLimiter,
-  idempotencyMiddleware,
+  customerIdempotency,
   validate({ body: createCustomerSchema }),
   createCustomerHandler,
 );
@@ -54,7 +59,7 @@ customerRouter.patch(
   authMiddleware,
   globalApiRateLimiter,
   validate({ params: idParamSchema }),
-  idempotencyMiddleware,
+  customerIdempotency,
   validate({ body: updateCustomerSchema }),
   updateCustomerHandler,
 );

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { paginationSchema } from './common.js';
+import { paginationSchema, queryBooleanSchema } from './common.js';
 import { minorUnitsSchema } from './file.js';
 import { localDateSchema, paymentMethodSchema } from './plan.js';
 
@@ -60,6 +60,6 @@ export type IdempotencyKeyHeaderInput = z.infer<typeof idempotencyKeyHeaderSchem
 export const searchCollectionSchema = paginationSchema.extend({
   fileId: z.string().uuid().optional(),
   customerId: z.string().uuid().optional(),
-  cancelled: z.coerce.boolean().optional(),
+  cancelled: queryBooleanSchema.optional(),
 });
 export type SearchCollectionInput = z.infer<typeof searchCollectionSchema>;
