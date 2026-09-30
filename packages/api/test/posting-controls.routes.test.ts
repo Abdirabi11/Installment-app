@@ -127,6 +127,22 @@ describe('amounts', () => {
     await expectBooksBalance(h);
   });
 
+  it('a receivable file is money still owed: no 0 ₺ file, no down payment covering the whole total', async () => {
+    const open = (totalAmount: string, downPayment?: string) =>
+      h.call(h.agent, 'POST', '/files', {
+        customerId: h.customer.id,
+        branchId: h.branch.id,
+        type: 'TREATMENT',
+        currency: 'TRY',
+        totalAmount,
+        ...(downPayment ? { downPayment } : {}),
+      });
+    expect((await open('0')).status).toBe(400);
+    expect((await open('90000', '90000')).status).toBe(400);
+    expect((await open('90000', '90001')).status).toBe(400);
+    expect((await open('90000', '89999')).status).toBe(201);
+  });
+
   it('the audit’s 50M ₺ fabricated-refund probe is now refused at every step for an agent', async () => {
     const file = await overdueFile();
     const res = await post(h, h.agent, file.fileId, { amount: '5000000000', remainderDisposition: { kind: 'REFUND' } });

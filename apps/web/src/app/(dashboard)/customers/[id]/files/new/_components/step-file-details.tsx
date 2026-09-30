@@ -34,7 +34,14 @@ export const fileStepSchema = z.object({
   downPayment: z.string().refine((v) => v.trim() === '' || parseMajorAmountToMinorUnits(v) !== null, 'Geçerli bir tutar girin (ör. 1.250,50)'),
   branchId: z.string().uuid('Bir şube seçin'),
   assignedUserId: z.string().uuid('Geçerli bir personel seçin').optional().or(z.literal('')),
-});
+}).refine(
+  (v) => {
+    const total = parseMajorAmountToMinorUnits(v.totalAmount);
+    const down = v.downPayment.trim() === '' ? 0n : parseMajorAmountToMinorUnits(v.downPayment);
+    return total === null || down === null || down < total;
+  },
+  { message: 'Peşinat toplam tutardan az olmalı — tamamı peşin ödenen satış için taksit dosyası açılmaz.', path: ['downPayment'] },
+);
 export type FileStepValues = z.infer<typeof fileStepSchema>;
 
 type StepFileDetailsProps = {

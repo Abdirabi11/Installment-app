@@ -33,7 +33,12 @@ export const createFileSchema = z.object({
   currency: currencySchema,
   totalAmount: minorUnitsSchema,
   downPayment: minorUnitsSchema.optional(),
-});
+})
+  // A receivable file is money still owed: a 0 ₺ file, or one paid in full
+  // up front, would sit ACTIVE with zero-value installments and inflate
+  // every file count on the dashboards.
+  .refine((f) => f.totalAmount > 0n, { message: 'totalAmount must be greater than zero', path: ['totalAmount'] })
+  .refine((f) => (f.downPayment ?? 0n) < f.totalAmount, { message: 'downPayment must be less than totalAmount', path: ['downPayment'] });
 export type CreateFileInput = z.infer<typeof createFileSchema>;
 
 export const searchFileSchema = paginationSchema.extend({
