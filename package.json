@@ -5,6 +5,12 @@
   "description": "Taksitli Alacak Takip Modülü — monorepo root",
   "license": "UNLICENSED",
   "packageManager": "pnpm@10.19.0",
+  "scripts": {
+    "dev": "pnpm run \"/^dev:(api|worker|web)$/\"",
+    "dev:api": "pnpm --filter @alacak-takip/api dev",
+    "dev:worker": "pnpm --filter @alacak-takip/api dev:worker",
+    "dev:web": "pnpm --filter @alacak-takip/web dev"
+  },
   "engines": {
     "node": ">=22.0.0"
   },

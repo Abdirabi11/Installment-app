@@ -23,9 +23,14 @@ pnpm install
 cp packages/api/.env.example packages/api/.env   # fill in real secrets
 pnpm --filter @alacak-takip/api prisma:generate
 pnpm --filter @alacak-takip/api prisma:migrate     # dev-mode migrations
-pnpm --filter @alacak-takip/api dev                # API on :3000
-pnpm --filter @alacak-takip/web dev                # web on :3001
+pnpm dev                                           # API :3000 + BullMQ worker + web :3001
 ```
+
+`pnpm dev` runs three processes in one terminal, each line prefixed with its name (`dev:api`, `dev:worker`, `dev:web`); Ctrl-C stops all three. Any one of them alone: `pnpm dev:api`, `pnpm dev:worker`, `pnpm dev:web`.
+
+The **worker** is not optional: report exports, notifications, risk recalculation, promise evaluation, aging tasks, webhooks and the nightly sweeps all run there. With only the API up, an export is accepted (202) but never generated, and no `export:ready` notification arrives.
+
+The API and the worker reach MinIO with `S3_ACCESS_KEY` / `S3_SECRET_KEY` from `packages/api/.env`. If MinIO runs from `docker-compose.yml`, those must equal the root `.env`'s `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` (that is what the container was started with); otherwise every upload fails with `InvalidAccessKeyId` — exports and document uploads alike.
 
 Run a package's tests with `pnpm --filter <name> test` (e.g. `@alacak-takip/domain`, `@alacak-takip/api`).
 
