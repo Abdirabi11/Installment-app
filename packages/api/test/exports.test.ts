@@ -266,20 +266,46 @@ describe('the report-export worker', () => {
     const bytes = await storedBytes(key);
     expect(bytes.subarray(0, 3)).toEqual(Buffer.from([0xef, 0xbb, 0xbf])); // UTF-8 BOM
 
-    // The short-lived signed URL downloads exactly that file.
-    const downloaded = Buffer.from(await (await fetch(event?.downloadUrl as string)).arrayBuffer());
+    // The short-lived signed URL downloads exactly that file, under a
+    // readable Turkish name rather than the job id.
+    const download = await fetch(event?.downloadUrl as string);
+    const disposition = download.headers.get('content-disposition') ?? '';
+    expect(disposition).toContain('attachment');
+    expect(decodeURIComponent(disposition.split("UTF-8''")[1] ?? '')).toMatch(/^Yaşlandırma Raporu \d{4}-\d{2}-\d{2}\.csv$/);
+    const downloaded = Buffer.from(await download.arrayBuffer());
     expect(downloaded.equals(bytes)).toBe(true);
 
-    // Same numbers as the live report for the same scope.
+    // Same rows as the live report for the same scope — in Turkish, with
+    // the branch's name, and the amount in lira (500,00), not kuruş (50000).
     const expected = await getAgingReport(branch.id);
-    const lines = bytes.toString('utf8').replace(/^﻿/, '').trimEnd().split('\r\n');
-    expect(lines[0]).toBe(Object.keys(expected[0] ?? {}).join(','));
+    const lines = bytes.toString('utf8').replace(/^\uFEFF/, '').trimEnd().split('\r\n');
+    expect(lines[0]).toBe('Şube;Gecikme Grubu;Dosya;Taksit;Gecikmiş Tutar (₺)');
     expect(lines.length - 1).toBe(expected.length);
+    expect(lines).toContain(`${TAG} Branch;Takip (8–30 gün);1;1;500,00`);
+    expect(lines).toContain(`${TAG} Branch;Şube Toplamı;1;1;500,00`);
 
     // Nobody else heard about it.
     expect(await waitForEvent(theirSocket, 'export:ready', 1_500)).toBeNull();
     expect(await (await exportQueue.getJob(jobId))?.getState()).toBe('completed');
   }, 40_000);
+
+  it('a collection report exported with a payment-method filter keeps it, as on screen', async () => {
+    const dateTo = new Date().toISOString().slice(0, 10);
+    const jobId = await requestExport(accounting, { reportType: 'COLLECTION_REPORT', format: 'CSV', dateFrom: '2026-01-01', dateTo, method: 'CASH' });
+    expect((await exportQueue.getJob(jobId))?.data.filters).toMatchObject({ method: 'CASH' });
+    // …and only there: other reports have no such filter.
+    const aging = await requestExport(accounting, { reportType: 'AGING_REPORT', format: 'CSV', method: 'CASH' });
+    expect((await exportQueue.getJob(aging))?.data.filters).not.toHaveProperty('method');
+    // Both are real jobs: let them finish, so their export:ready events do
+    // not reach a socket a later test opens for the same user.
+    for (const id of [jobId, aging]) {
+      const deadline = Date.now() + 20_000;
+      while ((await (await exportQueue.getJob(id))?.getState()) !== 'completed' && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      expect(await (await exportQueue.getJob(id))?.getState()).toBe('completed');
+    }
+  }, 45_000);
 
   it('the event goes to whoever asked — not to the staff member the report is about', async () => {
     const requesterSocket = await openSocket(accounting.token);
@@ -329,9 +355,19 @@ describe('CSV safety', () => {
     expect(csvCell('@SUM(A1)')).toBe(`'@SUM(A1)`);
     expect(csvCell('-1500')).toBe('-1500');
     expect(csvCell(-1500)).toBe('-1500');
-    expect(csvCell('Ayşe, Yılmaz')).toBe('"Ayşe, Yılmaz"');
+    expect(csvCell('-1500,50')).toBe('-1500,50');
+    expect(csvCell('Ayşe; Yılmaz')).toBe('"Ayşe; Yılmaz"'); // ";" is the separator
+    expect(csvCell('Ayşe, Yılmaz')).toBe('Ayşe, Yılmaz');
     expect(csvCell(null)).toBe('');
-    const csv = buildCsv([{ name: '=cmd', amount: '-10' }]).toString('utf8');
-    expect(csv).toBe(`﻿name,amount\r\n'=cmd,-10\r\n`);
+    // Through a whole report: a staff name that is a formula is neutralised,
+    // a negative amount stays a number.
+    const csv = buildCsv({
+      reportType: 'STAFF_PERFORMANCE',
+      title: 'Personel Performansı',
+      subtitle: [],
+      rows: [{ staffId: randomUUID(), staffName: '=cmd', branchId: null, dueAmount: '-1000', collectedAmount: '0', kpi: null }],
+      lookups: { branchName: () => null, staffName: () => null },
+    }).toString('utf8');
+    expect(csv).toBe(`\uFEFFPersonel;Şube;Beklenen Tahsilat (₺);Tahsil Edilen (₺);Başarı Oranı (%)\r\n'=cmd;—;-10,00;0,00;\r\n`);
   });
 });

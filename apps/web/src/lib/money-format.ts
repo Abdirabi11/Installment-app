@@ -1,47 +1,13 @@
-import { money, parseCurrency, toMajorUnitsString } from '@alacak-takip/shared';
-
-// Turkish number formatting (tr-TR): "." groups thousands, "," is the
-// decimal separator, the currency sign follows the amount — 405.700,00 ₺.
-//
-// Money never passes through a float: toMajorUnitsString (packages/shared)
-// splits the bigint minor units exactly ("405700.00"), Intl groups the whole
-// part as a BigInt ("405.700"), and the fraction is appended as it is.
-
-const GROUPED_INTEGER = new Intl.NumberFormat('tr-TR', { useGrouping: true, maximumFractionDigits: 0 });
-
-const CURRENCY_SIGN: Readonly<Record<string, string>> = { TRY: '₺', USD: '$', EUR: '€', GBP: '£' };
-export const currencySign = (currency: string): string => CURRENCY_SIGN[currency] ?? currency;
-
-export const formatMinorUnits = (minorUnits: string | bigint, currency: string): string => {
-  const value = typeof minorUnits === 'bigint' ? minorUnits : BigInt(minorUnits);
-  const negative = value < 0n;
-  const major = toMajorUnitsString(money(negative ? -value : value, parseCurrency(currency))); // "405700.00"
-  const [whole = '0', fraction] = major.split('.');
-  const grouped = GROUPED_INTEGER.format(BigInt(whole));
-  return `${negative ? '-' : ''}${grouped}${fraction ? `,${fraction}` : ''} ${currencySign(currency)}`;
-};
-
-// Counts: 1.234
-export const formatCount = (n: number): string => GROUPED_INTEGER.format(n);
-
-// Ratios shown as percentages — not money, so a number is fine: %85,3
-const PERCENT = new Intl.NumberFormat('tr-TR', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
-export const formatRatio = (ratio: number): string => PERCENT.format(ratio);
-
-// Plain decimals (e.g. an average score): 42,5
-const DECIMAL_1 = new Intl.NumberFormat('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 1 });
-export const formatDecimal = (n: number): string => DECIMAL_1.format(n);
-
-// Whole units for headline figures (executive summary): 548.600 ₺. Rounded
-// half away from zero in bigint — kuruş never pass through a float.
-export const formatMinorUnitsWhole = (minorUnits: string | bigint, currency: string): string => {
-  const value = typeof minorUnits === 'bigint' ? minorUnits : BigInt(minorUnits);
-  const negative = value < 0n;
-  const abs = negative ? -value : value;
-  const whole = (abs + 50n) / 100n;
-  return `${negative && whole > 0n ? '-' : ''}${GROUPED_INTEGER.format(whole)} ${currencySign(currency)}`;
-};
-
-// Basis points (10000 = 100%) as a percentage: %36,4 — "—" when there is
-// nothing to measure (null).
-export const formatBps = (bps: number | null): string => (bps === null ? '—' : PERCENT.format(bps / 10_000));
+// Turkish number formatting (405.700,00 ₺ · 1.234 · %85,3) lives in
+// @alacak-takip/shared, so the screens and the report files the export
+// worker renders format every figure identically. Re-exported here for the
+// screens' existing imports.
+export {
+  currencySign,
+  formatBps,
+  formatCount,
+  formatDecimal,
+  formatMinorUnits,
+  formatMinorUnitsWhole,
+  formatRatio,
+} from '@alacak-takip/shared';

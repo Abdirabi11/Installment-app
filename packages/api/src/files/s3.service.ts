@@ -29,10 +29,24 @@ export const uploadBuffer = async (storageKey: string, body: Buffer, contentType
   await s3.send(new PutObjectCommand({ Bucket: env.S3_BUCKET, Key: storageKey, Body: body, ContentType: contentType }));
 };
 
-export const getDownloadUrl = async (storageKey: string): Promise<string> => {
+// fileName, when given, becomes the Content-Disposition the browser saves
+// the file under (RFC 6266: an ASCII fallback plus the UTF-8 original, so
+// "Yaşlandırma Raporu.pdf" keeps its Turkish letters).
+const asciiFallback = (name: string): string =>
+  name
+    .normalize('NFKD')
+    .replace(/ı/g, 'i')
+    .replace(/İ/g, 'I')
+    .replace(/[^\x20-\x7E]/g, '')
+    .replace(/["\\]/g, '');
+
+export const getDownloadUrl = async (storageKey: string, fileName?: string): Promise<string> => {
   const command = new GetObjectCommand({
     Bucket: env.S3_BUCKET,
     Key: storageKey,
+    ...(fileName
+      ? { ResponseContentDisposition: `attachment; filename="${asciiFallback(fileName)}"; filename*=UTF-8''${encodeURIComponent(fileName)}` }
+      : {}),
   });
   return getSignedUrl(s3, command, { expiresIn: DOWNLOAD_URL_TTL_SECONDS });
 };

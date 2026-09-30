@@ -1,7 +1,6 @@
-import type { ReportTypeInput } from '@alacak-takip/shared';
+import { cellText, orderReportRows, reportColumns, rowEmphasis, type ReportTypeInput, type RowEmphasis } from '@alacak-takip/shared';
 
 import { useLookupNames } from '@/lib/lookup-api';
-import { reportColumns, rowEmphasis, type RowEmphasis } from '@/lib/report-columns';
 import type { ReportRow } from '@/lib/report-types';
 
 const ROW_CLASS: Record<RowEmphasis, string> = {
@@ -10,9 +9,10 @@ const ROW_CLASS: Record<RowEmphasis, string> = {
   total: 'bg-slate-100 font-semibold text-slate-900',
 };
 
-// Rows differ per report type (reports.repository.ts); report-columns.ts
-// maps each to Turkish headers and formatted cells — ids become names,
-// minor units become "405.700,00 ₺", roll-up rows are emphasised.
+// Rows differ per report type (reports.repository.ts); the shared report
+// columns (@alacak-takip/shared — the same ones the export worker renders
+// files with) map each to Turkish headers and formatted cells: ids become
+// names, minor units become "405.700,00 ₺", roll-up rows are emphasised.
 export function ReportTable({ reportType, rows }: { reportType: ReportTypeInput; rows: ReportRow[] }) {
   const lookups = useLookupNames();
 
@@ -35,7 +35,7 @@ export function ReportTable({ reportType, rows }: { reportType: ReportTypeInput;
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
-          {rows.map((row, index) => {
+          {orderReportRows(reportType, rows, lookups).map((row, index) => {
             const emphasis = rowEmphasis(reportType, row);
             return (
               <tr key={index} className={ROW_CLASS[emphasis]}>
@@ -44,7 +44,7 @@ export function ReportTable({ reportType, rows }: { reportType: ReportTypeInput;
                     key={col.key}
                     className={`whitespace-nowrap px-4 py-2 ${emphasis === 'none' ? 'text-slate-700' : ''} ${col.align === 'right' ? 'text-right tabular-nums' : 'text-left'}`}
                   >
-                    {col.render(row, lookups)}
+                    {cellText(col.cell(row, lookups))}
                   </td>
                 ))}
               </tr>

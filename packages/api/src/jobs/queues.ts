@@ -72,9 +72,11 @@ export type ExportJobData = {
     staffId?: string;
     groupBy?: 'DAY' | 'WEEK' | 'MONTH';
     bucket?: string;
+    method?: string;
   };
 };
-export type ExportJobResult = { downloadUrl: string; storageKey: string };
+// fileName: what the browser saves it as ("Yaşlandırma Raporu 2026-09-30.pdf").
+export type ExportJobResult = { downloadUrl: string; storageKey: string; fileName: string };
 // §12.2's `report-export` queue (on demand).
 export const exportQueue = new Queue<ExportJobData, ExportJobResult>('report-export', opts);
 

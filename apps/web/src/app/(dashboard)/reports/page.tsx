@@ -1,6 +1,14 @@
 'use client';
 
-import { paymentMethodSchema, reportTypeSchema, type ExportFormatInput, type PaymentMethodInput, type ReportTypeInput } from '@alacak-takip/shared';
+import {
+  PAYMENT_METHOD_LABELS,
+  paymentMethodSchema,
+  REPORT_TYPE_LABELS,
+  reportTypeSchema,
+  type ExportFormatInput,
+  type PaymentMethodInput,
+  type ReportTypeInput,
+} from '@alacak-takip/shared';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 
@@ -11,18 +19,9 @@ import { ToastStack } from '../_components/toast';
 import { getApiErrorMessage } from '@/lib/errors';
 import { useKeyedIdempotency } from '@/lib/idempotency';
 import { getReport, requestExport } from '@/lib/report-api';
-import { PAYMENT_METHOD_LABELS } from '@/lib/report-columns';
 import type { ExportReadyPayload, ReportFilters, RequestExportInput } from '@/lib/report-types';
 import { useExportReadyNotifications } from '@/lib/socket';
 import { useAuthStore } from '@/store/auth.store';
-
-const REPORT_TYPE_LABELS: Record<ReportTypeInput, string> = {
-  FINANCIAL_SUMMARY: 'Finansal Özet',
-  COLLECTION_REPORT: 'Tahsilat Raporu',
-  AGING_REPORT: 'Yaşlandırma Raporu',
-  CASH_FLOW: '30/60/90 Nakit Akışı',
-  STAFF_PERFORMANCE: 'Personel Performansı',
-};
 
 // reports.repository.ts's own query comments: aging/cash-flow are
 // point-in-time snapshots and never take a date range; the other three do

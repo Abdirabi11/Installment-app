@@ -1,7 +1,8 @@
-import type { RequestExportInput } from '@alacak-takip/shared';
+import { formatDateTr, PAYMENT_METHOD_LABELS as PAYMENT_METHOD_NAMES, REPORT_TYPE_LABELS, type ReportLookups, type RequestExportInput } from '@alacak-takip/shared';
 import { Role } from '@prisma/client';
 import type { Job } from 'bullmq';
 
+import { prisma } from '../db.js';
 import { getDownloadUrl, uploadBuffer } from '../files/s3.service.js';
 import { exportQueue, type ExportJobData, type ExportJobResult } from '../jobs/queues.js';
 import {
@@ -15,7 +16,7 @@ import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { resolveBranchStaffScope } from '../security/scope.js';
 import { emitToUser } from '../realtime/emitter.js';
-import { buildCsv, buildExcelWorkbook, buildPdfReport, type ReportRow } from './renderers.js';
+import { buildCsv, buildExcelWorkbook, buildPdfReport, type ReportDocument, type ReportRow } from './renderers.js';
 
 // Reports that read a historical window need one; aging/cash-flow are
 // point-in-time snapshots (as of today) and never take a date range — see
@@ -25,14 +26,6 @@ const REPORTS_REQUIRING_DATE_RANGE: ReadonlySet<ExportJobData['reportType']> = n
   'COLLECTION_REPORT',
   'STAFF_PERFORMANCE',
 ]);
-
-const REPORT_TITLES: Record<ExportJobData['reportType'], string> = {
-  FINANCIAL_SUMMARY: 'Financial Summary',
-  COLLECTION_REPORT: 'Collection Report',
-  AGING_REPORT: 'Aging Report',
-  CASH_FLOW: '30-60-90 Cash Flow Projection',
-  STAFF_PERFORMANCE: 'Staff Performance',
-};
 
 const EXTENSION_FOR_FORMAT: Record<ExportJobData['format'], string> = { CSV: 'csv', EXCEL: 'xlsx', PDF: 'pdf' };
 const CONTENT_TYPE_FOR_FORMAT: Record<ExportJobData['format'], string> = {
@@ -62,6 +55,7 @@ export const requestExport = async (auth: AuthContext, input: RequestExportInput
       ...(input.dateTo !== undefined ? { dateTo: input.dateTo.toISOString() } : {}),
       ...(scope.branchId !== undefined ? { branchId: scope.branchId } : {}),
       ...(scope.staffId !== undefined ? { staffId: scope.staffId } : {}),
+      ...(input.reportType === 'COLLECTION_REPORT' && input.method !== undefined ? { method: input.method } : {}),
     },
   });
 
@@ -92,7 +86,7 @@ export const getExportStatus = async (auth: AuthContext, jobId: string): Promise
     // expired 5 minutes later (§18 short-lived URLs), but the file is still
     // there — a later poll must still get a working link.
     const result = job.returnvalue as ExportJobResult;
-    return { status: state, downloadUrl: await getDownloadUrl(result.storageKey) };
+    return { status: state, downloadUrl: await getDownloadUrl(result.storageKey, result.fileName) };
   }
   return { status: state };
 };
@@ -106,6 +100,7 @@ const fetchReportRows = async (data: ExportJobData): Promise<ReportRow[]> => {
       return getCollectionReport(new Date(filters.dateFrom as string), new Date(filters.dateTo as string), filters.groupBy ?? 'DAY', {
         ...(filters.branchId !== undefined ? { branchId: filters.branchId } : {}),
         ...(filters.staffId !== undefined ? { staffId: filters.staffId } : {}),
+        ...(filters.method !== undefined ? { method: filters.method } : {}),
       });
     case 'AGING_REPORT':
       return getAgingReport(filters.branchId);
@@ -116,16 +111,66 @@ const fetchReportRows = async (data: ExportJobData): Promise<ReportRow[]> => {
   }
 };
 
+// Names behind the ids in the rows (already scoped by the query that
+// produced them) and in the filters — one query each, not one per row.
+const lookupsFor = async (rows: readonly ReportRow[], filters: ExportJobData['filters']): Promise<ReportLookups> => {
+  const ids = (key: string): string[] => rows.map((r) => r[key]).filter((v): v is string => typeof v === 'string');
+  const branchIds = [...new Set([...ids('branchId'), ...(filters.branchId ? [filters.branchId] : [])])];
+  const staffIds = [...new Set([...ids('staffId'), ...(filters.staffId ? [filters.staffId] : [])])];
+  const [branches, staff] = await Promise.all([
+    branchIds.length ? prisma.branch.findMany({ where: { id: { in: branchIds } }, select: { id: true, name: true } }) : [],
+    staffIds.length ? prisma.user.findMany({ where: { id: { in: staffIds } }, select: { id: true, fullName: true } }) : [],
+  ]);
+  const branchNames = new Map(branches.map((b) => [b.id, b.name]));
+  const staffNames = new Map(staff.map((u) => [u.id, u.fullName]));
+  return {
+    branchName: (id) => (id ? (branchNames.get(id) ?? null) : null),
+    staffName: (id) => (id ? (staffNames.get(id) ?? null) : null),
+  };
+};
+
+const GENERATED_AT = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Istanbul' });
+
+// What the file shows under its title: the period and filters it covers,
+// and when it was produced — a printed report must say what it is.
+const subtitleFor = (data: ExportJobData, lookups: ReportLookups, now: Date): string[] => {
+  const f = data.filters;
+  const lines: string[] = [];
+  if (f.dateFrom && f.dateTo) lines.push(`Dönem: ${formatDateTr(new Date(f.dateFrom))} – ${formatDateTr(new Date(f.dateTo))}`);
+  else lines.push(`${formatDateTr(now)} itibarıyla`);
+  const filters = [
+    f.branchId ? `Şube: ${lookups.branchName(f.branchId) ?? 'Bilinmeyen şube'}` : 'Tüm şubeler',
+    ...(f.staffId ? [`Personel: ${lookups.staffName(f.staffId) ?? 'Bilinmeyen personel'}`] : []),
+    ...(f.method ? [`Ödeme yöntemi: ${PAYMENT_METHOD_NAMES[f.method] ?? f.method}`] : []),
+  ];
+  lines.push(filters.join(' · '));
+  lines.push(`Oluşturulma: ${GENERATED_AT.format(now)}`);
+  return lines;
+};
+
+// "Yaşlandırma Raporu 2026-09-30.pdf" — the name the browser saves it as.
+const fileNameFor = (data: ExportJobData, now: Date): string => {
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(now); // YYYY-MM-DD
+  return `${REPORT_TYPE_LABELS[data.reportType].replace(/\//g, '-')} ${day}.${EXTENSION_FOR_FORMAT[data.format]}`;
+};
+
 // The actual work — called from the export Worker (worker.ts), never from
 // an HTTP handler. Fetches via the same raw-SQL repository the live report
-// endpoints use (one source of truth for "what the numbers are"), renders,
-// uploads, and signs a download URL.
-export const runExport = async (data: ExportJobData, jobId: string): Promise<ExportJobResult> => {
+// endpoints use (one source of truth for "what the numbers are"), renders
+// through the same report columns the web table uses (Turkish headers,
+// names, lira), uploads, and signs a download URL that names the file.
+export const runExport = async (data: ExportJobData, jobId: string, now: Date = new Date()): Promise<ExportJobResult> => {
   const rows = await fetchReportRows(data);
-  const title = REPORT_TITLES[data.reportType];
+  const lookups = await lookupsFor(rows, data.filters);
+  const doc: ReportDocument = {
+    reportType: data.reportType,
+    title: REPORT_TYPE_LABELS[data.reportType],
+    subtitle: subtitleFor(data, lookups, now),
+    rows,
+    lookups,
+  };
 
-  const buffer =
-    data.format === 'CSV' ? buildCsv(rows) : data.format === 'EXCEL' ? await buildExcelWorkbook(title, rows) : await buildPdfReport(title, rows);
+  const buffer = data.format === 'CSV' ? buildCsv(doc) : data.format === 'EXCEL' ? await buildExcelWorkbook(doc) : await buildPdfReport(doc);
 
   const ext = EXTENSION_FOR_FORMAT[data.format];
   // exports/{userId}/{...} — distinct from documents' {customerId}/{documentId}
@@ -135,11 +180,12 @@ export const runExport = async (data: ExportJobData, jobId: string): Promise<Exp
   // same millisecond can't collide), and a retried job overwrites its own
   // earlier partial upload rather than leaving a second file.
   const storageKey = `exports/${data.requestedById}/${jobId}.${ext}`;
+  const fileName = fileNameFor(data, now);
 
   await uploadBuffer(storageKey, buffer, CONTENT_TYPE_FOR_FORMAT[data.format]);
-  const downloadUrl = await getDownloadUrl(storageKey);
+  const downloadUrl = await getDownloadUrl(storageKey, fileName);
 
-  return { downloadUrl, storageKey };
+  return { downloadUrl, storageKey, fileName };
 };
 
 // The report-export worker's job body (worker.ts). §16/§21: when the file

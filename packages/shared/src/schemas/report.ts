@@ -84,6 +84,9 @@ export const requestExportSchema = z.object({
   dateTo: dateQuerySchema.optional(),
   branchId: z.string().uuid().optional(),
   staffId: z.string().uuid().optional(),
+  // Collection report only, as on screen — without it an export of a
+  // "Nakit"-filtered report silently contained every payment method.
+  method: paymentMethodSchema.optional(),
 });
 export type RequestExportInput = z.infer<typeof requestExportSchema>;
 
