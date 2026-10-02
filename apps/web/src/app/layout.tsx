@@ -20,7 +20,11 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="tr">
-      <body>
+      {/* Browser extensions (Grammarly: data-gr-ext-installed, …) add
+          attributes to <body> before React hydrates. This silences only
+          attribute differences on <body> itself, one level deep; a real
+          mismatch anywhere inside the app is still reported. */}
+      <body suppressHydrationWarning>
         <Providers>{children}</Providers>
       </body>
     </html>
