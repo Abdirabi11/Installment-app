@@ -394,6 +394,39 @@ export const resetTotp = async (
 // explicitly, and open sockets cut, so nothing depends on that check alone.
 // Data, permissions and history stay: deactivation is reversible and nothing
 // is deleted.
+// The administrator corrects a user's display name. The row is locked first
+// so the audit row's oldValue is the name actually replaced, even when two
+// administrators edit at once. Submitting the current name changes nothing
+// and writes no audit row. Sessions are untouched: the name is not a
+// credential, and the user sees it at their next sign-in or refresh.
+export const updateUser = async (
+  actor: AuthContext,
+  targetUserId: string,
+  input: { fullName: string; reason: string },
+  trace: TraceContext | undefined,
+  meta: Meta,
+): Promise<AdminUserDto> =>
+  prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${targetUserId}::uuid FOR UPDATE`;
+    const target = await loadTarget(tx, targetUserId);
+    if (target.fullName === input.fullName) {
+      return tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
+    }
+    const user = await tx.user.update({ where: { id: targetUserId }, data: { fullName: input.fullName }, select: userDtoSelect });
+    await writeAuditLog(tx, trace, {
+      userId: actor.userId,
+      action: 'user.update',
+      entityType: 'User',
+      entityId: targetUserId,
+      oldValue: { fullName: target.fullName },
+      newValue: { fullName: input.fullName },
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      note: input.reason,
+    });
+    return user;
+  });
+
 export const deactivateUser = async (
   actor: AuthContext,
   targetUserId: string,

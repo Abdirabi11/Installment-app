@@ -5,6 +5,7 @@ import {
   listUsersQuerySchema,
   financialAuditQuerySchema,
   securityAuditLogQuerySchema,
+  updateUserSchema,
   userIdParamSchema,
   userPermissionParamSchema,
   userSessionParamSchema,
@@ -27,6 +28,7 @@ import {
   revokePermissionHandler,
   terminateAllSessionsHandler,
   terminateSessionHandler,
+  updateUserHandler,
 } from '../handlers/admin.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
 import { idempotencyMiddleware, idempotent } from '../middlewares/idempotency.middleware.js';
@@ -61,6 +63,15 @@ adminRouter.get('/admin/users', ...admin, validate({ query: listUsersQuerySchema
 adminRouter.post('/admin/users', ...adminWrite, idempotent({ sensitiveResponse: true }), validate({ body: createUserSchema }), createUserHandler);
 
 adminRouter.get('/admin/users/:userId', ...admin, validate({ params: userIdParamSchema }), getUserHandler);
+// Correcting a user's name (MANAGE_USERS): audited with old and new name and the reason.
+adminRouter.patch(
+  '/admin/users/:userId',
+  ...adminWrite,
+  validate({ params: userIdParamSchema }),
+  idempotencyMiddleware,
+  validate({ body: updateUserSchema }),
+  updateUserHandler,
+);
 adminRouter.get('/admin/users/:userId/sessions', ...sessionRead, validate({ params: userIdParamSchema }), listSessionsHandler);
 adminRouter.post(
   '/admin/users/:userId/sessions/revoke',

@@ -9,6 +9,7 @@ import { useStepUp } from '../../../_components/step-up-dialog';
 import { AdminOnly } from '../../_components/admin-only';
 import { ADMIN_ERROR_MESSAGES, ROLE_LABELS, formatDateTime } from '../../_components/labels';
 import { ReasonAction } from '../../../_components/reason-action';
+import { EditNameAction } from './_components/edit-name-action';
 import { PermissionMatrix } from './_components/permission-matrix';
 
 import {
@@ -114,6 +115,14 @@ function UserDetail() {
         )}
 
         <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+          <EditNameAction
+            user={u}
+            onSuccess={(updated) => {
+              // Renaming yourself: the header reads the signed-in user from the auth store.
+              if (isSelf) useAuthStore.setState((st) => (st.user ? { user: { ...st.user, fullName: updated.fullName } } : st));
+              done('Kullanıcının adı güncellendi.', updated);
+            }}
+          />
           {u.isActive ? (
             <ReasonAction
               label="Kullanıcıyı Pasifleştir"

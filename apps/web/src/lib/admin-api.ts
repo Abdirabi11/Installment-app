@@ -1,4 +1,4 @@
-import type { CreateUserInput, GrantPermissionInput, PermissionInput } from '@alacak-takip/shared';
+import type { CreateUserInput, GrantPermissionInput, PermissionInput, UpdateUserInput } from '@alacak-takip/shared';
 
 import type {
   AdminBranch,
@@ -35,6 +35,10 @@ export const listBranches = async (): Promise<AdminBranch[]> =>
 
 export const createUser = async (input: CreateUserInput, idempotencyKey: string): Promise<CreateUserResult> =>
   (await apiClient.post<CreateUserResult>('/admin/users', input, idempotencyHeaders(idempotencyKey))).data;
+
+// PATCH /admin/users/:userId — correct a user's name (MANAGE_USERS, audited).
+export const updateUser = async (userId: string, input: UpdateUserInput, idempotencyKey: string): Promise<AdminUser> =>
+  (await apiClient.patch<AdminUser>(`/admin/users/${userId}`, input, idempotencyHeaders(idempotencyKey))).data;
 
 export const listSessions = async (userId: string): Promise<AdminSession[]> =>
   (await apiClient.get<{ items: AdminSession[] }>(`/admin/users/${userId}/sessions`)).data.items;

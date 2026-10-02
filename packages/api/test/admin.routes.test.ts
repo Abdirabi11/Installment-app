@@ -48,7 +48,7 @@ type Json = Record<string, unknown> & { error?: { code: string } };
 type Res = { status: number; body: Json; setCookie: string | null };
 
 const call = async (
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PATCH',
   path: string,
   opts: { token?: string; body?: unknown; cookie?: string; idempotent?: boolean } = {},
 ): Promise<Res> => {
@@ -220,11 +220,12 @@ const email = (name: string): string => {
 const SESSION_ROUTES: readonly string[] = ['list sessions', 'terminate all sessions', 'terminate one session'];
 
 describe('only a SYSTEM_ADMIN can reach user management (GENERAL_MANAGER: remote logout only)', () => {
-  const routes = (): Array<{ name: string; method: 'GET' | 'POST'; path: string; body?: unknown }> => [
+  const routes = (): Array<{ name: string; method: 'GET' | 'POST' | 'PATCH'; path: string; body?: unknown }> => [
     { name: 'list users', method: 'GET', path: '/admin/users' },
     { name: 'list branches', method: 'GET', path: '/admin/branches' },
     { name: 'create user', method: 'POST', path: '/admin/users', body: { email: email('denied'), fullName: 'X', role: 'SYSTEM_ADMIN' } },
     { name: 'get user', method: 'GET', path: `/admin/users/${agent.id}` },
+    { name: 'edit user name', method: 'PATCH', path: `/admin/users/${agent.id}`, body: { fullName: 'Denied Name', reason: 'deny test' } },
     { name: 'list sessions', method: 'GET', path: `/admin/users/${agent.id}/sessions` },
     { name: 'terminate all sessions', method: 'POST', path: `/admin/users/${agent.id}/sessions/revoke`, body: { reason: 'deny test' } },
     {
@@ -275,6 +276,7 @@ describe('only a SYSTEM_ADMIN can reach user management (GENERAL_MANAGER: remote
       expect(await prisma.userPermission.count({ where: { userId: gm.id } })).toBe(Object.values(Permission).length);
       expect((await prisma.session.findUniqueOrThrow({ where: { id: agent.sessionId } })).revokedAt).toBeNull();
       expect((await prisma.user.findUniqueOrThrow({ where: { id: agent.id } })).isActive).toBe(true);
+      expect((await prisma.user.findUniqueOrThrow({ where: { id: agent.id } })).fullName).not.toBe('Denied Name');
       expect(await prisma.user.count({ where: { email: { startsWith: `${TAG.toLowerCase()}-denied` } } })).toBe(0);
     },
   );
@@ -467,6 +469,56 @@ describe('granting and revoking permissions', () => {
 });
 
 // ── Sessions ───────────────────────────────────────────────────────────────
+
+describe('editing a user’s name', () => {
+  it('updates the name, returns the user and audits old name, new name and reason', async () => {
+    const target = await makeActor(Role.COLLECTION_AGENT, `rename-${randomUUID().slice(0, 4)}`);
+    const before = (await prisma.user.findUniqueOrThrow({ where: { id: target.id } })).fullName;
+
+    const res = await call('PATCH', `/admin/users/${target.id}`, {
+      token: admin.token,
+      body: { fullName: '  Ayşe Nur Yılmaz  ', reason: 'nüfus kaydına göre düzeltildi' },
+      idempotent: true,
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ id: target.id, fullName: 'Ayşe Nur Yılmaz' }); // trimmed
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: target.id } })).fullName).toBe('Ayşe Nur Yılmaz');
+
+    const [row, ...more] = await auditRows('user.update', target.id);
+    expect(more).toHaveLength(0);
+    expectCompleteAuditRow(row);
+    expect(row?.oldValue).toEqual({ fullName: before });
+    expect(row?.newValue).toEqual({ fullName: 'Ayşe Nur Yılmaz' });
+    expect(row?.note).toBe('nüfus kaydına göre düzeltildi');
+
+    // The same name again changes nothing and writes no second audit row.
+    const again = await call('PATCH', `/admin/users/${target.id}`, {
+      token: admin.token,
+      body: { fullName: 'Ayşe Nur Yılmaz', reason: 'tekrar gönderildi' },
+      idempotent: true,
+    });
+    expect(again.status).toBe(200);
+    expect(await auditRows('user.update', target.id)).toHaveLength(1);
+  });
+
+  it('rejects an empty or overlong name, a missing reason, extra fields and an unknown user', async () => {
+    const target = await makeActor(Role.COLLECTION_AGENT, `rename-bad-${randomUUID().slice(0, 4)}`);
+    for (const body of [
+      { fullName: '   ', reason: 'boş isim' },
+      { fullName: 'x'.repeat(201), reason: 'çok uzun' },
+      { fullName: 'Geçerli İsim' },
+      { fullName: 'Geçerli İsim', reason: 'ek alan', role: 'SYSTEM_ADMIN' },
+    ]) {
+      const res = await call('PATCH', `/admin/users/${target.id}`, { token: admin.token, body, idempotent: true });
+      expect(res.status, JSON.stringify(body)).toBe(400);
+    }
+    const missing = await call('PATCH', `/admin/users/${randomUUID()}`, { token: admin.token, body: { fullName: 'Kimse', reason: 'yok' }, idempotent: true });
+    expect(missing.status).toBe(404);
+    const row = await prisma.user.findUniqueOrThrow({ where: { id: target.id } });
+    expect(row.role).toBe(Role.COLLECTION_AGENT);
+    expect(await auditRows('user.update', target.id)).toHaveLength(0);
+  });
+});
 
 describe('remote logout by the GENERAL_MANAGER', () => {
   it('ends every session of a staff member at once: their next request is 401, audited under the GM', async () => {

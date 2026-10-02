@@ -83,6 +83,11 @@ const reasonSchema = z.string().trim().min(3).max(500);
 export const adminReasonSchema = z.object({ reason: reasonSchema });
 export type AdminReasonInput = z.infer<typeof adminReasonSchema>;
 
+// PATCH /admin/users/:userId — the administrator corrects a user's name.
+// Same name rule as createUserSchema; the reason goes to the audit row.
+export const updateUserSchema = z.object({ fullName: z.string().trim().min(1).max(200), reason: reasonSchema }).strict();
+export type UpdateUserInput = z.infer<typeof updateUserSchema>;
+
 export const grantPermissionSchema = z.object({
   permission: permissionSchema,
   // Optional expiry for a temporary grant; must be in the future (checked
