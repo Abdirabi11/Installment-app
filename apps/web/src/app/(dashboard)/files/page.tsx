@@ -5,12 +5,15 @@ import { fileStatusSchema } from '@alacak-takip/shared';
 import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 
+import { DrilldownChips } from '../_components/filters/drilldown-chips';
 import { DateRangeError, ListFilterFields } from '../_components/filters/list-filter-fields';
 import { Pagination } from '../_components/pagination';
 import { searchFiles } from '@/lib/file-api';
 import { getApiErrorMessage } from '@/lib/errors';
+import { useDrilldown } from '@/lib/drilldown';
 import { useListFilters } from '@/lib/list-filters';
 import { formatMinorUnits } from '@/lib/money-format';
 
@@ -34,14 +37,20 @@ const STATUS_LABELS: Record<FileStatusInput, string> = {
 export default function FilesPage() {
   const [q, setQ] = useState('');
   const [submittedQ, setSubmittedQ] = useState('');
-  const [status, setStatus] = useState<FileStatusInput | ''>('');
+  const searchParams = useSearchParams();
+  // A dashboard link may open the list on a status (e.g. ?status=ACTIVE).
+  const [status, setStatus] = useState<FileStatusInput | ''>(() => {
+    const parsed = fileStatusSchema.safeParse(searchParams.get('status'));
+    return parsed.success ? parsed.data : '';
+  });
   const [page, setPage] = useState(1);
   const pageSize = 20;
   const { filters, setFilters, rangeInvalid } = useListFilters(() => setPage(1));
+  const { drilldown, clear } = useDrilldown();
 
   const query = useQuery({
-    queryKey: ['files', { q: submittedQ, status, ...filters, page, pageSize }],
-    queryFn: () => searchFiles({ ...filters, ...(submittedQ ? { q: submittedQ } : {}), ...(status ? { status } : {}), page, pageSize }),
+    queryKey: ['files', { q: submittedQ, status, ...filters, ...drilldown, page, pageSize }],
+    queryFn: () => searchFiles({ ...filters, ...drilldown, ...(submittedQ ? { q: submittedQ } : {}), ...(status ? { status } : {}), page, pageSize }),
     enabled: !rangeInvalid,
   });
 
@@ -92,6 +101,7 @@ export default function FilesPage() {
         </button>
       </form>
       {rangeInvalid && <DateRangeError />}
+      <DrilldownChips drilldown={drilldown} onClear={(key) => { clear(key); setPage(1); }} />
 
       {!rangeInvalid && query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
       {query.isError && isForbidden && <p className="text-sm text-slate-500">Bu rol için dosya verisine erişim bulunmuyor.</p>}

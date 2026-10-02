@@ -2,7 +2,11 @@
 
 import type { ExecutiveBranchFigures, ExecutiveOverdueBucket, ExecutiveSummary as Summary } from '@alacak-takip/shared';
 
-import { Card, Donut, ProgressBar, SegmentLegend, StackedBar, shareBps, tl, type Segment } from './visuals';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+
+import { CLICKABLE, Card, Donut, ProgressBar, SegmentLegend, StackedBar, shareBps, tl, type Segment } from './visuals';
+import { collectionsHref, filesHref, monthRange } from '@/lib/drilldown';
 import { getApiErrorMessage } from '@/lib/errors';
 import { useExecutiveSummary } from '@/lib/executive-api';
 import { formatBps, formatCount } from '@/lib/money-format';
@@ -67,9 +71,9 @@ export function ExecutiveSummary({ dateFrom, dateTo }: { dateFrom?: string | und
 function PortfolioHero({ s }: { s: Summary }) {
   const t = s.total;
   const segments: Segment[] = [
-    { key: 'settled', label: 'Tahsil edilen', amount: t.settled, colorClass: 'bg-emerald-400' },
-    { key: 'notYetDue', label: 'Vadesi gelmemiş', amount: t.notYetDue, colorClass: 'bg-sky-400' },
-    { key: 'overdue', label: 'Gecikmede', amount: t.overdue, colorClass: 'bg-rose-500' },
+    { key: 'settled', label: 'Tahsil edilen', amount: t.settled, colorClass: 'bg-emerald-400', href: collectionsHref({}) },
+    { key: 'notYetDue', label: 'Vadesi gelmemiş', amount: t.notYetDue, colorClass: 'bg-sky-400', href: filesHref({ health: 'ON_TIME' }) },
+    { key: 'overdue', label: 'Gecikmede', amount: t.overdue, colorClass: 'bg-rose-500', href: filesHref({ health: 'OVERDUE' }) },
   ];
   return (
     <section className="overflow-hidden rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-slate-800 p-6 text-white shadow-lg sm:p-8">
@@ -109,13 +113,16 @@ function CashFlowCard({ s }: { s: Summary }) {
     { key: '90+', label: '90 günden sonra', amount: s.upcoming.due90Plus },
   ];
   const maxUpcoming = upcoming.reduce((m, x) => (BigInt(x.amount) > m ? BigInt(x.amount) : m), 0n);
+  const periodHref = collectionsHref({ dateFrom: s.dateFrom, dateTo: s.dateTo });
 
   return (
     <Card title="Nakit Akışı" subtitle={`Dönem: ${period}`}>
-      <p className="text-sm text-slate-500">Bu dönem tahsil edilen</p>
-      <p className="mt-1 text-3xl font-bold tabular-nums text-slate-900">{tl(t.collectedInPeriod)}</p>
+      <Link href={periodHref} className={`-m-2 block rounded-xl p-2 hover:bg-slate-50 ${CLICKABLE}`}>
+        <p className="text-sm text-slate-500">Bu dönem tahsil edilen</p>
+        <p className="mt-1 text-3xl font-bold tabular-nums text-slate-900">{tl(t.collectedInPeriod)}</p>
+      </Link>
 
-      <div className="mt-5 rounded-xl bg-slate-50 p-4">
+      <Link href={periodHref} className={`mt-5 block rounded-xl bg-slate-50 p-4 hover:bg-slate-100 ${CLICKABLE}`}>
         <div className="flex items-baseline justify-between gap-3">
           <p className="text-sm text-slate-600">Bu dönem vadesi gelen taksitlerin ödenen kısmı</p>
           <p className="text-xl font-semibold tabular-nums text-emerald-600">{formatBps(t.periodCollectionBps)}</p>
@@ -126,23 +133,28 @@ function CashFlowCard({ s }: { s: Summary }) {
         <p className="mt-2 text-xs tabular-nums text-slate-500">
           {tl(t.paidOfDueInPeriod)} ödendi · vadesi gelen {tl(t.dueInPeriod)}
         </p>
-      </div>
+      </Link>
 
       <h3 className="mt-6 text-sm font-medium text-slate-700">Son 6 ayın tahsilatı</h3>
-      <div className="mt-3 flex h-40 items-end gap-3" role="img" aria-label={`Aylık tahsilat: ${monthly.map((m) => `${MONTH_LONG.format(parseYmd(`${m.month}-01`))} ${tl(m.amount)}`).join(', ')}`}>
+      <div className="mt-3 flex h-40 items-end gap-3" role="group" aria-label={`Aylık tahsilat: ${monthly.map((m) => `${MONTH_LONG.format(parseYmd(`${m.month}-01`))} ${tl(m.amount)}`).join(', ')}`}>
         {monthly.map((m, i) => {
           const bps = maxMonth > 0n ? (shareBps(m.amount, maxMonth) ?? 0) : 0;
           const current = i === monthly.length - 1;
           return (
-            <div key={m.month} className="flex h-full flex-1 flex-col items-center justify-end gap-1.5">
+            <Link
+              key={m.month}
+              href={collectionsHref(monthRange(m.month))}
+              aria-label={`${MONTH_LONG.format(parseYmd(`${m.month}-01`))}: ${tl(m.amount)} — tahsilatları aç`}
+              className={`group flex h-full flex-1 flex-col items-center justify-end gap-1.5 rounded-lg ${CLICKABLE}`}
+            >
               <span className={`text-[11px] font-medium tabular-nums ${current ? 'text-slate-900' : 'text-slate-400'}`}>{BigInt(m.amount) > 0n ? tl(m.amount).replace(' ₺', '') : ''}</span>
               <div
                 title={`${MONTH_LONG.format(parseYmd(`${m.month}-01`))}: ${tl(m.amount)}`}
-                className={`w-full max-w-12 rounded-t-lg transition-[height] duration-700 ${current ? 'bg-emerald-500' : 'bg-slate-300'}`}
+                className={`w-full max-w-12 rounded-t-lg transition-[height] duration-700 ${current ? 'bg-emerald-500' : 'bg-slate-300 group-hover:bg-slate-400'}`}
                 style={{ height: `${Math.max(bps / 100, BigInt(m.amount) > 0n ? 2 : 0)}%` }}
               />
               <span className={`text-xs ${current ? 'font-semibold text-slate-900' : 'text-slate-500'}`}>{MONTH.format(parseYmd(`${m.month}-01`))}</span>
-            </div>
+            </Link>
           );
         })}
       </div>
@@ -163,10 +175,13 @@ function CashFlowCard({ s }: { s: Summary }) {
 
 // ── 3. Risk: healthy vs overdue, and how late ─────────────────────────────
 function RiskCard({ s }: { s: Summary }) {
+  const router = useRouter();
   const t = s.total;
   const open = BigInt(t.notYetDue) + BigInt(t.overdue);
   const healthyBps = shareBps(t.notYetDue, open);
-  const aging: Segment[] = BUCKETS.map((b) => ({ key: b.key, label: b.label, amount: t.overdueByBucket[b.key], colorClass: b.colorClass }));
+  const aging: Segment[] = BUCKETS.map((b) => ({ key: b.key, label: b.label, amount: t.overdueByBucket[b.key], colorClass: b.colorClass, href: filesHref({ agingBucket: b.key }) }));
+  const onTimeHref = filesHref({ health: 'ON_TIME' });
+  const overdueHref = filesHref({ health: 'OVERDUE' });
 
   return (
     <Card title="Risk Özeti" subtitle="Açık bakiyenin ne kadarı zamanında, ne kadarı gecikmede">
@@ -178,24 +193,25 @@ function RiskCard({ s }: { s: Summary }) {
           centerLabel={formatBps(healthyBps)}
           centerSub="sağlıklı"
           label={`Açık bakiyenin ${formatBps(healthyBps)} kadarı zamanında, ${formatBps(t.overdueShareBps)} kadarı gecikmede`}
+          onPick={(part) => router.push(part === 'fill' ? onTimeHref : overdueHref)}
         />
-        <dl className="grid flex-1 gap-4">
-          <div>
-            <dt className="flex items-center gap-2 text-sm text-slate-500">
+        <div className="grid flex-1 gap-4">
+          <Link href={onTimeHref} className={`-m-2 block rounded-xl p-2 hover:bg-slate-50 ${CLICKABLE}`}>
+            <p className="flex items-center gap-2 text-sm text-slate-500">
               <span aria-hidden className="size-2.5 rounded-full bg-emerald-500" /> Zamanında (vadesi gelmemiş)
-            </dt>
-            <dd className="text-2xl font-semibold tabular-nums text-slate-900">{tl(t.notYetDue)}</dd>
-          </div>
-          <div>
-            <dt className="flex items-center gap-2 text-sm text-slate-500">
+            </p>
+            <p className="text-2xl font-semibold tabular-nums text-slate-900">{tl(t.notYetDue)}</p>
+          </Link>
+          <Link href={overdueHref} className={`-m-2 block rounded-xl p-2 hover:bg-slate-50 ${CLICKABLE}`}>
+            <p className="flex items-center gap-2 text-sm text-slate-500">
               <span aria-hidden className="size-2.5 rounded-full bg-rose-500" /> Gecikmede
-            </dt>
-            <dd className="text-2xl font-semibold tabular-nums text-rose-600">{tl(t.overdue)}</dd>
-          </div>
-          <p className="text-sm text-slate-600">
+            </p>
+            <p className="text-2xl font-semibold tabular-nums text-rose-600">{tl(t.overdue)}</p>
+          </Link>
+          <Link href={overdueHref} className={`text-sm text-slate-600 underline-offset-2 hover:underline ${CLICKABLE}`}>
             <span className="font-semibold text-slate-900">{formatCount(t.overdueFileCount)}</span> / {formatCount(t.activeFileCount)} aktif dosyada gecikme var
-          </p>
-        </dl>
+          </Link>
+        </div>
       </div>
 
       <h3 className="mt-6 text-sm font-medium text-slate-700">Gecikmenin süresi</h3>
@@ -206,7 +222,8 @@ function RiskCard({ s }: { s: Summary }) {
           </div>
           <ul className="mt-4 grid gap-2 text-sm">
             {aging.map((a) => (
-              <li key={a.key} className="flex items-center justify-between gap-3">
+              <li key={a.key}>
+                <Link href={a.href ?? overdueHref} className={`-mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-1 hover:bg-slate-50 ${CLICKABLE}`}>
                 <span className="flex items-center gap-2 text-slate-600">
                   <span aria-hidden className={`size-2.5 rounded-full ${a.colorClass}`} />
                   {a.label}
@@ -215,6 +232,7 @@ function RiskCard({ s }: { s: Summary }) {
                   <span className="font-medium text-slate-900">{tl(a.amount)}</span>
                   <span className="ml-2 inline-block w-14 text-right text-slate-500">{formatBps(shareBps(a.amount, BigInt(t.overdue)))}</span>
                 </span>
+                </Link>
               </li>
             ))}
           </ul>
@@ -237,7 +255,7 @@ function BranchComparison({ s }: { s: Summary }) {
       ) : (
         <ol className="grid gap-3">
           {branches.map((b) => (
-            <BranchRow key={b.branchId} b={b} winner={showWinner && b.rank === 1} />
+            <BranchRow key={b.branchId} b={b} winner={showWinner && b.rank === 1} period={{ dateFrom: s.dateFrom, dateTo: s.dateTo }} />
           ))}
         </ol>
       )}
@@ -246,13 +264,16 @@ function BranchComparison({ s }: { s: Summary }) {
   );
 }
 
-function BranchRow({ b, winner }: { b: ExecutiveBranchFigures; winner: boolean }) {
+function BranchRow({ b, winner, period }: { b: ExecutiveBranchFigures; winner: boolean; period: { dateFrom: string; dateTo: string } }) {
+  const collected = collectionsHref({ ...period, branchId: b.branchId });
   return (
     <li className={`grid gap-4 rounded-xl border p-4 md:grid-cols-[minmax(12rem,1.2fr)_1fr_1fr_auto] md:items-center ${winner ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200'}`}>
       <div className="flex items-center gap-3">
         <span className={`flex size-9 shrink-0 items-center justify-center rounded-full text-sm font-bold ${winner ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'}`}>{b.rank}</span>
         <div className="min-w-0">
-          <p className="truncate font-semibold text-slate-900">{b.branchName}</p>
+          <Link href={filesHref({ branchId: b.branchId })} className={`block truncate font-semibold text-slate-900 underline-offset-2 hover:underline ${CLICKABLE}`}>
+            {b.branchName}
+          </Link>
           {winner ? (
             <p className="text-xs font-medium text-emerald-700">En iyi performans</p>
           ) : (
@@ -260,20 +281,20 @@ function BranchRow({ b, winner }: { b: ExecutiveBranchFigures; winner: boolean }
           )}
         </div>
       </div>
-      <Metric label="Dönem tahsilat oranı" bps={b.periodCollectionBps} colorClass="bg-emerald-500" valueClass="text-emerald-700" />
-      <Metric label="Gecikme oranı" bps={b.overdueShareBps} colorClass="bg-rose-500" valueClass="text-rose-600" />
-      <div className="text-right">
+      <Metric label="Dönem tahsilat oranı" bps={b.periodCollectionBps} colorClass="bg-emerald-500" valueClass="text-emerald-700" href={collected} />
+      <Metric label="Gecikme oranı" bps={b.overdueShareBps} colorClass="bg-rose-500" valueClass="text-rose-600" href={filesHref({ health: 'OVERDUE', branchId: b.branchId })} />
+      <Link href={collected} className={`-m-2 block rounded-lg p-2 text-right hover:bg-slate-50 ${CLICKABLE}`}>
         <p className="text-xs text-slate-500">Dönem tahsilatı</p>
         <p className="text-lg font-semibold tabular-nums text-slate-900">{tl(b.collectedInPeriod)}</p>
         <p className="text-xs tabular-nums text-slate-500">Portföy {tl(b.totalDebt)}</p>
-      </div>
+      </Link>
     </li>
   );
 }
 
-function Metric({ label, bps, colorClass, valueClass }: { label: string; bps: number | null; colorClass: string; valueClass: string }) {
+function Metric({ label, bps, colorClass, valueClass, href }: { label: string; bps: number | null; colorClass: string; valueClass: string; href: string }) {
   return (
-    <div>
+    <Link href={href} className={`-m-2 block rounded-lg p-2 hover:bg-slate-50 ${CLICKABLE}`}>
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-xs text-slate-500">{label}</span>
         <span className={`text-base font-semibold tabular-nums ${bps === null ? 'text-slate-400' : valueClass}`}>{formatBps(bps)}</span>
@@ -281,6 +302,6 @@ function Metric({ label, bps, colorClass, valueClass }: { label: string; bps: nu
       <div className="mt-1.5">
         <ProgressBar bps={bps} colorClass={colorClass} label={label} />
       </div>
-    </div>
+    </Link>
   );
 }

@@ -1,4 +1,5 @@
 import type { FileStatusInput, LegalStatusInput, ReceivableTypeInput } from '@alacak-takip/shared';
+import type { Drilldown } from './drilldown';
 import type { ListFilterParams } from './list-filters';
 
 // Mirrors packages/api/src/services/file.service.ts's ReceivableFileDto —
@@ -28,7 +29,7 @@ export type FileSearchResult = {
   pageSize: number;
 };
 
-export type FileSearchParams = ListFilterParams & {
+export type FileSearchParams = ListFilterParams & Drilldown & {
   q?: string;
   status?: FileStatusInput;
   legalStatus?: LegalStatusInput;

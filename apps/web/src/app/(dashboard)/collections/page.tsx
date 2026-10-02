@@ -4,12 +4,15 @@ import type { PaymentMethodInput } from '@alacak-takip/shared';
 import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 
+import { DrilldownChips } from '../_components/filters/drilldown-chips';
 import { DateRangeError, ListFilterFields } from '../_components/filters/list-filter-fields';
 import { Pagination } from '../_components/pagination';
 import { searchCollections } from '@/lib/collection-api';
 import { getApiErrorMessage } from '@/lib/errors';
+import { useDrilldown } from '@/lib/drilldown';
 import { useListFilters } from '@/lib/list-filters';
 import { formatMinorUnits } from '@/lib/money-format';
 
@@ -26,16 +29,24 @@ const PAYMENT_METHOD_LABELS: Record<PaymentMethodInput, string> = {
 type CancelledFilter = '' | 'active' | 'cancelled';
 
 export default function CollectionsPage() {
-  const [cancelledFilter, setCancelledFilter] = useState<CancelledFilter>('');
+  const searchParams = useSearchParams();
+  // Dashboard links open the non-cancelled payments (?cancelled=false), the
+  // set its collection figures add up.
+  const [cancelledFilter, setCancelledFilter] = useState<CancelledFilter>(() => {
+    const c = searchParams.get('cancelled');
+    return c === 'false' ? 'active' : c === 'true' ? 'cancelled' : '';
+  });
   const [page, setPage] = useState(1);
   const pageSize = 20;
   const { filters, setFilters, rangeInvalid } = useListFilters(() => setPage(1));
+  const { drilldown, clear } = useDrilldown();
+  const staff = drilldown.staffId ? { staffId: drilldown.staffId } : {};
 
   const cancelled = cancelledFilter === 'active' ? false : cancelledFilter === 'cancelled' ? true : undefined;
 
   const query = useQuery({
-    queryKey: ['collections', { cancelled, ...filters, page, pageSize }],
-    queryFn: () => searchCollections({ ...filters, ...(cancelled !== undefined ? { cancelled } : {}), page, pageSize }),
+    queryKey: ['collections', { cancelled, ...filters, ...staff, page, pageSize }],
+    queryFn: () => searchCollections({ ...filters, ...staff, ...(cancelled !== undefined ? { cancelled } : {}), page, pageSize }),
     enabled: !rangeInvalid,
   });
 
@@ -64,6 +75,7 @@ export default function CollectionsPage() {
         <ListFilterFields idPrefix="collections" filters={filters} onChange={setFilters} dateLabel="Ödeme tarihi" />
       </div>
       {rangeInvalid && <DateRangeError />}
+      <DrilldownChips drilldown={staff} onClear={(key) => { clear(key); setPage(1); }} />
 
       {!rangeInvalid && query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
       {query.isError && isForbidden && <p className="text-sm text-slate-500">Bu rol için tahsilat verisine erişim bulunmuyor.</p>}

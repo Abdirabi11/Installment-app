@@ -64,6 +64,7 @@ export type CollectionListItem = {
 export type CollectionSearchResult = { items: CollectionListItem[]; total: number; page: number; pageSize: number };
 
 export type CollectionSearchParams = ListFilterParams & {
+  staffId?: string;
   fileId?: string;
   customerId?: string;
   cancelled?: boolean;
