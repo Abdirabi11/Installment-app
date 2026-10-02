@@ -37,8 +37,12 @@ export const adminRouter: RouterType = Router();
 // reads, onboarding and session termination; MANAGE_USER_SECURITY — the same
 // role plus a fresh TOTP step-up — for permission grants/revokes and 2FA
 // resets. Writes carry Idempotency-Key (INV-13) and the write rate limit.
+// Session listing and termination (remote logout) are TERMINATE_SESSIONS:
+// SYSTEM_ADMIN and GENERAL_MANAGER.
 const admin = [authMiddleware, globalApiRateLimiter, rbacMiddleware('MANAGE_USERS')];
 const adminWrite = [authMiddleware, globalApiRateLimiter, writeRateLimiter, rbacMiddleware('MANAGE_USERS')];
+const sessionRead = [authMiddleware, globalApiRateLimiter, rbacMiddleware('TERMINATE_SESSIONS')];
+const sessionWrite = [authMiddleware, globalApiRateLimiter, writeRateLimiter, rbacMiddleware('TERMINATE_SESSIONS')];
 const adminSecurityWrite = [authMiddleware, globalApiRateLimiter, writeRateLimiter, rbacMiddleware('MANAGE_USER_SECURITY')];
 
 adminRouter.get('/admin/audit-logs', ...admin, validate({ query: securityAuditLogQuerySchema }), getAuditLogsHandler);
@@ -49,10 +53,10 @@ adminRouter.get('/admin/users', ...admin, validate({ query: listUsersQuerySchema
 adminRouter.post('/admin/users', ...adminWrite, idempotent({ sensitiveResponse: true }), validate({ body: createUserSchema }), createUserHandler);
 
 adminRouter.get('/admin/users/:userId', ...admin, validate({ params: userIdParamSchema }), getUserHandler);
-adminRouter.get('/admin/users/:userId/sessions', ...admin, validate({ params: userIdParamSchema }), listSessionsHandler);
+adminRouter.get('/admin/users/:userId/sessions', ...sessionRead, validate({ params: userIdParamSchema }), listSessionsHandler);
 adminRouter.post(
   '/admin/users/:userId/sessions/revoke',
-  ...adminWrite,
+  ...sessionWrite,
   validate({ params: userIdParamSchema }),
   idempotencyMiddleware,
   validate({ body: adminReasonSchema }),
@@ -60,7 +64,7 @@ adminRouter.post(
 );
 adminRouter.post(
   '/admin/users/:userId/sessions/:sessionId/revoke',
-  ...adminWrite,
+  ...sessionWrite,
   validate({ params: userSessionParamSchema }),
   idempotencyMiddleware,
   validate({ body: adminReasonSchema }),

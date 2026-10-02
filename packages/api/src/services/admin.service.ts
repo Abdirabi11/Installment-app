@@ -7,7 +7,7 @@ import { prisma } from '../db.js';
 import type { TraceContext } from '../middlewares/traceContext.js';
 import { disconnectSessionFamily, disconnectUser } from '../realtime/emitter.js';
 import type { AuthContext } from '../security/authContext.js';
-import { DomainError, NotFoundError } from '../security/errors.js';
+import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { hashPassword } from '../security/password.js';
 import { rolesEligibleForPermission } from '../security/rbac.js';
 import { writeAuditLog } from './audit.service.js';
@@ -59,6 +59,15 @@ const loadTarget = async (tx: Prisma.TransactionClient, userId: string) => {
     throw new NotFoundError('User not found');
   }
   return user;
+};
+
+// TERMINATE_SESSIONS is shared with GENERAL_MANAGER; only a SYSTEM_ADMIN
+// may see or end a SYSTEM_ADMIN's sessions, so the clinic owner's account,
+// if hijacked, cannot lock out the administrators who would respond.
+const assertMayManageSessionsOf = (actor: AuthContext, target: { role: Role }): void => {
+  if (target.role === 'SYSTEM_ADMIN' && actor.role !== 'SYSTEM_ADMIN') {
+    throw new ForbiddenError("Only a system administrator can manage an administrator's sessions", 'TARGET_NOT_ALLOWED');
+  }
 };
 
 const refuseSelf = (actor: AuthContext, targetUserId: string, what: string): void => {
@@ -267,8 +276,8 @@ export type AdminSessionDto = {
   stepUpAt: Date | null;
 };
 
-export const listActiveSessions = async (targetUserId: string, now: Date): Promise<AdminSessionDto[]> => {
-  await loadTarget(prisma, targetUserId);
+export const listActiveSessions = async (actor: AuthContext, targetUserId: string, now: Date): Promise<AdminSessionDto[]> => {
+  assertMayManageSessionsOf(actor, await loadTarget(prisma, targetUserId));
   return prisma.session.findMany({
     where: { userId: targetUserId, revokedAt: null, expiresAt: { gt: now } },
     select: { id: true, familyId: true, ip: true, userAgent: true, createdAt: true, expiresAt: true, mfaAt: true, stepUpAt: true },
@@ -290,7 +299,7 @@ export const terminateSessions = async (
   meta: Meta,
 ): Promise<{ revoked: number }> => {
   const result = await prisma.$transaction(async (tx) => {
-    await loadTarget(tx, targetUserId);
+    assertMayManageSessionsOf(actor, await loadTarget(tx, targetUserId));
 
     let familyId: string | undefined;
     if (sessionId) {

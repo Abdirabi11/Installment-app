@@ -962,6 +962,7 @@ Transfer to legal	✘	✘	✘	PERM+2FA	✘
 Close file	✘	PERM	✘	PERM	✘
 Manage users / settings	✘	✘	✘	✘	✔
 Grant/revoke permission, reset another user's 2FA	✘	✘	✘	✘	2FA
+Remote logout (list / terminate a user's sessions)	✘	✘	✘	✔ (not a SYSTEM_ADMIN's)	✔
 PERM+2FA = role eligible, explicit permission granted, and TOTP re-entry within 5 minutes. 2FA = role eligible and TOTP re-entry within 5 minutes (MANAGE_USER_SECURITY) — the actions a hijacked admin session would reach for first. An admin can never target their own account with them, and a permission can only be granted to a role the matrix lets use it. Every user-management action requires a stated reason, recorded in the audit row.
 
 14. Audit system

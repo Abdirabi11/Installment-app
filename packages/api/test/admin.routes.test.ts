@@ -216,7 +216,10 @@ const email = (name: string): string => {
 
 // ── Only SYSTEM_ADMIN ──────────────────────────────────────────────────────
 
-describe('only a SYSTEM_ADMIN can reach user management', () => {
+// Remote logout (TERMINATE_SESSIONS) is shared with GENERAL_MANAGER.
+const SESSION_ROUTES: readonly string[] = ['list sessions', 'terminate all sessions', 'terminate one session'];
+
+describe('only a SYSTEM_ADMIN can reach user management (GENERAL_MANAGER: remote logout only)', () => {
   const routes = (): Array<{ name: string; method: 'GET' | 'POST'; path: string; body?: unknown }> => [
     { name: 'list users', method: 'GET', path: '/admin/users' },
     { name: 'list branches', method: 'GET', path: '/admin/branches' },
@@ -249,12 +252,13 @@ describe('only a SYSTEM_ADMIN can reach user management', () => {
   ];
 
   it.each(['agent', 'manager', 'accounting', 'gm'] as const)(
-    '%s (MFA-verified, fresh step-up; gm holding every permission) gets 403 ROLE_NOT_ELIGIBLE on every route, audited, with no effect',
+    '%s (MFA-verified, fresh step-up; gm holding every permission) gets 403 ROLE_NOT_ELIGIBLE on every route it is not eligible for, audited, with no effect',
     async (who) => {
       const actor = { agent, manager, accounting, gm }[who];
       const deniedBefore = await prisma.auditLog.count({ where: { action: 'authz.permission_denied', userId: actor.id } });
+      const denied = routes().filter((r) => who !== 'gm' || !SESSION_ROUTES.includes(r.name));
 
-      for (const route of routes()) {
+      for (const route of denied) {
         const res = await call(route.method, route.path, {
           token: actor.token,
           ...(route.body !== undefined ? { body: route.body, idempotent: true } : {}),
@@ -264,7 +268,7 @@ describe('only a SYSTEM_ADMIN can reach user management', () => {
       }
 
       const deniedAfter = await prisma.auditLog.count({ where: { action: 'authz.permission_denied', userId: actor.id } });
-      expect(deniedAfter - deniedBefore).toBe(routes().length);
+      expect(deniedAfter - deniedBefore).toBe(denied.length);
 
       // Nothing happened: no grant, no reset, no revoked session, no new user.
       expect(await prisma.userPermission.count({ where: { userId: manager.id } })).toBe(0);
@@ -463,6 +467,47 @@ describe('granting and revoking permissions', () => {
 });
 
 // ── Sessions ───────────────────────────────────────────────────────────────
+
+describe('remote logout by the GENERAL_MANAGER', () => {
+  it('ends every session of a staff member at once: their next request is 401, audited under the GM', async () => {
+    const target = await makeActor(Role.COLLECTION_AGENT, `gm-sess-${randomUUID().slice(0, 4)}`);
+    const targetEmail = (await prisma.user.findUniqueOrThrow({ where: { id: target.id } })).email;
+    const second = await login(targetEmail);
+    const other = second.body['accessToken'] as string;
+    const cookie = (second.setCookie ?? '').split(';')[0] as string;
+
+    const listed = await call('GET', `/admin/users/${target.id}/sessions`, { token: gm.token });
+    expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+    expect((listed.body['items'] as unknown[]).length).toBe(2);
+
+    const res = await call('POST', `/admin/users/${target.id}/sessions/revoke`, {
+      token: gm.token,
+      body: { reason: 'telefon kayboldu' },
+      idempotent: true,
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body['revoked']).toBe(2);
+    expect((await call('GET', '/files', { token: target.token })).status).toBe(401);
+    expect((await call('GET', '/files', { token: other })).status).toBe(401);
+    expect((await call('POST', '/auth/refresh', { cookie })).status).toBe(401);
+
+    const row = await prisma.auditLog.findFirst({ where: { action: 'auth.session_revoked', entityId: target.id, userId: gm.id } });
+    expectCompleteAuditRow(row ?? undefined);
+    expect(row?.note).toBe('admin_terminated: telefon kayboldu');
+  });
+
+  it('cannot see or end a SYSTEM_ADMIN’s sessions', async () => {
+    const target = await makeActor(Role.SYSTEM_ADMIN, `gm-vs-admin-${randomUUID().slice(0, 4)}`);
+    const listed = await call('GET', `/admin/users/${target.id}/sessions`, { token: gm.token });
+    expect(listed.status).toBe(403);
+    expect(listed.body.error?.code).toBe('TARGET_NOT_ALLOWED');
+    const res = await call('POST', `/admin/users/${target.id}/sessions/revoke`, { token: gm.token, body: { reason: 'should not work' }, idempotent: true });
+    expect(res.status).toBe(403);
+    expect(res.body.error?.code).toBe('TARGET_NOT_ALLOWED');
+    expect((await prisma.session.findUniqueOrThrow({ where: { id: target.sessionId } })).revokedAt).toBeNull();
+    expect((await call('GET', `/admin/users/${target.id}/sessions`, { token: admin.token })).status).toBe(200);
+  });
+});
 
 describe('terminating sessions', () => {
   it('one session: its token, refresh cookie and socket die immediately; the user’s other session is untouched', async () => {

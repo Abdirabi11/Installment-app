@@ -87,6 +87,16 @@ export const OPERATIONS = {
   MANAGE_USERS: {
     roles: [Role.SYSTEM_ADMIN],
   },
+  // Remote logout: listing a user's sessions and terminating one or all of
+  // them. The one slice of user management the clinic owner also holds, so
+  // a lost phone or a dismissed employee can be cut off without waiting for
+  // IT. It grants nothing and only takes access away, so no step-up: in an
+  // incident it must be fast. admin.service refuses a GENERAL_MANAGER
+  // targeting a SYSTEM_ADMIN, so a hijacked owner account cannot lock out
+  // the people who would respond.
+  TERMINATE_SESSIONS: {
+    roles: [Role.SYSTEM_ADMIN, Role.GENERAL_MANAGER],
+  },
   // The subset of user management an intruder holding a hijacked admin
   // session would reach for first: granting/revoking sensitive permissions
   // and resetting another user's 2FA. Same role, plus TOTP re-entry within

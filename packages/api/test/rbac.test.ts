@@ -32,6 +32,7 @@ describe('§13.2 operation matrix — baseline (no permission, no step-up)', () 
     ['ADD_INTERACTION', [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER]],
     ['REQUEST_RESTRUCTURE', [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.GENERAL_MANAGER]],
     ['MANAGE_USERS', [Role.SYSTEM_ADMIN]],
+    ['TERMINATE_SESSIONS', [Role.SYSTEM_ADMIN, Role.GENERAL_MANAGER]],
   ];
 
   it.each(cases)('%s is allowed for exactly the eligible roles', (operation, eligibleRoles) => {

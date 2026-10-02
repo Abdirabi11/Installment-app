@@ -85,8 +85,9 @@ export const revokePermissionHandler = async (req: Request, res: Response): Prom
 };
 
 export const listSessionsHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
   const { userId } = req.params as unknown as UserIdParamInput;
-  res.status(200).json({ items: await listActiveSessions(userId, new Date()) });
+  res.status(200).json({ items: await listActiveSessions(auth, userId, new Date()) });
 };
 
 export const terminateAllSessionsHandler = async (req: Request, res: Response): Promise<void> => {
