@@ -62,7 +62,10 @@ export function Sidebar({ role, open, onClose }: SidebarProps) {
     <>
       {open && <div className="fixed inset-0 z-20 bg-black/30 sm:hidden" onClick={onClose} aria-hidden="true" />}
       <aside
-        className={`fixed inset-y-0 left-0 z-30 flex w-64 flex-col transform border-r border-slate-200 bg-white transition-transform duration-200 ease-in-out sm:static sm:z-auto sm:translate-x-0 ${
+        // Mobile: an off-canvas drawer (fixed). sm and up: sticky to the
+        // viewport at full height while the page scrolls beside it; a menu
+        // taller than the screen scrolls inside the sidebar itself.
+        className={`fixed inset-y-0 left-0 z-30 flex w-64 flex-col overflow-y-auto transform border-r border-slate-200 bg-white transition-transform duration-200 ease-in-out sm:sticky sm:top-0 sm:z-auto sm:h-screen sm:self-start sm:translate-x-0 ${
           open ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
