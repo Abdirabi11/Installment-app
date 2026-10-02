@@ -5,7 +5,7 @@ authenticator.options = { step: STEP_SECONDS, window: 1 };
 
 export const generateTotpSecret = (): string => authenticator.generateSecret();
 
-export const totpKeyUri = (secret: string, accountEmail: string, issuer = 'Alacak Takip'): string =>
+export const totpKeyUri = (secret: string, accountEmail: string, issuer = 'TAKSİT TAKİP SİSTEMİ'): string =>
   authenticator.keyuri(accountEmail, issuer, secret);
 
 // Returns the absolute TOTP time step the code matched (current step ± the

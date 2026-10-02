@@ -69,7 +69,7 @@ export function Sidebar({ role, open, onClose }: SidebarProps) {
           open ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="px-6 py-5 text-lg font-semibold text-slate-900">Alacak Takip</div>
+        <div className="px-6 py-5 text-lg font-semibold text-slate-900">TAKSİT TAKİP SİSTEMİ</div>
         <nav className="flex flex-1 flex-col gap-1 px-3">
           {items.map((item) => (
             <Link key={item.href} href={item.href} onClick={onClose} className={linkClass(item.href)}>

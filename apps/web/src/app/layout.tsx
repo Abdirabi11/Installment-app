@@ -9,8 +9,8 @@ import './globals.css';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'Alacak Takip',
-  description: 'Taksitli Alacak Takip Modülü',
+  title: 'TAKSİT TAKİP SİSTEMİ',
+  description: 'Taksit Takip Sistemi',
 };
 
 export default function RootLayout({

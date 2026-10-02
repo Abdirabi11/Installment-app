@@ -98,7 +98,7 @@ const excelValue = (cell: ReportCell): { value: ExcelJS.CellValue; numFmt?: stri
 
 export const buildExcelWorkbook = async (doc: ReportDocument): Promise<Buffer> => {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'Alacak Takip';
+  workbook.creator = 'TAKSİT TAKİP SİSTEMİ';
   workbook.created = new Date();
   const sheet = workbook.addWorksheet(sheetName(doc.title));
   const { columns, body } = cellsOf(doc);
@@ -249,7 +249,7 @@ const pdfHeader = (column: ReportColumn, sample: ReportCell | undefined, grouped
 
 export const buildPdfReport = async (doc: ReportDocument): Promise<Buffer> =>
   new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ margin: PAGE_MARGIN, size: 'A4', layout: 'landscape', bufferPages: true, info: { Title: doc.title, Creator: 'Alacak Takip' } });
+    const pdf = new PDFDocument({ margin: PAGE_MARGIN, size: 'A4', layout: 'landscape', bufferPages: true, info: { Title: doc.title, Creator: 'TAKSİT TAKİP SİSTEMİ' } });
     const chunks: Buffer[] = [];
     pdf.on('data', (chunk: Buffer) => chunks.push(chunk));
     pdf.on('end', () => resolve(Buffer.concat(chunks)));
@@ -267,7 +267,7 @@ export const buildPdfReport = async (doc: ReportDocument): Promise<Buffer> =>
     const drawBand = (): void => {
       pdf.rect(0, 0, W, BAND_HEIGHT).fill(INK);
       pdf.roundedRect(left, (BAND_HEIGHT - 12) / 2, 12, 12, 3).fill(ACCENT);
-      font('semibold', 10, '#FFFFFF').text('Alacak Takip', left + 19, BAND_HEIGHT / 2 - 6.5, { lineBreak: false });
+      font('semibold', 10, '#FFFFFF').text('TAKSİT TAKİP SİSTEMİ', left + 19, BAND_HEIGHT / 2 - 6.5, { lineBreak: false });
       font('medium', LABEL_SIZE, FAINT).text('GİZLİ · KURUM İÇİ', left, BAND_HEIGHT / 2 - 3.5, { width: usable, align: 'right', characterSpacing: 0.8, lineBreak: false });
     };
     drawBand();
