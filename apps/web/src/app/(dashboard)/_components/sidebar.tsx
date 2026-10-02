@@ -21,12 +21,17 @@ const MENU_ITEMS: MenuItem[] = [
   { label: 'Raporlar', href: '/reports' },
 ];
 
-// The financial audit trail is the one /admin screen the GENERAL_MANAGER
-// may open (VIEW_FINANCIAL_AUDIT); it sits at the end of their main menu.
-const GENERAL_MANAGER_ITEMS: MenuItem[] = [{ label: 'Finansal Denetim', href: '/admin/financial-audit' }];
+// The /admin screens the GENERAL_MANAGER may open — branch management
+// (MANAGE_BRANCHES) and the financial audit trail (VIEW_FINANCIAL_AUDIT) —
+// sit at the end of their main menu.
+const GENERAL_MANAGER_ITEMS: MenuItem[] = [
+  { label: 'Şubeler', href: '/admin/branches' },
+  { label: 'Finansal Denetim', href: '/admin/financial-audit' },
+];
 
 const ADMIN_ITEMS: MenuItem[] = [
   { label: 'Kullanıcılar', href: '/admin/users' },
+  { label: 'Şubeler', href: '/admin/branches' },
   { label: 'Webhook Abonelikleri', href: '/admin/webhooks' },
   { label: 'Güvenlik & Denetim', href: '/admin/audit-logs' },
 ];
