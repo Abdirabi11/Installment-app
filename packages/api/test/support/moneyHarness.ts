@@ -39,7 +39,7 @@ export type Harness = {
   agent: Actor;
   manager: Actor; // BRANCH_MANAGER + COLLECTION_CANCEL + fresh step-up
   accounting: Actor; // ACCOUNTING (MFA) + REFUND_ISSUE + fresh step-up
-  call: (actor: Actor, method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown, key?: string | null) => Promise<Res>;
+  call: (actor: Actor, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown, key?: string | null) => Promise<Res>;
   // Switches `customer` to a brand-new one. Call in beforeEach: every test
   // then owns its customer, so one test's advances, refunds or findings can
   // never leak into another's assertions or oracle run.
@@ -132,11 +132,11 @@ export const setupHarness = async (tagPrefix: string): Promise<Harness> => {
     });
   const customer = await newCustomer();
 
-  // POSTs get a fresh Idempotency-Key unless one is given (or null = omit).
+  // Writes (POST/PATCH/DELETE) get a fresh Idempotency-Key unless one is given (or null = omit).
   const call: Harness['call'] = async (actor, method, path, body, key) => {
     const headers: Record<string, string> = { authorization: `Bearer ${actor.token}` };
     if (body !== undefined) headers['content-type'] = 'application/json';
-    if ((method === 'POST' || method === 'PATCH') && key !== null) headers['idempotency-key'] = key ?? `${tag}-${randomUUID()}`;
+    if ((method === 'POST' || method === 'PATCH' || method === 'DELETE') && key !== null) headers['idempotency-key'] = key ?? `${tag}-${randomUUID()}`;
     const res = await fetch(`${baseUrl}${path}`, {
       method,
       headers,

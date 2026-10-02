@@ -96,3 +96,26 @@ export const grantPermissionSchema = z.object({
   reason: reasonSchema,
 });
 export type GrantPermissionInput = z.infer<typeof grantPermissionSchema>;
+
+// ── Şube Yönetimi (MANAGE_BRANCHES: SYSTEM_ADMIN, GENERAL_MANAGER) ──
+// code: the short unique branch code (e.g. AVC), stored upper-case.
+const branchCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9-]{2,20}$/, 'Branch code: 2–20 letters (A–Z), digits or dashes')
+  .transform((s) => s.toUpperCase());
+const branchNameSchema = z.string().trim().min(2).max(100);
+
+export const branchIdParamSchema = z.object({ branchId: z.string().uuid() });
+export type BranchIdParamInput = z.infer<typeof branchIdParamSchema>;
+
+export const createBranchSchema = z.object({ code: branchCodeSchema, name: branchNameSchema, reason: reasonSchema }).strict();
+export type CreateBranchInput = z.infer<typeof createBranchSchema>;
+
+export const updateBranchSchema = z
+  .object({ code: branchCodeSchema.optional(), name: branchNameSchema.optional(), reason: reasonSchema })
+  .strict()
+  .refine((v) => v.code !== undefined || v.name !== undefined, { message: 'Nothing to update: give code and/or name', path: ['name'] });
+export type UpdateBranchInput = z.infer<typeof updateBranchSchema>;
+
+// DELETE takes only the reason (adminReasonSchema).

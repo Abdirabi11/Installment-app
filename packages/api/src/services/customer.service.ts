@@ -9,6 +9,7 @@ import { ForbiddenError, NotFoundError } from '../security/errors.js';
 import { assertAssignableInBranch } from './assignee.util.js';
 import { writeAuditLog } from './audit.service.js';
 import { instantDayRange } from './localDate.util.js';
+import { lockBranchForReference } from './branch.service.js';
 
 // §13.1 — Scope is enforced in the repository/service layer, not the route,
 // and is not optional so it cannot be forgotten.
@@ -139,6 +140,9 @@ export const createCustomer = async (
   }
 
   const customer = await prisma.$transaction(async (tx) => {
+    // Customer.branchId has no foreign key: check the branch exists and hold
+    // it against a concurrent branch delete until this commits.
+    await lockBranchForReference(tx, branchId);
     const created = await tx.customer.create({
       data: {
         customerNo: input.customerNo,
@@ -208,6 +212,9 @@ export const updateCustomer = async (
       await assertAssignableInBranch(tx, constrained.assignedUserId, constrained.branchId);
     }
 
+    if (constrained.branchId !== existing.branchId) {
+      await lockBranchForReference(tx, constrained.branchId);
+    }
     const result = await tx.customer.update({
       where: { id },
       data: {

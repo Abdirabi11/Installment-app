@@ -1,5 +1,8 @@
 import type {
+  BranchIdParamInput,
+  CreateBranchInput,
   FinancialAuditQueryInput,
+  UpdateBranchInput,
   UpdateUserInput,
   AdminReasonInput,
   CreateUserInput,
@@ -20,7 +23,6 @@ import {
   getUser,
   grantPermission,
   listActiveSessions,
-  listBranches,
   listUsers,
   reactivateUser,
   resetTotp,
@@ -29,6 +31,7 @@ import {
   updateUser,
 } from '../services/admin.service.js';
 import { getSecurityAuditLog } from '../services/audit.service.js';
+import { createBranch, deleteBranch, listBranchesWithCounts, updateBranch } from '../services/branch.service.js';
 import { getFinancialAuditTrail, listFinancialAuditActors } from '../services/financialAudit.service.js';
 
 // Every route in admin.routes.ts runs rbacMiddleware (MANAGE_USERS or
@@ -69,10 +72,6 @@ export const listUsersHandler = async (req: Request, res: Response): Promise<voi
 export const getUserHandler = async (req: Request, res: Response): Promise<void> => {
   const { userId } = req.params as unknown as UserIdParamInput;
   res.status(200).json(await getUser(userId));
-};
-
-export const listBranchesHandler = async (_req: Request, res: Response): Promise<void> => {
-  res.status(200).json({ items: await listBranches() });
 };
 
 // The temporary password is in this response and nowhere else — not in the
@@ -122,6 +121,28 @@ export const resetTotpHandler = async (req: Request, res: Response): Promise<voi
   const { userId } = req.params as unknown as UserIdParamInput;
   const { reason } = req.body as AdminReasonInput;
   res.status(200).json(await resetTotp(auth, userId, reason, new Date(), getTraceContext(), requestMeta(req)));
+};
+
+export const listBranchesWithCountsHandler = async (_req: Request, res: Response): Promise<void> => {
+  res.status(200).json({ items: await listBranchesWithCounts() });
+};
+
+export const createBranchHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  res.status(201).json(await createBranch(auth, req.body as CreateBranchInput, getTraceContext(), requestMeta(req)));
+};
+
+export const updateBranchHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const { branchId } = req.params as unknown as BranchIdParamInput;
+  res.status(200).json(await updateBranch(auth, branchId, req.body as UpdateBranchInput, getTraceContext(), requestMeta(req)));
+};
+
+export const deleteBranchHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const { branchId } = req.params as unknown as BranchIdParamInput;
+  const { reason } = req.body as AdminReasonInput;
+  res.status(200).json(await deleteBranch(auth, branchId, reason, getTraceContext(), requestMeta(req)));
 };
 
 export const updateUserHandler = async (req: Request, res: Response): Promise<void> => {

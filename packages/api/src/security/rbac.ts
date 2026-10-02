@@ -104,6 +104,11 @@ export const OPERATIONS = {
   VIEW_FINANCIAL_AUDIT: {
     roles: [Role.SYSTEM_ADMIN, Role.GENERAL_MANAGER],
   },
+  // Şube Yönetimi: list, create, rename and delete (empty) branches. The
+  // owner runs the organisation; the administrator sets it up.
+  MANAGE_BRANCHES: {
+    roles: [Role.SYSTEM_ADMIN, Role.GENERAL_MANAGER],
+  },
   // The subset of user management an intruder holding a hijacked admin
   // session would reach for first: granting/revoking sensitive permissions
   // and resetting another user's 2FA. Same role, plus TOTP re-entry within

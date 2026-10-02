@@ -109,9 +109,6 @@ export const getUser = async (userId: string): Promise<AdminUserDto> => {
   return user;
 };
 
-export const listBranches = () =>
-  prisma.branch.findMany({ select: { id: true, code: true, name: true, isActive: true }, orderBy: { code: 'asc' } });
-
 // 24 random bytes, base64url: 192 bits. Returned exactly once, to the admin,
 // for handing to the new user out of band; only its Argon2id hash is stored.
 const generateTemporaryPassword = (): string => randomBytes(24).toString('base64url');

@@ -216,8 +216,9 @@ const email = (name: string): string => {
 
 // ── Only SYSTEM_ADMIN ──────────────────────────────────────────────────────
 
-// Remote logout (TERMINATE_SESSIONS) is shared with GENERAL_MANAGER.
-const SESSION_ROUTES: readonly string[] = ['list sessions', 'terminate all sessions', 'terminate one session'];
+// Shared with GENERAL_MANAGER: remote logout (TERMINATE_SESSIONS) and the
+// branch list (MANAGE_BRANCHES).
+const SESSION_ROUTES: readonly string[] = ['list sessions', 'terminate all sessions', 'terminate one session', 'list branches'];
 
 describe('only a SYSTEM_ADMIN can reach user management (GENERAL_MANAGER: remote logout only)', () => {
   const routes = (): Array<{ name: string; method: 'GET' | 'POST' | 'PATCH'; path: string; body?: unknown }> => [

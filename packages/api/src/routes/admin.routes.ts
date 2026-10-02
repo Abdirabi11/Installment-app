@@ -1,5 +1,8 @@
 import {
   adminReasonSchema,
+  branchIdParamSchema,
+  createBranchSchema,
+  updateBranchSchema,
   createUserSchema,
   grantPermissionSchema,
   listUsersQuerySchema,
@@ -20,7 +23,6 @@ import {
   listFinancialAuditActorsHandler,
   getUserHandler,
   grantPermissionHandler,
-  listBranchesHandler,
   listSessionsHandler,
   listUsersHandler,
   reactivateUserHandler,
@@ -29,6 +31,10 @@ import {
   terminateAllSessionsHandler,
   terminateSessionHandler,
   updateUserHandler,
+  createBranchHandler,
+  deleteBranchHandler,
+  listBranchesWithCountsHandler,
+  updateBranchHandler,
 } from '../handlers/admin.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
 import { idempotencyMiddleware, idempotent } from '../middlewares/idempotency.middleware.js';
@@ -57,7 +63,28 @@ const financialAudit = [authMiddleware, globalApiRateLimiter, rbacMiddleware('VI
 adminRouter.get('/admin/financial-audit', ...financialAudit, validate({ query: financialAuditQuerySchema }), getFinancialAuditHandler);
 adminRouter.get('/admin/financial-audit/actors', ...financialAudit, listFinancialAuditActorsHandler);
 
-adminRouter.get('/admin/branches', ...admin, listBranchesHandler);
+// Şube Yönetimi (MANAGE_BRANCHES: SYSTEM_ADMIN and GENERAL_MANAGER). Writes
+// carry Idempotency-Key and a reason; only an empty branch can be deleted.
+const branchRead = [authMiddleware, globalApiRateLimiter, rbacMiddleware('MANAGE_BRANCHES')];
+const branchWrite = [authMiddleware, globalApiRateLimiter, writeRateLimiter, rbacMiddleware('MANAGE_BRANCHES')];
+adminRouter.get('/admin/branches', ...branchRead, listBranchesWithCountsHandler);
+adminRouter.post('/admin/branches', ...branchWrite, idempotencyMiddleware, validate({ body: createBranchSchema }), createBranchHandler);
+adminRouter.patch(
+  '/admin/branches/:branchId',
+  ...branchWrite,
+  validate({ params: branchIdParamSchema }),
+  idempotencyMiddleware,
+  validate({ body: updateBranchSchema }),
+  updateBranchHandler,
+);
+adminRouter.delete(
+  '/admin/branches/:branchId',
+  ...branchWrite,
+  validate({ params: branchIdParamSchema }),
+  idempotencyMiddleware,
+  validate({ body: adminReasonSchema }),
+  deleteBranchHandler,
+);
 adminRouter.get('/admin/users', ...admin, validate({ query: listUsersQuerySchema }), listUsersHandler);
 // The response carries the one-time temporary password: cached encrypted.
 adminRouter.post('/admin/users', ...adminWrite, idempotent({ sensitiveResponse: true }), validate({ body: createUserSchema }), createUserHandler);
