@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { currencySchema } from '../money/index.js';
-import { paginationSchema } from './common.js';
+import { DATE_RANGE_ERROR, dateRangeIsOrdered, listFilterFields, paginationSchema } from './common.js';
 import { minorUnitsSchema } from './file.js';
 import { localDateSchema } from './plan.js';
 
@@ -36,9 +36,13 @@ export type PromiseStatusInput = z.infer<typeof promiseStatusSchema>;
 // Listing tier is the same as View file/statement (§13.2's viewing rows) —
 // a promise is customer/file-scoped data, not a follow-up action, so it
 // doesn't need ADD_INTERACTION.
-export const searchPromiseSchema = paginationSchema.extend({
-  customerId: z.string().uuid().optional(),
-  fileId: z.string().uuid().optional(),
-  status: promiseStatusSchema.optional(),
-});
+// dateFrom/dateTo: the promised payment date (promisedAt).
+export const searchPromiseSchema = paginationSchema
+  .extend({
+    customerId: z.string().uuid().optional(),
+    fileId: z.string().uuid().optional(),
+    status: promiseStatusSchema.optional(),
+    ...listFilterFields,
+  })
+  .refine(dateRangeIsOrdered, DATE_RANGE_ERROR);
 export type SearchPromiseInput = z.infer<typeof searchPromiseSchema>;

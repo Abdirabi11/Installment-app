@@ -9,7 +9,7 @@ import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { customerScopeFilter } from './customer.service.js';
 import { fileScopeFilter } from './file.service.js';
-import { localDateToJsDate } from './localDate.util.js';
+import { calendarDayRange, localDateToJsDate } from './localDate.util.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
 
 const persistAndEmitEvent = async (
@@ -128,8 +128,11 @@ export type PromiseSearchResult = { items: PromiseDto[]; total: number; page: nu
 export const searchPromises = async (auth: AuthContext, query: SearchPromiseInput): Promise<PromiseSearchResult> => {
   assertPromiseAccess(auth);
 
+  const promised = calendarDayRange(query);
   const where: Prisma.PaymentPromiseWhereInput = {
-    customer: customerScopeFilter(auth),
+    // The branch filter narrows inside the caller's customer scope (§13.1).
+    customer: { AND: [customerScopeFilter(auth), ...(query.branchId ? [{ branchId: query.branchId }] : [])] },
+    ...(promised ? { promisedAt: promised } : {}),
     ...(query.customerId ? { customerId: query.customerId } : {}),
     ...(query.fileId ? { fileId: query.fileId } : {}),
     ...(query.status ? { status: query.status } : {}),

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { currencySchema } from '../money/index.js';
-import { paginationSchema } from './common.js';
+import { DATE_RANGE_ERROR, dateRangeIsOrdered, listFilterFields, paginationSchema } from './common.js';
 
 export const receivableTypeSchema = z.enum(['TREATMENT', 'PRODUCT', 'SERVICE', 'CURRENT_ACCOUNT', 'CONTRACT', 'OTHER']);
 export type ReceivableTypeInput = z.infer<typeof receivableTypeSchema>;
@@ -41,13 +41,16 @@ export const createFileSchema = z.object({
   .refine((f) => (f.downPayment ?? 0n) < f.totalAmount, { message: 'downPayment must be less than totalAmount', path: ['downPayment'] });
 export type CreateFileInput = z.infer<typeof createFileSchema>;
 
-export const searchFileSchema = paginationSchema.extend({
-  q: z.string().min(1).max(255).optional(),
-  status: fileStatusSchema.optional(),
-  legalStatus: legalStatusSchema.optional(),
-  branchId: z.string().uuid().optional(),
-  customerId: z.string().uuid().optional(),
-});
+// dateFrom/dateTo: the day the file was opened (openedAt).
+export const searchFileSchema = paginationSchema
+  .extend({
+    q: z.string().min(1).max(255).optional(),
+    status: fileStatusSchema.optional(),
+    legalStatus: legalStatusSchema.optional(),
+    customerId: z.string().uuid().optional(),
+    ...listFilterFields,
+  })
+  .refine(dateRangeIsOrdered, DATE_RANGE_ERROR);
 export type SearchFileInput = z.infer<typeof searchFileSchema>;
 
 // POST /files/:id/cancel — a file opened by mistake. DRAFT: always (nothing

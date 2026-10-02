@@ -19,7 +19,7 @@ import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { writeAuditLog } from './audit.service.js';
 import { fileScopeFilter } from './file.service.js';
-import { istanbulDate, localDateToJsDate, toLocalDate } from './localDate.util.js';
+import { calendarDayRange, istanbulDate, localDateToJsDate, toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
 import { assertFileInScope } from './scopeGuard.js';
 import { generateReceiptNo } from './sequence.util.js';
@@ -501,8 +501,11 @@ export type CollectionSearchResult = { items: CollectionListItem[]; total: numbe
 export const searchCollections = async (auth: AuthContext, query: SearchCollectionInput): Promise<CollectionSearchResult> => {
   assertCollectionAccess(auth);
 
+  const paid = calendarDayRange(query);
   const where: Prisma.CollectionWhereInput = {
-    file: fileScopeFilter(auth),
+    // The branch filter narrows inside the caller's file scope (§13.1).
+    file: { AND: [fileScopeFilter(auth), ...(query.branchId ? [{ branchId: query.branchId }] : [])] },
+    ...(paid ? { paidAt: paid } : {}),
     ...(query.fileId ? { fileId: query.fileId } : {}),
     ...(query.customerId ? { customerId: query.customerId } : {}),
     ...(query.cancelled === true ? { cancelledAt: { not: null } } : {}),

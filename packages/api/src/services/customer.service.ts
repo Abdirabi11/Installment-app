@@ -8,6 +8,7 @@ import { computeBlindIndex, decrypt, encrypt } from '../security/encryption.js';
 import { ForbiddenError, NotFoundError } from '../security/errors.js';
 import { assertAssignableInBranch } from './assignee.util.js';
 import { writeAuditLog } from './audit.service.js';
+import { instantDayRange } from './localDate.util.js';
 
 // §13.1 — Scope is enforced in the repository/service layer, not the route,
 // and is not optional so it cannot be forgotten.
@@ -276,9 +277,13 @@ export const searchCustomers = async (auth: AuthContext, query: SearchCustomerIn
   assertCustomerAccess(auth);
   const scope = customerScopeFilter(auth);
 
-  const where: Prisma.CustomerWhereInput = {
-    ...scope,
+  const created = instantDayRange(query);
+  // Filters sit in an AND beside the scope, never spread over it: a
+  // branchId filter must narrow a branch manager's view, not replace their
+  // own-branch scope (§13.1).
+  const filters: Prisma.CustomerWhereInput = {
     ...(query.branchId ? { branchId: query.branchId } : {}),
+    ...(created ? { createdAt: created } : {}),
     ...(query.riskLevel ? { riskLevel: query.riskLevel } : {}),
     ...(query.nationalId ? { nationalIdIdx: computeBlindIndex(query.nationalId) } : {}),
     ...(query.passportNo ? { passportIdx: computeBlindIndex(query.passportNo) } : {}),
@@ -293,6 +298,7 @@ export const searchCustomers = async (auth: AuthContext, query: SearchCustomerIn
         }
       : {}),
   };
+  const where: Prisma.CustomerWhereInput = { AND: [scope, filters] };
 
   const [items, total] = await prisma.$transaction([
     prisma.customer.findMany({

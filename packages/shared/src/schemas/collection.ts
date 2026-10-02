@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { paginationSchema, queryBooleanSchema } from './common.js';
+import { DATE_RANGE_ERROR, dateRangeIsOrdered, listFilterFields, paginationSchema, queryBooleanSchema } from './common.js';
 import { minorUnitsSchema } from './file.js';
 import { localDateSchema, paymentMethodSchema } from './plan.js';
 
@@ -57,9 +57,13 @@ export type IdempotencyKeyHeaderInput = z.infer<typeof idempotencyKeyHeaderSchem
 // Viewing tier — same as View file/statement (§13.2). There was no way to
 // list collections at all before this; only posting/cancelling/correcting
 // one by id existed.
-export const searchCollectionSchema = paginationSchema.extend({
-  fileId: z.string().uuid().optional(),
-  customerId: z.string().uuid().optional(),
-  cancelled: queryBooleanSchema.optional(),
-});
+// dateFrom/dateTo: the payment date (paidAt).
+export const searchCollectionSchema = paginationSchema
+  .extend({
+    fileId: z.string().uuid().optional(),
+    customerId: z.string().uuid().optional(),
+    cancelled: queryBooleanSchema.optional(),
+    ...listFilterFields,
+  })
+  .refine(dateRangeIsOrdered, DATE_RANGE_ERROR);
 export type SearchCollectionInput = z.infer<typeof searchCollectionSchema>;

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { paginationSchema } from './common.js';
+import { DATE_RANGE_ERROR, dateRangeIsOrdered, listFilterFields, paginationSchema } from './common.js';
 
 export const customerTypeSchema = z.enum(['INDIVIDUAL', 'COMPANY']);
 export type CustomerTypeInput = z.infer<typeof customerTypeSchema>;
@@ -45,22 +45,26 @@ export type UpdateCustomerInput = z.infer<typeof updateCustomerSchema>;
 // GET /customers — name/phone/customer-no, branch, risk. Strict: an
 // identity number in a URL would land in access logs, browser history and
 // proxies (KVKK), so any other key is refused rather than ignored.
+// dateFrom/dateTo: the day the customer was registered (createdAt).
 export const searchCustomerQuerySchema = paginationSchema
   .extend({
     q: z.string().min(1).max(255).optional(),
-    branchId: z.string().uuid().optional(),
     riskLevel: riskLevelSchema.optional(),
+    ...listFilterFields,
   })
-  .strict();
+  .strict()
+  .refine(dateRangeIsOrdered, DATE_RANGE_ERROR);
 
 // POST /customers/search — the same, plus exact lookups by T.C. Kimlik No,
 // passport or tax number, which travel only in the request body.
-export const searchCustomerSchema = paginationSchema.extend({
-  q: z.string().min(1).max(255).optional(),
-  nationalId: nationalIdSchema.optional(),
-  passportNo: passportNoSchema.optional(),
-  taxNo: taxNoSchema.optional(),
-  branchId: z.string().uuid().optional(),
-  riskLevel: riskLevelSchema.optional(),
-});
+export const searchCustomerSchema = paginationSchema
+  .extend({
+    q: z.string().min(1).max(255).optional(),
+    nationalId: nationalIdSchema.optional(),
+    passportNo: passportNoSchema.optional(),
+    taxNo: taxNoSchema.optional(),
+    riskLevel: riskLevelSchema.optional(),
+    ...listFilterFields,
+  })
+  .refine(dateRangeIsOrdered, DATE_RANGE_ERROR);
 export type SearchCustomerInput = z.infer<typeof searchCustomerSchema>;

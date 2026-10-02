@@ -9,6 +9,7 @@ import { assertAssignableInBranch } from './assignee.util.js';
 import { writeAuditLog } from './audit.service.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
 import { generateFileNo } from './sequence.util.js';
+import { instantDayRange } from './localDate.util.js';
 
 // §13.1 — the exact scopeFilter shape given in the architecture, applied to
 // ReceivableFile instead of the example's generic ctx.
@@ -173,14 +174,19 @@ export const searchFiles = async (auth: AuthContext, query: SearchFileInput): Pr
   assertFileAccess(auth);
   const scope = fileScopeFilter(auth);
 
-  const where: Prisma.ReceivableFileWhereInput = {
-    ...scope,
+  const opened = instantDayRange(query);
+  // Filters sit in an AND beside the scope, never spread over it: a
+  // branchId filter must narrow a branch manager's view, not replace their
+  // own-branch scope (§13.1).
+  const filters: Prisma.ReceivableFileWhereInput = {
     ...(query.branchId ? { branchId: query.branchId } : {}),
+    ...(opened ? { openedAt: opened } : {}),
     ...(query.customerId ? { customerId: query.customerId } : {}),
     ...(query.status ? { status: query.status } : {}),
     ...(query.legalStatus ? { legalStatus: query.legalStatus } : {}),
     ...(query.q ? { fileNo: { contains: query.q, mode: Prisma.QueryMode.insensitive } } : {}),
   };
+  const where: Prisma.ReceivableFileWhereInput = { AND: [scope, filters] };
 
   const [items, total] = await prisma.$transaction([
     prisma.receivableFile.findMany({

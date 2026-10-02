@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { paginationSchema } from './common.js';
+import { isoDaySchema, paginationSchema } from './common.js';
 
 // The financial audit trail: the audit_logs actions that move money or debt.
 // Every one is written inside the business transaction it records (INV-8).
@@ -20,16 +20,8 @@ export const FINANCIAL_AUDIT_ACTIONS = [
 export const financialAuditActionSchema = z.enum(FINANCIAL_AUDIT_ACTIONS);
 export type FinancialAuditAction = z.infer<typeof financialAuditActionSchema>;
 
-// A calendar day ("2026-10-02"), read as that whole day in İstanbul — so
-// dateTo=2026-10-02 includes everything up to 23:59:59 that day.
-const isoDaySchema = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD')
-  .refine((s) => {
-    const d = new Date(`${s}T00:00:00Z`);
-    return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(s);
-  }, 'Invalid calendar date');
-
+// dateFrom/dateTo: whole İstanbul days — dateTo=2026-10-02 includes
+// everything up to 23:59:59 that day.
 export const financialAuditQuerySchema = paginationSchema
   .extend({
     action: financialAuditActionSchema.optional(),

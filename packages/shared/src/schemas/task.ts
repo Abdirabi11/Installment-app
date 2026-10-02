@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { paginationSchema } from './common.js';
+import { DATE_RANGE_ERROR, dateRangeIsOrdered, listFilterFields, paginationSchema } from './common.js';
 import { localDateSchema } from './plan.js';
 
 export const taskTypeSchema = z.enum(['OVERDUE_CALL', 'PROMISE_FOLLOWUP', 'DOCUMENT_REQUEST', 'LEGAL_PREP', 'OTHER']);
@@ -41,10 +41,14 @@ export const taskStatusSchema = z.enum(['OPEN', 'IN_PROGRESS', 'DONE', 'CANCELLE
 export type TaskStatusInput = z.infer<typeof taskStatusSchema>;
 
 // Viewing tier, not ADD_INTERACTION — same reasoning as searchPromiseSchema.
-export const searchTaskSchema = paginationSchema.extend({
-  status: taskStatusSchema.optional(),
-  fileId: z.string().uuid().optional(),
-  customerId: z.string().uuid().optional(),
-  ownerId: z.string().uuid().optional(),
-});
+// dateFrom/dateTo: the task's due date (dueDate).
+export const searchTaskSchema = paginationSchema
+  .extend({
+    status: taskStatusSchema.optional(),
+    fileId: z.string().uuid().optional(),
+    customerId: z.string().uuid().optional(),
+    ownerId: z.string().uuid().optional(),
+    ...listFilterFields,
+  })
+  .refine(dateRangeIsOrdered, DATE_RANGE_ERROR);
 export type SearchTaskInput = z.infer<typeof searchTaskSchema>;

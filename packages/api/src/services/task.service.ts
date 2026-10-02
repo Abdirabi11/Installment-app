@@ -5,7 +5,7 @@ import { prisma } from '../db.js';
 import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { fileScopeFilter } from './file.service.js';
-import { localDateToJsDate } from './localDate.util.js';
+import { calendarDayRange, localDateToJsDate } from './localDate.util.js';
 
 const assertTaskAccess = (auth: AuthContext): void => {
   if (auth.role === Role.SYSTEM_ADMIN) {
@@ -51,17 +51,23 @@ export type TaskSearchResult = { items: TaskDto[]; total: number; page: number; 
 export const searchTasks = async (auth: AuthContext, query: SearchTaskInput): Promise<TaskSearchResult> => {
   assertTaskAccess(auth);
 
+  // CollectionTask has no relations, so scope and the branch filter both
+  // resolve to the file ids they allow. The branch narrows inside the
+  // caller's scope (§13.1), never replaces it.
   const scope = fileScopeFilter(auth);
+  const fileFilter: Prisma.ReceivableFileWhereInput = { AND: [scope, ...(query.branchId ? [{ branchId: query.branchId }] : [])] };
   const scopedFileIds =
-    Object.keys(scope).length > 0
-      ? (await prisma.receivableFile.findMany({ where: scope, select: { id: true } })).map((f) => f.id)
+    Object.keys(scope).length > 0 || query.branchId
+      ? (await prisma.receivableFile.findMany({ where: fileFilter, select: { id: true } })).map((f) => f.id)
       : null;
 
+  const due = calendarDayRange(query);
   const where: Prisma.CollectionTaskWhereInput = {
     AND: [...(scopedFileIds ? [{ fileId: { in: scopedFileIds } }] : []), ...(query.fileId ? [{ fileId: query.fileId }] : [])],
     ...(query.status ? { status: query.status } : {}),
     ...(query.customerId ? { customerId: query.customerId } : {}),
     ...(query.ownerId ? { ownerId: query.ownerId } : {}),
+    ...(due ? { dueDate: due } : {}),
   };
 
   const [items, total] = await prisma.$transaction([

@@ -22,3 +22,27 @@ export const istanbulDayStart = (isoDay: string, plusDays = 0): Date => {
   const [y, m, d] = isoDay.split('-').map(Number) as [number, number, number];
   return new Date(Date.UTC(y, m - 1, d + plusDays) - ISTANBUL_OFFSET_MS);
 };
+
+type DayRange = { dateFrom?: string | undefined; dateTo?: string | undefined };
+
+// List filters on a timestamp column (createdAt, openedAt): whole İstanbul
+// days, [start(dateFrom), start(dateTo + 1)). undefined when no bound is set.
+export const instantDayRange = ({ dateFrom, dateTo }: DayRange): { gte?: Date; lt?: Date } | undefined => {
+  if (!dateFrom && !dateTo) return undefined;
+  return {
+    ...(dateFrom ? { gte: istanbulDayStart(dateFrom) } : {}),
+    ...(dateTo ? { lt: istanbulDayStart(dateTo, 1) } : {}),
+  };
+};
+
+// List filters on a @db.Date column (paidAt, dueDate, promisedAt): those
+// hold the calendar day at UTC midnight, so the bounds are the days
+// themselves, inclusive — no İstanbul offset, which would pull in the
+// previous day.
+export const calendarDayRange = ({ dateFrom, dateTo }: DayRange): { gte?: Date; lte?: Date } | undefined => {
+  if (!dateFrom && !dateTo) return undefined;
+  return {
+    ...(dateFrom ? { gte: new Date(`${dateFrom}T00:00:00.000Z`) } : {}),
+    ...(dateTo ? { lte: new Date(`${dateTo}T00:00:00.000Z`) } : {}),
+  };
+};
