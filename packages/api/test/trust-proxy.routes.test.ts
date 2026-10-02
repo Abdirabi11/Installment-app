@@ -15,7 +15,7 @@ const match = /^DATABASE_URL="?(.*?)"?$/m.exec(readFileSync(envPath, 'utf-8'));
 if (!match?.[1]) {
   throw new Error('trust-proxy.routes.test.ts requires a real DATABASE_URL in packages/api/.env to run against');
 }
-process.env['DATABASE_URL'] = match[1];
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
 process.env['TRUST_PROXY_HOPS'] = '1';
 
 const TAG = `PRX-${Date.now()}`;

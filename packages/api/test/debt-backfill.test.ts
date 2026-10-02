@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 const envPath = fileURLToPath(new URL('../.env', import.meta.url));
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(readFileSync(envPath, 'utf-8'));
 if (!match?.[1]) throw new Error('debt-backfill.test.ts requires DATABASE_URL in packages/api/.env');
-process.env['DATABASE_URL'] = match[1];
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
 
 const MIGRATION_SQL = readFileSync(
   fileURLToPath(new URL('../prisma/migrations/20260928170000_backfill_debt_ledger/migration.sql', import.meta.url)),

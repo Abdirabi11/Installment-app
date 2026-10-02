@@ -16,6 +16,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 // Live Postgres and Redis from packages/api/.env.
 const envText = readFileSync(fileURLToPath(new URL('../.env', import.meta.url)), 'utf-8');
 const envVar = (name: string): string => {
+  // TEST_<NAME> (e.g. TEST_DATABASE_URL) overrides .env, to run against separate test infrastructure.
+  const override = process.env[`TEST_${name}`];
+  if (override) return override;
   const m = new RegExp(`^${name}="?(.*?)"?$`, 'm').exec(envText);
   if (!m?.[1]) throw new Error(`webhooks.test.ts requires ${name} in packages/api/.env`);
   return m[1];

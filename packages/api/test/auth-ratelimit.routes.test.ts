@@ -15,7 +15,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 const envText = readFileSync(fileURLToPath(new URL('../.env', import.meta.url)), 'utf-8');
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(envText);
 if (!match?.[1]) throw new Error('auth-ratelimit.routes.test.ts requires DATABASE_URL in packages/api/.env');
-process.env['DATABASE_URL'] = match[1];
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
 
 const TAG = `ARL-${Date.now()}`;
 const PASSWORD = 'Correct-Horse-Battery-2026!';

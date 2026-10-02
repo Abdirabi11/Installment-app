@@ -13,7 +13,7 @@ import type { MessageSender, OutboundMessage, SendResult } from '../src/comms/ty
 // failures are recorded and retried; an open circuit fails fast.
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(readFileSync(fileURLToPath(new URL('../.env', import.meta.url)), 'utf-8'));
 if (!match?.[1]) throw new Error('notifications.test.ts requires DATABASE_URL in packages/api/.env');
-process.env['DATABASE_URL'] = match[1];
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
 
 const TAG = `NOTIF-${Date.now()}`;
 let prisma: PrismaClient;

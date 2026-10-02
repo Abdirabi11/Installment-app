@@ -5,6 +5,13 @@ const TEST_PRIVATE_KEY =
 const TEST_PUBLIC_KEY =
   '-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6urTNOpgA7dtzvbghxf0\nTi1Rb9nVUD8fPLTBPz1uzHb77113NlvHPbWPwEHtKvW7mTf//a8vWsGt5iTn49ux\nrad7uYDdw+JnittGqbCb2ilTpO6Ht6XvidShVxNmInZlP2WJhJ8P0ijmF+Q0pYkx\nPwnaIN7RkblJqc/3p/4S8hfr0jJ/glndoWPB2TlBtZhH/6JA07koVoaj+sA1um6S\nxZfFCQK4yB5s7jCrZe36Qu2khmUQ0zQidoVSRJYNKg02SB7v7HZFjtFF+l6qzAI/\ncLlw9Klj/E5DC7hX5PAe/qRo4vgQyFpmtNc96wPbpNXLSe3fX9XoDu2Grlew8p+h\n1QIDAQAB\n-----END PUBLIC KEY-----\n';
 
+// Integration suites read DATABASE_URL (and some REDIS_URL / S3_*) from
+// packages/api/.env — the dev database. To keep dev data clean, point them
+// at separate infrastructure instead: every TEST_<NAME> variable overrides
+// the .env value, e.g.
+//   TEST_DATABASE_URL=postgresql://…/alacak_takip_test TEST_REDIS_URL=redis://localhost:6379/1 \
+//   REDIS_URL=redis://localhost:6379/1 pnpm --filter @alacak-takip/api test
+// (create the database once and run `prisma migrate deploy` against it).
 process.env['NODE_ENV'] ??= 'test';
 process.env['DATABASE_URL'] ??= 'postgresql://test:test@localhost:5432/test';
 process.env['REDIS_URL'] ??= 'redis://localhost:6379';
