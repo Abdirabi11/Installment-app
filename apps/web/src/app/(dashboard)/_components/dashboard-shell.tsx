@@ -54,6 +54,14 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The session ended mid-visit (signed out elsewhere, refresh rejected):
+  // back to the login page instead of an endless loading screen.
+  useEffect(() => {
+    if (!checking && !user) {
+      router.replace('/login');
+    }
+  }, [checking, user, router]);
+
   // A temporary password must be replaced before anything else.
   useEffect(() => {
     if (!checking && user?.mustChangePassword) {

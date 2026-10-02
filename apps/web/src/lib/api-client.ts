@@ -35,8 +35,36 @@ const refreshAccessToken = async (): Promise<string> => {
   const response = await axios.post<AuthSuccessResponse>(`${API_BASE_URL}/auth/refresh`, undefined, {
     withCredentials: true,
   });
+  // The refresh cookie is per browser, not per tab: signing in as someone
+  // else in another tab replaces it. If this tab was signed in as a
+  // different user, start over as the account now signed in rather than
+  // mixing one user's screens and cache with another's token.
+  const previous = useAuthStore.getState().user;
+  if (previous && previous.id !== response.data.user.id) {
+    if (typeof window !== 'undefined') window.location.assign('/'); // reloads even when already on /
+    return new Promise<string>(() => {});
+  }
   useAuthStore.getState().setSession(response.data.user, response.data.accessToken);
   return response.data.accessToken;
+};
+
+// A full page load, not a client-side route change: it drops every piece of
+// in-memory state at once (React Query cache, auth store, socket, a
+// refresh in flight), so nothing of the previous session survives.
+const goToLogin = (): void => {
+  if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+    window.location.assign('/login');
+  }
+};
+
+// The session is over (the refresh was rejected): sign out locally and go
+// to the login page, silently. The request that discovered it is left
+// pending instead of rejected, so no screen renders an error such as
+// "Missing refresh token" in the moment before the page unloads.
+const endSessionSilently = (): Promise<never> => {
+  useAuthStore.getState().clearSession();
+  goToLogin();
+  return new Promise<never>(() => {});
 };
 
 // The access token lives in memory only (§6.1), so it is gone after any
@@ -100,8 +128,7 @@ apiClient.interceptors.response.use(
     // routes through TOTP or enrollment — so treat it like a dead session.
     const errorCode = (error.response?.data as { error?: { code?: string } } | undefined)?.error?.code;
     if (status === 403 && errorCode === 'MFA_REQUIRED') {
-      useAuthStore.getState().clearSession();
-      return Promise.reject(error);
+      return endSessionSilently();
     }
     // An account on a temporary password can do nothing but change it.
     if (status === 403 && errorCode === 'PASSWORD_CHANGE_REQUIRED') {
@@ -111,13 +138,15 @@ apiClient.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    if (!originalRequest || status !== 401 || originalRequest._retry || isRefreshCall) {
-      if (status === 401) {
-        // The refresh itself failed (or this request was already a retry) —
-        // there is no valid session left, so drop it. The UI is responsible
-        // for redirecting to /login when it observes user === null.
-        useAuthStore.getState().clearSession();
-      }
+    // A 401 means "your access token is no good" only for a request that
+    // carried one. The sign-in endpoints (login, 2FA at login, enrollment)
+    // are sent without it, and their 401 is the real answer — a wrong
+    // password or code — to show on the form, never a cue to refresh.
+    const hadAccessToken = originalRequest?.headers?.has('Authorization') ?? false;
+    // A retry that still gets 401 right after a successful refresh is that
+    // endpoint's own answer (a wrong step-up code, a wrong current password),
+    // not a dead session: show it and keep the user signed in.
+    if (!originalRequest || status !== 401 || !hadAccessToken || originalRequest._retry || isRefreshCall) {
       return Promise.reject(error);
     }
 
@@ -134,7 +163,7 @@ apiClient.interceptors.response.use(
       // 429 (rate limit), a 5xx or a dropped connection says nothing about
       // the session — signing the user out for it lost their work.
       if (isSessionRejected(refreshError)) {
-        useAuthStore.getState().clearSession();
+        return endSessionSilently();
       }
       return Promise.reject(refreshError);
     }

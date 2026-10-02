@@ -7,7 +7,7 @@ import { useForm } from 'react-hook-form';
 
 import { login } from '@/lib/auth-api';
 import { isEnrollmentRequired, isMfaRequired } from '@/lib/auth-types';
-import { getApiErrorMessage } from '@/lib/errors';
+import { describeApiError } from '@/lib/errors';
 import { useAuthStore } from '@/store/auth.store';
 
 type LoginFormProps = {
@@ -91,7 +91,7 @@ export function LoginForm({ onMfaRequired, onEnrollmentRequired, onLoginSuccess 
 
       {mutation.isError && (
         <p role="alert" className="text-sm text-red-600">
-          {getApiErrorMessage(mutation.error)}
+          {describeApiError(mutation.error, { UNAUTHORIZED: 'E-posta veya şifre hatalı.' })}
         </p>
       )}
 

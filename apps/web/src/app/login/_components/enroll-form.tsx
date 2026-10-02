@@ -8,7 +8,7 @@ import { useForm } from 'react-hook-form';
 
 import { loginEnrollStart, loginEnrollVerify } from '@/lib/auth-api';
 import type { EnrollmentCompleteResponse } from '@/lib/auth-types';
-import { getApiErrorMessage } from '@/lib/errors';
+import { describeApiError } from '@/lib/errors';
 import { useAuthStore } from '@/store/auth.store';
 
 type EnrollFormProps = {
@@ -78,7 +78,7 @@ export function EnrollForm({ enrollmentToken, onBack, onSuccess }: EnrollFormPro
         </p>
         {start.isError && (
           <p role="alert" className="text-sm text-red-600">
-            {getApiErrorMessage(start.error)}
+            {describeApiError(start.error, { UNAUTHORIZED: 'Kurulum süresi doldu. Lütfen yeniden giriş yapın.' })}
           </p>
         )}
         <button
@@ -138,7 +138,7 @@ export function EnrollForm({ enrollmentToken, onBack, onSuccess }: EnrollFormPro
 
       {verify.isError && (
         <p role="alert" className="text-sm text-red-600">
-          {getApiErrorMessage(verify.error)}
+          {describeApiError(verify.error, { UNAUTHORIZED: 'Kod hatalı veya kurulum süresi dolmuş. Yeniden deneyin.' })}
         </p>
       )}
 

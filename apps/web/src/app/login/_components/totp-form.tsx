@@ -6,7 +6,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 
 import { loginTotp } from '@/lib/auth-api';
-import { getApiErrorMessage } from '@/lib/errors';
+import { describeApiError } from '@/lib/errors';
 import { useAuthStore } from '@/store/auth.store';
 
 type TotpFormProps = {
@@ -69,7 +69,7 @@ export function TotpForm({ mfaToken, onBack, onSuccess }: TotpFormProps) {
 
       {mutation.isError && (
         <p role="alert" className="text-sm text-red-600">
-          {getApiErrorMessage(mutation.error)}
+          {describeApiError(mutation.error, { UNAUTHORIZED: 'Kod hatalı veya süresi dolmuş. Yeniden deneyin ya da tekrar giriş yapın.' })}
         </p>
       )}
 
