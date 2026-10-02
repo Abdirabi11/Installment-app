@@ -21,6 +21,10 @@ const MENU_ITEMS: MenuItem[] = [
   { label: 'Raporlar', href: '/reports' },
 ];
 
+// The financial audit trail is the one /admin screen the GENERAL_MANAGER
+// may open (VIEW_FINANCIAL_AUDIT); it sits at the end of their main menu.
+const GENERAL_MANAGER_ITEMS: MenuItem[] = [{ label: 'Finansal Denetim', href: '/admin/financial-audit' }];
+
 const ADMIN_ITEMS: MenuItem[] = [
   { label: 'Kullanıcılar', href: '/admin/users' },
   { label: 'Webhook Abonelikleri', href: '/admin/webhooks' },
@@ -40,11 +44,15 @@ type SidebarProps = {
 
 export function Sidebar({ role, open, onClose }: SidebarProps) {
   const pathname = usePathname();
-  const items = canViewMainMenu(role) ? MENU_ITEMS : [];
+  const items = canViewMainMenu(role) ? [...MENU_ITEMS, ...(role === 'GENERAL_MANAGER' ? GENERAL_MANAGER_ITEMS : [])] : [];
   const isAdmin = role === 'SYSTEM_ADMIN';
 
   // Admin sections have nested pages (/admin/users/<id>): prefix match.
-  const isActive = (href: string): boolean => pathname === href || (href.startsWith('/admin/') && pathname.startsWith(`${href}/`));
+  // "Güvenlik & Denetim" also covers its Finansal Denetim tab.
+  const isActive = (href: string): boolean =>
+    pathname === href ||
+    (href.startsWith('/admin/') && pathname.startsWith(`${href}/`)) ||
+    (href === '/admin/audit-logs' && pathname === '/admin/financial-audit');
   const linkClass = (href: string): string =>
     `rounded-md px-3 py-2 text-sm font-medium ${
       isActive(href) ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'

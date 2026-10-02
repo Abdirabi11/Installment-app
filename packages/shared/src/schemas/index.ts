@@ -10,6 +10,7 @@ export * from './plan.js';
 export * from './promise.js';
 export * from './report.js';
 export * from './security-audit.js';
+export * from './financial-audit.js';
 export * from './statement.js';
 export * from './task.js';
 export * from './webhook.js';

@@ -3,6 +3,7 @@ import {
   createUserSchema,
   grantPermissionSchema,
   listUsersQuerySchema,
+  financialAuditQuerySchema,
   securityAuditLogQuerySchema,
   userIdParamSchema,
   userPermissionParamSchema,
@@ -14,6 +15,8 @@ import {
   createUserHandler,
   deactivateUserHandler,
   getAuditLogsHandler,
+  getFinancialAuditHandler,
+  listFinancialAuditActorsHandler,
   getUserHandler,
   grantPermissionHandler,
   listBranchesHandler,
@@ -46,6 +49,11 @@ const sessionWrite = [authMiddleware, globalApiRateLimiter, writeRateLimiter, rb
 const adminSecurityWrite = [authMiddleware, globalApiRateLimiter, writeRateLimiter, rbacMiddleware('MANAGE_USER_SECURITY')];
 
 adminRouter.get('/admin/audit-logs', ...admin, validate({ query: securityAuditLogQuerySchema }), getAuditLogsHandler);
+
+// The financial trail (VIEW_FINANCIAL_AUDIT): SYSTEM_ADMIN and GENERAL_MANAGER.
+const financialAudit = [authMiddleware, globalApiRateLimiter, rbacMiddleware('VIEW_FINANCIAL_AUDIT')];
+adminRouter.get('/admin/financial-audit', ...financialAudit, validate({ query: financialAuditQuerySchema }), getFinancialAuditHandler);
+adminRouter.get('/admin/financial-audit/actors', ...financialAudit, listFinancialAuditActorsHandler);
 
 adminRouter.get('/admin/branches', ...admin, listBranchesHandler);
 adminRouter.get('/admin/users', ...admin, validate({ query: listUsersQuerySchema }), listUsersHandler);

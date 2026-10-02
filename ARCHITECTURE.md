@@ -963,12 +963,15 @@ Close file	✘	PERM	✘	PERM	✘
 Manage users / settings	✘	✘	✘	✘	✔
 Grant/revoke permission, reset another user's 2FA	✘	✘	✘	✘	2FA
 Remote logout (list / terminate a user's sessions)	✘	✘	✘	✔ (not a SYSTEM_ADMIN's)	✔
+View financial audit trail	✘	✘	✘	✔	✔ (customer names withheld)
 PERM+2FA = role eligible, explicit permission granted, and TOTP re-entry within 5 minutes. 2FA = role eligible and TOTP re-entry within 5 minutes (MANAGE_USER_SECURITY) — the actions a hijacked admin session would reach for first. An admin can never target their own account with them, and a permission can only be granted to a role the matrix lets use it. Every user-management action requires a stated reason, recorded in the audit row.
 
 14. Audit system
 Audit is written inside the business transaction (INV-8). If the transaction rolls back so does the audit row; if it commits the audit row is guaranteed present. No post-hoc logging, no middleware-only auditing, no fire-and-forget.
 
 Captured: timestamp, user, action key, entity type and id, old value, new value (JSON diff of changed fields only), IP, user agent, requestId, note.
+
+Financial audit screen (Güvenlik & Denetim › Finansal Denetim): GET /admin/financial-audit (auth → rate limit → RBAC VIEW_FINANCIAL_AUDIT → Zod), SYSTEM_ADMIN and GENERAL_MANAGER, read-only. It lists the actions that move money or debt (shared FINANCIAL_AUDIT_ACTIONS: file.create, file.cancel, plan.activate, collection.post / cancel / correct, refund.issue, advance.apply, ledger.debt_backfill), newest first, filtered by action, user and whole İstanbul calendar days. One raw-SQL pass (audit.repository) picks a page of audit rows, then resolves each to its file, customer and actor. The pure domain function presentFinancialAuditRow reads each action's newValue shape into an amount (bigint kuruş; the backfill's lira decimal is converted exactly), reason and details; a malformed historical row yields nulls instead of failing the page. SYSTEM_ADMIN sees the customer number but not the name (§13.2). GET /admin/financial-audit/actors lists the users who appear in the trail, for the user filter. The down payment taken at plan activation is recorded in the plan.activate row (downPayment, downPaymentCollectionId), not as a separate collection.post.
 
 Immutability enforced in the database, not by convention:
 

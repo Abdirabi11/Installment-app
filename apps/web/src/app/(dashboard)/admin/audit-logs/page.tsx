@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { Pagination } from '../../_components/pagination';
+import { AuditTabs } from '../_components/audit-tabs';
 import { adminUserKeys, listUsers } from '@/lib/admin-api';
 import { getAuditLogs } from '@/lib/audit-api';
 import { getApiErrorMessage } from '@/lib/errors';
@@ -75,7 +76,7 @@ export default function AuditLogsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="text-xl font-semibold text-slate-900">Güvenlik &amp; Denetim Kayıtları</h1>
+      <AuditTabs />
 
       <div className="flex flex-wrap items-end gap-4 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
         <label className="flex flex-col gap-1 text-sm">

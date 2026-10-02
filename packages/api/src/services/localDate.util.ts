@@ -15,3 +15,10 @@ const ISTANBUL_OFFSET_MS = 3 * 60 * 60 * 1000;
 export const istanbulDate = (instant: Date): LocalDate => toLocalDate(new Date(instant.getTime() + ISTANBUL_OFFSET_MS));
 
 export const localDateToJsDate = (d: LocalDate): Date => new Date(Date.UTC(d.year, d.month - 1, d.day));
+
+// The instant İstanbul's calendar day "YYYY-MM-DD" begins (00:00 UTC+3).
+// For filtering timestamps by the days a user picks: [start(d), start(d+1)).
+export const istanbulDayStart = (isoDay: string, plusDays = 0): Date => {
+  const [y, m, d] = isoDay.split('-').map(Number) as [number, number, number];
+  return new Date(Date.UTC(y, m - 1, d + plusDays) - ISTANBUL_OFFSET_MS);
+};

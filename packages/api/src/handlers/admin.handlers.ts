@@ -1,4 +1,5 @@
 import type {
+  FinancialAuditQueryInput,
   AdminReasonInput,
   CreateUserInput,
   GrantPermissionInput,
@@ -26,6 +27,7 @@ import {
   terminateSessions,
 } from '../services/admin.service.js';
 import { getSecurityAuditLog } from '../services/audit.service.js';
+import { getFinancialAuditTrail, listFinancialAuditActors } from '../services/financialAudit.service.js';
 
 // Every route in admin.routes.ts runs rbacMiddleware (MANAGE_USERS or
 // MANAGE_USER_SECURITY) before these handlers — SYSTEM_ADMIN only.
@@ -46,6 +48,15 @@ const requestMeta = (req: Request) => ({
 export const getAuditLogsHandler = async (req: Request, res: Response): Promise<void> => {
   const query = req.query as unknown as SecurityAuditLogQueryInput;
   res.status(200).json(await getSecurityAuditLog(query));
+};
+
+export const getFinancialAuditHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  res.status(200).json(await getFinancialAuditTrail(auth, req.query as unknown as FinancialAuditQueryInput));
+};
+
+export const listFinancialAuditActorsHandler = async (_req: Request, res: Response): Promise<void> => {
+  res.status(200).json({ items: await listFinancialAuditActors() });
 };
 
 export const listUsersHandler = async (req: Request, res: Response): Promise<void> => {

@@ -97,6 +97,13 @@ export const OPERATIONS = {
   TERMINATE_SESSIONS: {
     roles: [Role.SYSTEM_ADMIN, Role.GENERAL_MANAGER],
   },
+  // The financial audit trail (§14): who posted, cancelled, corrected or
+  // refunded what. Read-only. The owner needs it to supervise the money;
+  // the administrator to investigate. Customer names are withheld from
+  // SYSTEM_ADMIN in the service (§13.2: no access to customer data).
+  VIEW_FINANCIAL_AUDIT: {
+    roles: [Role.SYSTEM_ADMIN, Role.GENERAL_MANAGER],
+  },
   // The subset of user management an intruder holding a hijacked admin
   // session would reach for first: granting/revoking sensitive permissions
   // and resetting another user's 2FA. Same role, plus TOTP re-entry within
