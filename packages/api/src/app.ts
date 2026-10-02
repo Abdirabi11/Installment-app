@@ -5,7 +5,7 @@ import helmet from 'helmet';
 
 import { env } from './config/env.js';
 import { errorMiddleware } from './middlewares/error.middleware.js';
-import { globalApiRateLimiter } from './middlewares/rateLimit.middleware.js';
+import { unauthenticatedIpRateLimiter } from './middlewares/rateLimit.middleware.js';
 import { requestIdMiddleware } from './middlewares/requestId.middleware.js';
 import { responseTimeMiddleware } from './middlewares/responseTime.middleware.js';
 import { adminRouter } from './routes/admin.routes.js';
@@ -40,7 +40,9 @@ export const createApp = (): Express => {
   app.use(responseTimeMiddleware);
 
   app.use(healthRouter);
-  app.use(globalApiRateLimiter);
+  // Per-IP flood guard for traffic without a valid access token only;
+  // authenticated routes are limited per user after authMiddleware (§6.4).
+  app.use(unauthenticatedIpRateLimiter);
   app.use(authRouter);
   app.use(customerRouter);
   app.use(documentRouter);

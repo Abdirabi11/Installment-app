@@ -33,6 +33,7 @@ export type Res = { status: number; body: Json };
 export type Harness = {
   prisma: PrismaClient;
   tag: string;
+  baseUrl: string; // for raw requests whose body may not be JSON (e.g. a 429)
   branch: { id: string };
   customer: { id: string };
   agent: Actor;
@@ -184,6 +185,7 @@ export const setupHarness = async (tagPrefix: string): Promise<Harness> => {
   const harness: Harness = {
     prisma,
     tag,
+    baseUrl,
     branch,
     customer,
     agent,

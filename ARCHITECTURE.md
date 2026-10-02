@@ -223,14 +223,16 @@ File uploads: extension and magic-byte check, size cap, filename sanitisation, s
 Error middleware returns typed error codes and never leaks stack traces or SQL in production.
 6.4 Rate limiting and load management
 Scope	Limit
-Login / 2FA	5 per 15 min per IP + per account
-Token refresh / logout	60 per 15 min per IP, separate counter
+Login / 2FA	10 failed per 5 min per IP (successes not counted) + 5 per 15 min per account (+ 5 guesses per MFA challenge token)
+Token refresh / logout	30 failed per 5 min per IP (successes not counted), separate counter
 Password reset	3 per hour per account
-Global authenticated API	300 per minute per user
+Unauthenticated traffic (no valid access token)	300 per minute per IP, app-wide, ahead of every router
+Global authenticated API	300 per minute per user (never per IP)
 Write endpoints	60 per minute per user
 Report generation	10 per hour per user, queued
 Export (PDF/Excel)	Queued to BullMQ, max 2 concurrent per user
-Refresh has its own, higher limit because the access token lives only in memory: every full page load or new tab spends one refresh, so under the login limit a sixth reload in 15 minutes — or a branch office sharing one NAT IP — was refused and signed out. Refresh guesses no password; its token is 256-bit, rotated on every use, and reuse revokes the family, so the strict login limit buys nothing there. The web client also treats a 429 on refresh as "try again", never as a sign-out.
+Tiers are keyed so that a branch office (dozens of staff behind one shared public IP) cannot lock itself out. Authenticated requests are counted per user only: the app-wide IP guard steps aside for any request whose access token signature and expiry verify (authMiddleware still checks session, user and MFA afterwards), and every authenticated route mounts globalApiRateLimiter right after authMiddleware, keyed by userId. A forged or expired token does not verify, so it stays in the per-IP bucket. The IP limits on login and refresh count only failed responses, so staff signing in together or reloading pages never use them up, while password guessing from one IP still stops after ten misses and the per-account limit caps guessing of any single account from any number of IPs.
+Refresh has its own, looser failure ceiling because the access token lives only in memory: every full page load or new tab spends one refresh, and failed refreshes are routine (an expired cookie, a two-tab race). Refresh guesses no password; its token is 256-bit, rotated on every use, and reuse revokes the family, so the strict login limit buys nothing there. The web client also treats a 429 on refresh as "try again", never as a sign-out.
 Behind the reverse proxy: every IP limit, audit IP and the rotation grace window key off req.ip, so the API must see the client, not Caddy. TRUST_PROXY_HOPS (env) sets Express's trust proxy to the number of proxies in front — 0 locally, 1 in docker-compose (Caddy, which replaces any client-supplied X-Forwarded-For, so a forged header cannot pick its own IP). Setting it above the real number of hops would trust a header clients control.
 Backed by rate-limit-redis so limits hold across API instances. Heavy work (exports, large reports) is never done in the request cycle — the endpoint enqueues a job, returns 202 with a job id, and the client receives the result over Socket.IO or by polling.
 

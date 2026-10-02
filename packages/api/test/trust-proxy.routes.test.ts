@@ -90,14 +90,12 @@ describe('behind one trusted proxy (TRUST_PROXY_HOPS=1)', () => {
   });
 
   it('gives each client its own IP rate limit — one busy client does not lock out the office', async () => {
-    const cookie = await freshCookie();
-    let cookieNow = cookie;
+    // Only failed refreshes count (§6.4), so 192.0.2.10 spends its budget
+    // on a token that does not exist.
     let limited = false;
     for (let i = 0; i < 80 && !limited; i++) {
-      const res = await refreshVia('192.0.2.10', cookieNow);
+      const res = await refreshVia('192.0.2.10', 'refresh_token=not-a-real-token');
       if (res.status === 429) limited = true;
-      const next = res.headers.get('set-cookie')?.split(';')[0];
-      if (next && !next.endsWith('=')) cookieNow = next;
     }
     expect(limited).toBe(true); // 192.0.2.10 hit the refresh limit…
     expect((await refreshVia('192.0.2.11', await freshCookie())).status).toBe(200); // …192.0.2.11 did not
