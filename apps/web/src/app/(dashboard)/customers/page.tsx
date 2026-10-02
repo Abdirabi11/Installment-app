@@ -7,10 +7,12 @@ import { isAxiosError } from 'axios';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 
+import { DateRangeError, ListFilterFields } from '../_components/filters/list-filter-fields';
 import { Pagination } from '../_components/pagination';
 import { searchCustomers } from '@/lib/customer-api';
 import type { CustomerSearchParams } from '@/lib/customer-types';
 import { getApiErrorMessage } from '@/lib/errors';
+import { useListFilters } from '@/lib/list-filters';
 
 const RISK_LEVEL_LABELS: Record<RiskLevelInput, string> = {
   LOW: 'Düşük',
@@ -41,8 +43,10 @@ export default function CustomersPage() {
   const [riskLevel, setRiskLevel] = useState<RiskLevelInput | ''>('');
   const [page, setPage] = useState(1);
   const pageSize = 20;
+  const { filters, setFilters, rangeInvalid } = useListFilters(() => setPage(1));
 
   const params: CustomerSearchParams = {
+    ...filters,
     ...(submittedValue ? { [searchMode]: submittedValue } : {}),
     ...(riskLevel ? { riskLevel } : {}),
     page,
@@ -52,6 +56,7 @@ export default function CustomersPage() {
   const query = useQuery({
     queryKey: ['customers', params],
     queryFn: () => searchCustomers(params),
+    enabled: !rangeInvalid,
   });
 
   const isForbidden = isAxiosError(query.error) && query.error.response?.status === 403;
@@ -127,12 +132,15 @@ export default function CustomersPage() {
           </select>
         </label>
 
+        <ListFilterFields idPrefix="customers" filters={filters} onChange={setFilters} dateLabel="Kayıt tarihi" />
+
         <button type="submit" className="rounded-md bg-slate-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-slate-800">
           Ara
         </button>
       </form>
+      {rangeInvalid && <DateRangeError />}
 
-      {query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
+      {!rangeInvalid && query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
 
       {query.isError && isForbidden && (
         <p className="text-sm text-slate-500">Bu rol için müşteri verisine erişim bulunmuyor.</p>

@@ -7,9 +7,11 @@ import { isAxiosError } from 'axios';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 
+import { DateRangeError, ListFilterFields } from '../_components/filters/list-filter-fields';
 import { Pagination } from '../_components/pagination';
 import { searchFiles } from '@/lib/file-api';
 import { getApiErrorMessage } from '@/lib/errors';
+import { useListFilters } from '@/lib/list-filters';
 import { formatMinorUnits } from '@/lib/money-format';
 
 const TYPE_LABELS: Record<ReceivableTypeInput, string> = {
@@ -35,10 +37,12 @@ export default function FilesPage() {
   const [status, setStatus] = useState<FileStatusInput | ''>('');
   const [page, setPage] = useState(1);
   const pageSize = 20;
+  const { filters, setFilters, rangeInvalid } = useListFilters(() => setPage(1));
 
   const query = useQuery({
-    queryKey: ['files', { q: submittedQ, status, page, pageSize }],
-    queryFn: () => searchFiles({ ...(submittedQ ? { q: submittedQ } : {}), ...(status ? { status } : {}), page, pageSize }),
+    queryKey: ['files', { q: submittedQ, status, ...filters, page, pageSize }],
+    queryFn: () => searchFiles({ ...filters, ...(submittedQ ? { q: submittedQ } : {}), ...(status ? { status } : {}), page, pageSize }),
+    enabled: !rangeInvalid,
   });
 
   const isForbidden = isAxiosError(query.error) && query.error.response?.status === 403;
@@ -82,12 +86,14 @@ export default function FilesPage() {
             ))}
           </select>
         </label>
+        <ListFilterFields idPrefix="files" filters={filters} onChange={setFilters} dateLabel="Açılış tarihi" />
         <button type="submit" className="rounded-md bg-slate-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-slate-800">
           Ara
         </button>
       </form>
+      {rangeInvalid && <DateRangeError />}
 
-      {query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
+      {!rangeInvalid && query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
       {query.isError && isForbidden && <p className="text-sm text-slate-500">Bu rol için dosya verisine erişim bulunmuyor.</p>}
       {query.isError && !isForbidden && (
         <p role="alert" className="text-sm text-red-600">

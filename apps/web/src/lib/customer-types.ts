@@ -1,4 +1,5 @@
 import type { CustomerTypeInput, RiskLevelInput } from '@alacak-takip/shared';
+import type { ListFilterParams } from './list-filters';
 
 // Mirrors packages/api/src/services/customer.service.ts's CustomerListDto —
 // list/search results never carry decrypted PII, only hasNationalId/
@@ -46,7 +47,7 @@ export type CustomerSearchResult = {
 // SearchCustomerInput (packages/shared's inferred type applies page/
 // pageSize's Zod .default(), which is the server's *parsed output* shape,
 // not what a caller building the request actually has before defaults).
-export type CustomerSearchParams = {
+export type CustomerSearchParams = ListFilterParams & {
   q?: string;
   nationalId?: string;
   passportNo?: string;

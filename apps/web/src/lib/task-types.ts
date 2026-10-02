@@ -1,4 +1,5 @@
 import type { TaskPriorityInput, TaskStatusInput, TaskTypeInput } from '@alacak-takip/shared';
+import type { ListFilterParams } from './list-filters';
 
 // Mirrors packages/api/src/services/task.service.ts's TaskDto.
 export type Task = {
@@ -16,7 +17,7 @@ export type Task = {
 
 export type TaskSearchResult = { items: Task[]; total: number; page: number; pageSize: number };
 
-export type TaskSearchParams = {
+export type TaskSearchParams = ListFilterParams & {
   status?: TaskStatusInput;
   fileId?: string;
   customerId?: string;

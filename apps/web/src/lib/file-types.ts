@@ -1,4 +1,5 @@
 import type { FileStatusInput, LegalStatusInput, ReceivableTypeInput } from '@alacak-takip/shared';
+import type { ListFilterParams } from './list-filters';
 
 // Mirrors packages/api/src/services/file.service.ts's ReceivableFileDto —
 // totalAmount/downPayment are bigint minor units (kuruş) serialized as
@@ -27,7 +28,7 @@ export type FileSearchResult = {
   pageSize: number;
 };
 
-export type FileSearchParams = {
+export type FileSearchParams = ListFilterParams & {
   q?: string;
   status?: FileStatusInput;
   legalStatus?: LegalStatusInput;

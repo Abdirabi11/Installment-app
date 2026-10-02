@@ -1,4 +1,5 @@
 import type { LocalDateInput, PaymentMethodInput } from '@alacak-takip/shared';
+import type { ListFilterParams } from './list-filters';
 
 // allocationModeSchema/remainderDispositionSchema (packages/shared) with
 // their MANUAL split amounts and everything else already a plain
@@ -62,7 +63,7 @@ export type CollectionListItem = {
 
 export type CollectionSearchResult = { items: CollectionListItem[]; total: number; page: number; pageSize: number };
 
-export type CollectionSearchParams = {
+export type CollectionSearchParams = ListFilterParams & {
   fileId?: string;
   customerId?: string;
   cancelled?: boolean;

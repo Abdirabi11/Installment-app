@@ -6,9 +6,11 @@ import { isAxiosError } from 'axios';
 import Link from 'next/link';
 import { useState } from 'react';
 
+import { DateRangeError, ListFilterFields } from '../_components/filters/list-filter-fields';
 import { Pagination } from '../_components/pagination';
 import { searchCollections } from '@/lib/collection-api';
 import { getApiErrorMessage } from '@/lib/errors';
+import { useListFilters } from '@/lib/list-filters';
 import { formatMinorUnits } from '@/lib/money-format';
 
 const PAYMENT_METHOD_LABELS: Record<PaymentMethodInput, string> = {
@@ -27,12 +29,14 @@ export default function CollectionsPage() {
   const [cancelledFilter, setCancelledFilter] = useState<CancelledFilter>('');
   const [page, setPage] = useState(1);
   const pageSize = 20;
+  const { filters, setFilters, rangeInvalid } = useListFilters(() => setPage(1));
 
   const cancelled = cancelledFilter === 'active' ? false : cancelledFilter === 'cancelled' ? true : undefined;
 
   const query = useQuery({
-    queryKey: ['collections', { cancelled, page, pageSize }],
-    queryFn: () => searchCollections({ ...(cancelled !== undefined ? { cancelled } : {}), page, pageSize }),
+    queryKey: ['collections', { cancelled, ...filters, page, pageSize }],
+    queryFn: () => searchCollections({ ...filters, ...(cancelled !== undefined ? { cancelled } : {}), page, pageSize }),
+    enabled: !rangeInvalid,
   });
 
   const isForbidden = isAxiosError(query.error) && query.error.response?.status === 403;
@@ -41,7 +45,7 @@ export default function CollectionsPage() {
     <div className="flex flex-col gap-6">
       <h1 className="text-xl font-semibold text-slate-900">Tahsilatlar</h1>
 
-      <div className="flex items-end gap-4 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="flex flex-wrap items-end gap-4 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
         <label className="flex flex-col gap-1 text-sm">
           <span className="text-slate-600">Durum</span>
           <select
@@ -57,9 +61,11 @@ export default function CollectionsPage() {
             <option value="cancelled">İptal Edilmiş</option>
           </select>
         </label>
+        <ListFilterFields idPrefix="collections" filters={filters} onChange={setFilters} dateLabel="Ödeme tarihi" />
       </div>
+      {rangeInvalid && <DateRangeError />}
 
-      {query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
+      {!rangeInvalid && query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
       {query.isError && isForbidden && <p className="text-sm text-slate-500">Bu rol için tahsilat verisine erişim bulunmuyor.</p>}
       {query.isError && !isForbidden && (
         <p role="alert" className="text-sm text-red-600">

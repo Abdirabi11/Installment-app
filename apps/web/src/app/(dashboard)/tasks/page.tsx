@@ -10,8 +10,10 @@ import { Segmented } from '../_components/crm/segmented';
 import { TaskDialog } from '../_components/crm/task-dialog';
 import { TaskList } from '../_components/crm/task-list';
 import { PrimaryButton } from '../_components/crm/ui';
+import { DateRangeError, ListFilterFields } from '../_components/filters/list-filter-fields';
 
 import { describeApiError } from '@/lib/errors';
+import { useListFilters } from '@/lib/list-filters';
 import { searchTasks } from '@/lib/task-api';
 
 const FILTERS: ReadonlyArray<{ value: TaskStatusInput | 'ALL'; label: string }> = [
@@ -25,9 +27,11 @@ const FILTERS: ReadonlyArray<{ value: TaskStatusInput | 'ALL'; label: string }> 
 export default function TasksPage() {
   const [status, setStatus] = useState<TaskStatusInput | 'ALL'>('ALL');
   const [creating, setCreating] = useState(false);
+  const { filters, setFilters, rangeInvalid } = useListFilters();
   const query = useQuery({
-    queryKey: ['tasks', { status, page: 1, pageSize: 100 }],
-    queryFn: () => searchTasks({ ...(status !== 'ALL' ? { status } : {}), page: 1, pageSize: 100 }),
+    queryKey: ['tasks', { status, ...filters, page: 1, pageSize: 100 }],
+    queryFn: () => searchTasks({ ...filters, ...(status !== 'ALL' ? { status } : {}), page: 1, pageSize: 100 }),
+    enabled: !rangeInvalid,
   });
   const isForbidden = isAxiosError(query.error) && query.error.response?.status === 403;
 
@@ -43,7 +47,11 @@ export default function TasksPage() {
         </PrimaryButton>
       </div>
       <Segmented label="Görev durumu" value={status} options={FILTERS} onChange={setStatus} />
-      {query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
+      <div className="flex flex-wrap items-end gap-4 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+        <ListFilterFields idPrefix="tasks" filters={filters} onChange={setFilters} dateLabel="Son tarih" />
+      </div>
+      {rangeInvalid && <DateRangeError />}
+      {!rangeInvalid && query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
       {query.isError && isForbidden && <p className="text-sm text-slate-500">Bu rol için görev verisine erişim bulunmuyor.</p>}
       {query.isError && !isForbidden && (
         <p role="alert" className="text-sm text-red-600">
@@ -55,7 +63,7 @@ export default function TasksPage() {
       )}
       {query.isSuccess && query.data.items.length > 0 && <TaskList tasks={query.data.items} showCustomer />}
       {query.isSuccess && query.data.total > query.data.items.length && (
-        <p className="text-xs text-slate-500">İlk {query.data.items.length} görev gösteriliyor (toplam {query.data.total}). Durum filtresiyle daraltın.</p>
+        <p className="text-xs text-slate-500">İlk {query.data.items.length} görev gösteriliyor (toplam {query.data.total}). Durum, şube veya tarih filtresiyle daraltın.</p>
       )}
       {creating && <TaskDialog onClose={() => setCreating(false)} />}
     </div>

@@ -10,10 +10,12 @@ import { PromiseDialog } from '../_components/crm/promise-dialog';
 import { PromiseAutoStatusAlert, PromiseList } from '../_components/crm/promise-list';
 import { Segmented } from '../_components/crm/segmented';
 import { PrimaryButton } from '../_components/crm/ui';
+import { DateRangeError, ListFilterFields } from '../_components/filters/list-filter-fields';
 import { Pagination } from '../_components/pagination';
 import { PROMISE_FILTERS } from '../customers/_components/promises-tab';
 
 import { describeApiError } from '@/lib/errors';
+import { useListFilters } from '@/lib/list-filters';
 import { searchPromises } from '@/lib/promise-api';
 
 export default function PromisesPage() {
@@ -21,9 +23,11 @@ export default function PromisesPage() {
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
   const pageSize = 20;
+  const { filters, setFilters, rangeInvalid } = useListFilters(() => setPage(1));
   const query = useQuery({
-    queryKey: ['promises', { status, page, pageSize }],
-    queryFn: () => searchPromises({ ...(status !== 'ALL' ? { status } : {}), page, pageSize }),
+    queryKey: ['promises', { status, ...filters, page, pageSize }],
+    queryFn: () => searchPromises({ ...filters, ...(status !== 'ALL' ? { status } : {}), page, pageSize }),
+    enabled: !rangeInvalid,
   });
   const isForbidden = isAxiosError(query.error) && query.error.response?.status === 403;
 
@@ -40,7 +44,11 @@ export default function PromisesPage() {
       </div>
       <PromiseAutoStatusAlert />
       <Segmented label="Söz durumu" value={status} options={PROMISE_FILTERS} onChange={(v) => { setStatus(v); setPage(1); }} />
-      {query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
+      <div className="flex flex-wrap items-end gap-4 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+        <ListFilterFields idPrefix="promises" filters={filters} onChange={setFilters} dateLabel="Söz verilen tarih" />
+      </div>
+      {rangeInvalid && <DateRangeError />}
+      {!rangeInvalid && query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
       {query.isError && isForbidden && <p className="text-sm text-slate-500">Bu rol için ödeme sözü verisine erişim bulunmuyor.</p>}
       {query.isError && !isForbidden && (
         <p role="alert" className="text-sm text-red-600">
