@@ -57,9 +57,10 @@ export type IdempotencyKeyHeaderInput = z.infer<typeof idempotencyKeyHeaderSchem
 // Viewing tier — same as View file/statement (§13.2). There was no way to
 // list collections at all before this; only posting/cancelling/correcting
 // one by id existed.
-// dateFrom/dateTo: the payment date (paidAt).
+// dateFrom/dateTo: the payment date (paidAt). staffId: who posted it.
 export const searchCollectionSchema = paginationSchema
   .extend({
+    staffId: z.string().uuid().optional(),
     fileId: z.string().uuid().optional(),
     customerId: z.string().uuid().optional(),
     cancelled: queryBooleanSchema.optional(),

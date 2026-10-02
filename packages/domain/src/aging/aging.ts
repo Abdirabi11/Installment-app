@@ -1,4 +1,4 @@
-import type { LocalDate } from '../schedule/localDate.js';
+import { addDays, type LocalDate } from '../schedule/localDate.js';
 
 // §25.1 flags that the client spec itself gives two independent aging
 // configurations (dashboard vs. report) with different ranges. Rather than
@@ -41,4 +41,21 @@ export const overdueDays = (dueDate: LocalDate, today: LocalDate): number => {
   const dueEpoch = Date.UTC(dueDate.year, dueDate.month - 1, dueDate.day);
   const todayEpoch = Date.UTC(today.year, today.month - 1, today.day);
   return Math.round((todayEpoch - dueEpoch) / 86_400_000);
+};
+
+// The due dates whose installments fall in an aging bucket on `today`:
+// overdueDays(due, today) ∈ [minDays, maxDays] ⇔ due ∈ [today − maxDays,
+// today − minDays]. `from` is absent for an open-ended bucket (90+). Used to
+// list the files behind a dashboard aging segment; together with an overdue
+// installment status it selects exactly the installments bucketFor() would
+// put in that bucket. undefined for an unknown code.
+export const bucketDueDateRange = (
+  code: string,
+  today: LocalDate,
+  buckets: readonly AgingBucketConfig[] = DEFAULT_AGING_BUCKETS,
+): { from?: LocalDate; to: LocalDate } | undefined => {
+  const bucket = buckets.find((b) => b.code === code);
+  if (!bucket) return undefined;
+  const to = addDays(today, -bucket.minDays);
+  return bucket.maxDays === null ? { to } : { from: addDays(today, -bucket.maxDays), to };
 };

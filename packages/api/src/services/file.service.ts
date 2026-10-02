@@ -1,3 +1,4 @@
+import { bucketDueDateRange } from '@alacak-takip/domain';
 import type { CreateFileInput, SearchFileInput } from '@alacak-takip/shared';
 import { Prisma, Role, type ReceivableFile } from '@prisma/client';
 
@@ -9,7 +10,7 @@ import { assertAssignableInBranch } from './assignee.util.js';
 import { writeAuditLog } from './audit.service.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
 import { generateFileNo } from './sequence.util.js';
-import { instantDayRange } from './localDate.util.js';
+import { instantDayRange, localDateToJsDate, toLocalDate } from './localDate.util.js';
 
 // §13.1 — the exact scopeFilter shape given in the architecture, applied to
 // ReceivableFile instead of the example's generic ctx.
@@ -170,6 +171,33 @@ export const getFileById = async (auth: AuthContext, id: string): Promise<Receiv
 
 export type FileSearchResult = { items: ReceivableFileDto[]; total: number; page: number; pageSize: number };
 
+// An active plan holding an overdue (or partly paid and overdue)
+// installment, optionally due within a date range — the same definition
+// the executive summary uses for "Gecikmede" and its aging buckets.
+const hasOverdueInstallment = (dueDate?: Prisma.DateTimeFilter): Prisma.ReceivableFileWhereInput => ({
+  plans: {
+    some: {
+      status: 'ACTIVE',
+      installments: { some: { status: { in: ['OVERDUE', 'PARTIAL_OVERDUE'] }, ...(dueDate ? { dueDate } : {}) } },
+    },
+  },
+});
+
+// health / agingBucket: the dashboard's payment-health split, over active
+// files only. "Today" is the executive summary's (UTC calendar day), so a
+// chart segment and the list it opens count the same files.
+const healthFilters = (query: SearchFileInput, now: Date): Prisma.ReceivableFileWhereInput[] => {
+  if (query.agingBucket) {
+    const range = bucketDueDateRange(query.agingBucket, toLocalDate(now));
+    if (!range) return [{ id: { in: [] } }];
+    const dueDate: Prisma.DateTimeFilter = { lte: localDateToJsDate(range.to), ...(range.from ? { gte: localDateToJsDate(range.from) } : {}) };
+    return [{ status: 'ACTIVE' }, hasOverdueInstallment(dueDate)];
+  }
+  if (query.health === 'OVERDUE') return [{ status: 'ACTIVE' }, hasOverdueInstallment()];
+  if (query.health === 'ON_TIME') return [{ status: 'ACTIVE' }, { NOT: hasOverdueInstallment() }];
+  return [];
+};
+
 export const searchFiles = async (auth: AuthContext, query: SearchFileInput): Promise<FileSearchResult> => {
   assertFileAccess(auth);
   const scope = fileScopeFilter(auth);
@@ -185,8 +213,9 @@ export const searchFiles = async (auth: AuthContext, query: SearchFileInput): Pr
     ...(query.status ? { status: query.status } : {}),
     ...(query.legalStatus ? { legalStatus: query.legalStatus } : {}),
     ...(query.q ? { fileNo: { contains: query.q, mode: Prisma.QueryMode.insensitive } } : {}),
+    ...(query.staffId ? { assignedUserId: query.staffId } : {}),
   };
-  const where: Prisma.ReceivableFileWhereInput = { AND: [scope, filters] };
+  const where: Prisma.ReceivableFileWhereInput = { AND: [scope, filters, ...healthFilters(query, new Date())] };
 
   const [items, total] = await prisma.$transaction([
     prisma.receivableFile.findMany({

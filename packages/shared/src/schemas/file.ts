@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { currencySchema } from '../money/index.js';
 import { DATE_RANGE_ERROR, dateRangeIsOrdered, listFilterFields, paginationSchema } from './common.js';
+import { EXECUTIVE_OVERDUE_BUCKETS } from './executive.js';
 
 export const receivableTypeSchema = z.enum(['TREATMENT', 'PRODUCT', 'SERVICE', 'CURRENT_ACCOUNT', 'CONTRACT', 'OTHER']);
 export type ReceivableTypeInput = z.infer<typeof receivableTypeSchema>;
@@ -41,16 +42,32 @@ export const createFileSchema = z.object({
   .refine((f) => (f.downPayment ?? 0n) < f.totalAmount, { message: 'downPayment must be less than totalAmount', path: ['downPayment'] });
 export type CreateFileInput = z.infer<typeof createFileSchema>;
 
+// Payment health of an active file, as the dashboard draws it: OVERDUE =
+// at least one installment overdue (or partly paid and overdue) on its
+// active plan; ON_TIME = none. Derived from installments — not a file status.
+export const fileHealthSchema = z.enum(['ON_TIME', 'OVERDUE']);
+export type FileHealthInput = z.infer<typeof fileHealthSchema>;
+
 // dateFrom/dateTo: the day the file was opened (openedAt).
+// agingBucket: files with an overdue installment in that bucket (domain
+// DEFAULT_AGING_BUCKETS, as on the dashboard); implies health=OVERDUE.
+// staffId: the assigned agent.
 export const searchFileSchema = paginationSchema
   .extend({
     q: z.string().min(1).max(255).optional(),
     status: fileStatusSchema.optional(),
     legalStatus: legalStatusSchema.optional(),
     customerId: z.string().uuid().optional(),
+    health: fileHealthSchema.optional(),
+    agingBucket: z.enum(EXECUTIVE_OVERDUE_BUCKETS).optional(),
+    staffId: z.string().uuid().optional(),
     ...listFilterFields,
   })
-  .refine(dateRangeIsOrdered, DATE_RANGE_ERROR);
+  .refine(dateRangeIsOrdered, DATE_RANGE_ERROR)
+  .refine((q) => !(q.agingBucket && q.health === 'ON_TIME'), {
+    message: 'agingBucket selects overdue files; it cannot be combined with health=ON_TIME',
+    path: ['agingBucket'],
+  });
 export type SearchFileInput = z.infer<typeof searchFileSchema>;
 
 // POST /files/:id/cancel — a file opened by mistake. DRAFT: always (nothing

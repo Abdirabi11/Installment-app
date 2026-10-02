@@ -1,6 +1,8 @@
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import {
+  bucketDueDateRange,
   bucketFor,
   CURRENT_BUCKET,
   DEFAULT_AGING_BUCKETS,
@@ -8,6 +10,7 @@ import {
   UNCLASSIFIED_BUCKET,
   type AgingBucketConfig,
 } from '../src/aging/aging.js';
+import { addDays, compareLocalDate, type LocalDate } from '../src/schedule/localDate.js';
 
 describe('bucketFor', () => {
   it('returns CURRENT for zero and negative days (not overdue / due in the future)', () => {
@@ -102,5 +105,37 @@ describe('overdueDays', () => {
     const dueDate = { year: 2026, month: 5, day: 1 };
     const today = { year: 2026, month: 5, day: 9 }; // 8 days overdue
     expect(bucketFor(overdueDays(dueDate, today), DEFAULT_AGING_BUCKETS)).toBe('FOLLOW_UP');
+  });
+});
+
+describe('bucketDueDateRange', () => {
+  const today = { year: 2026, month: 10, day: 2 };
+
+  it('turns each bucket into the due dates it covers on a given day', () => {
+    expect(bucketDueDateRange('EARLY', today)).toEqual({ from: { year: 2026, month: 9, day: 25 }, to: { year: 2026, month: 10, day: 1 } });
+    expect(bucketDueDateRange('FOLLOW_UP', today)).toEqual({ from: { year: 2026, month: 9, day: 2 }, to: { year: 2026, month: 9, day: 24 } });
+    expect(bucketDueDateRange('LEGAL_CANDIDATE', today)).toEqual({ to: { year: 2026, month: 7, day: 3 } }); // open-ended: 91+ days
+    expect(bucketDueDateRange('NOPE', today)).toBeUndefined();
+  });
+
+  it('crosses month and leap-year boundaries', () => {
+    expect(bucketDueDateRange('EARLY', { year: 2028, month: 3, day: 3 })).toEqual({ from: { year: 2028, month: 2, day: 25 }, to: { year: 2028, month: 3, day: 2 } });
+  });
+
+  it('a due date is in the range exactly when bucketFor() puts it in that bucket', () => {
+    const inRange = (d: LocalDate, r: { from?: LocalDate; to: LocalDate }) =>
+      (r.from === undefined || compareLocalDate(d, r.from) >= 0) && compareLocalDate(d, r.to) <= 0;
+    fc.assert(
+      fc.property(fc.date({ min: new Date(Date.UTC(2020, 0, 1)), max: new Date(Date.UTC(2035, 11, 31)) }), fc.integer({ min: -30, max: 400 }), (when, lateBy) => {
+        const t = { year: when.getUTCFullYear(), month: when.getUTCMonth() + 1, day: when.getUTCDate() };
+        const due = addDays(t, -lateBy);
+        for (const b of DEFAULT_AGING_BUCKETS) {
+          const r = bucketDueDateRange(b.code, t);
+          if (!r) return false;
+          if (inRange(due, r) !== (lateBy > 0 && bucketFor(overdueDays(due, t), DEFAULT_AGING_BUCKETS) === b.code)) return false;
+        }
+        return true;
+      }),
+    );
   });
 });

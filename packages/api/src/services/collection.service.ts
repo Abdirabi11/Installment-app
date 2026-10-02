@@ -506,6 +506,7 @@ export const searchCollections = async (auth: AuthContext, query: SearchCollecti
     // The branch filter narrows inside the caller's file scope (§13.1).
     file: { AND: [fileScopeFilter(auth), ...(query.branchId ? [{ branchId: query.branchId }] : [])] },
     ...(paid ? { paidAt: paid } : {}),
+    ...(query.staffId ? { createdById: query.staffId } : {}),
     ...(query.fileId ? { fileId: query.fileId } : {}),
     ...(query.customerId ? { customerId: query.customerId } : {}),
     ...(query.cancelled === true ? { cancelledAt: { not: null } } : {}),
