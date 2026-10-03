@@ -16,6 +16,8 @@ let admin: Actor;
 let emptyBranch: { id: string };
 let cancelledOnlyBranch: { id: string };
 let cancelledFile: { id: string };
+// File B — still has open balance for the daily drill-down's delta test.
+let fileB: { fileId: string };
 
 const ymd = (d: { year: number; month: number; day: number }): string =>
   `${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
@@ -90,6 +92,8 @@ beforeAll(async () => {
       { dueDate: day(100), amount: '30000' },
     ],
   });
+
+  fileB = b;
 
   // A payment later cancelled (reversed): never counted as collected.
   const mistaken = await post(h, h.agent, b.fileId, { amount: '10000' });
@@ -211,5 +215,92 @@ describe('GET /dashboard/executive', () => {
     const res = await h.call(gm, 'GET', `/dashboard/executive?dateFrom=${ymd(day(0))}&dateTo=${ymd(day(-5))}`);
     expect(res.status).toBeGreaterThanOrEqual(400);
     expect(res.status).toBeLessThan(500);
+  });
+});
+
+type Daily = { month: string; asOf: string; total: string; days: { date: string; amount: string; count: number }[] };
+
+const clearExecutiveCache = async (): Promise<void> => {
+  const { redis } = await import('../src/redis.js');
+  const keys = await redis.keys('dashboard:v1:ALL:executive*');
+  if (keys.length > 0) await redis.del(...keys);
+};
+
+const daily = async (actor: Actor, month: string): Promise<Daily> => {
+  const res = await h.call(actor, 'GET', `/dashboard/executive/collections-daily?month=${month}`);
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res.body as unknown as Daily;
+};
+
+describe('GET /dashboard/executive/collections-daily', () => {
+  const thisMonth = ymd(day(0)).slice(0, 7);
+  const todayKey = ymd(day(0));
+  const amountOn = (d: Daily, date: string): bigint => big(d.days.find((x) => x.date === date)?.amount ?? '0');
+  const countOn = (d: Daily, date: string): number => d.days.find((x) => x.date === date)?.count ?? 0;
+
+  it('lists every day of the month, zero-filled, and the days add up to the total', async () => {
+    await clearExecutiveCache();
+    const d = await daily(gm, thisMonth);
+    const [y = 0, m = 0] = thisMonth.split('-').map(Number);
+    expect(d.month).toBe(thisMonth);
+    expect(d.asOf).toBe(todayKey);
+    expect(d.days).toHaveLength(new Date(Date.UTC(y, m, 0)).getUTCDate());
+    expect(d.days.map((x) => x.date)).toEqual(d.days.map((_, i) => `${thisMonth}-${String(i + 1).padStart(2, '0')}`));
+    expect(d.days.reduce((acc, x) => acc + big(x.amount), 0n)).toBe(big(d.total));
+    // This suite's own cash today: A's 300,00 + C's 100,00 (the 200,00 down
+    // payment too, when activation books it as a collection); B's cancelled
+    // 100,00 is not counted.
+    expect(amountOn(d, todayKey)).toBeGreaterThanOrEqual(40000n);
+  });
+
+  it('matches the month’s bar on the six-month chart exactly', async () => {
+    await clearExecutiveCache();
+    const [d, s] = await Promise.all([daily(gm, thisMonth), summary(gm)]);
+    expect(s.monthlyCollections.find((m) => m.month === thisMonth)?.amount).toBe(d.total);
+  });
+
+  it('a new payment lands on its paid day; cancelling it takes it back out', async () => {
+    await clearExecutiveCache();
+    const before = await daily(gm, thisMonth);
+
+    const paid = await post(h, h.agent, fileB.fileId, { amount: '12345' });
+    expect(paid.status, JSON.stringify(paid.body)).toBe(201);
+    await clearExecutiveCache();
+    const after = await daily(gm, thisMonth);
+    expect(amountOn(after, todayKey) - amountOn(before, todayKey)).toBe(12345n);
+    expect(countOn(after, todayKey) - countOn(before, todayKey)).toBe(1);
+    expect(big(after.total) - big(before.total)).toBe(12345n);
+    for (const x of after.days.filter((x) => x.date !== todayKey)) {
+      expect(x.amount, x.date).toBe(before.days.find((b) => b.date === x.date)?.amount);
+    }
+
+    const cancelled = await h.call(h.manager, 'POST', `/collections/${paid.body['id'] as string}/cancel`, { reason: 'drill-down test reversal' });
+    expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
+    await clearExecutiveCache();
+    const reverted = await daily(gm, thisMonth);
+    expect(reverted.total).toBe(before.total);
+    expect(countOn(reverted, todayKey)).toBe(countOn(before, todayKey));
+  });
+
+  it('a month with no collections is all zeros, February included', async () => {
+    const d = await daily(gm, '1999-02');
+    expect(d.days).toHaveLength(28);
+    expect(d.total).toBe('0');
+    expect(d.days.every((x) => x.amount === '0' && x.count === 0)).toBe(true);
+    expect((await daily(gm, '2000-02')).days).toHaveLength(29);
+  });
+
+  it('accounting may drill down; branch staff and SYSTEM_ADMIN are refused', async () => {
+    expect((await daily(h.accounting, thisMonth)).month).toBe(thisMonth);
+    for (const actor of [h.manager, h.agent, admin]) {
+      expect((await h.call(actor, 'GET', `/dashboard/executive/collections-daily?month=${thisMonth}`)).status).toBe(403);
+    }
+  });
+
+  it('rejects a missing or malformed month', async () => {
+    for (const q of ['', '?month=2026-13', '?month=2026-00', '?month=2026-5', '?month=2026-05-01', '?month=abc']) {
+      const res = await h.call(gm, 'GET', `/dashboard/executive/collections-daily${q}`);
+      expect(res.status, q).toBe(400);
+    }
   });
 });

@@ -1,14 +1,15 @@
 'use client';
 
-import type { ExecutiveBranchFigures, ExecutiveOverdueBucket, ExecutiveSummary as Summary } from '@alacak-takip/shared';
+import type { ExecutiveBranchFigures, ExecutiveDailyCollections, ExecutiveOverdueBucket, ExecutiveSummary as Summary } from '@alacak-takip/shared';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
 
 import { CLICKABLE, Card, Donut, ProgressBar, SegmentLegend, StackedBar, shareBps, tl, type Segment } from './visuals';
-import { collectionsHref, filesHref, monthRange } from '@/lib/drilldown';
+import { collectionsHref, filesHref } from '@/lib/drilldown';
 import { getApiErrorMessage } from '@/lib/errors';
-import { useExecutiveSummary } from '@/lib/executive-api';
+import { useExecutiveDailyCollections, useExecutiveSummary } from '@/lib/executive-api';
 import { formatBps, formatCount } from '@/lib/money-format';
 
 // The owner / general-manager view: the whole business at a glance —
@@ -104,8 +105,6 @@ function PortfolioHero({ s }: { s: Summary }) {
 function CashFlowCard({ s }: { s: Summary }) {
   const t = s.total;
   const period = `${SHORT_DATE.format(parseYmd(s.dateFrom))} – ${LONG_DATE.format(parseYmd(s.dateTo))}`;
-  const monthly = s.monthlyCollections;
-  const maxMonth = monthly.reduce((m, x) => (BigInt(x.amount) > m ? BigInt(x.amount) : m), 0n);
   const upcoming = [
     { key: '0-30', label: '0–30 gün içinde', amount: s.upcoming.due0To30 },
     { key: '31-60', label: '31–60 gün', amount: s.upcoming.due31To60 },
@@ -135,29 +134,7 @@ function CashFlowCard({ s }: { s: Summary }) {
         </p>
       </Link>
 
-      <h3 className="mt-6 text-sm font-medium text-slate-700">Son 6 ayın tahsilatı</h3>
-      <div className="mt-3 flex h-40 items-end gap-3" role="group" aria-label={`Aylık tahsilat: ${monthly.map((m) => `${MONTH_LONG.format(parseYmd(`${m.month}-01`))} ${tl(m.amount)}`).join(', ')}`}>
-        {monthly.map((m, i) => {
-          const bps = maxMonth > 0n ? (shareBps(m.amount, maxMonth) ?? 0) : 0;
-          const current = i === monthly.length - 1;
-          return (
-            <Link
-              key={m.month}
-              href={collectionsHref(monthRange(m.month))}
-              aria-label={`${MONTH_LONG.format(parseYmd(`${m.month}-01`))}: ${tl(m.amount)} — tahsilatları aç`}
-              className={`group flex h-full flex-1 flex-col items-center justify-end gap-1.5 rounded-lg ${CLICKABLE}`}
-            >
-              <span className={`text-[11px] font-medium tabular-nums ${current ? 'text-slate-900' : 'text-slate-400'}`}>{BigInt(m.amount) > 0n ? tl(m.amount).replace(' ₺', '') : ''}</span>
-              <div
-                title={`${MONTH_LONG.format(parseYmd(`${m.month}-01`))}: ${tl(m.amount)}`}
-                className={`w-full max-w-12 rounded-t-lg transition-[height] duration-700 ${current ? 'bg-emerald-500' : 'bg-slate-300 group-hover:bg-slate-400'}`}
-                style={{ height: `${Math.max(bps / 100, BigInt(m.amount) > 0n ? 2 : 0)}%` }}
-              />
-              <span className={`text-xs ${current ? 'font-semibold text-slate-900' : 'text-slate-500'}`}>{MONTH.format(parseYmd(`${m.month}-01`))}</span>
-            </Link>
-          );
-        })}
-      </div>
+      <CollectionsTrend monthly={s.monthlyCollections} />
 
       <h3 className="mt-6 text-sm font-medium text-slate-700">Beklenen tahsilat</h3>
       <ul className="mt-3 grid gap-2.5">
@@ -170,6 +147,171 @@ function CashFlowCard({ s }: { s: Summary }) {
         ))}
       </ul>
     </Card>
+  );
+}
+
+const maxOf = (amounts: readonly string[]): bigint => amounts.reduce((m, a) => (BigInt(a) > m ? BigInt(a) : m), 0n);
+// Bar height in % of the tallest bar; a non-zero amount always shows a sliver.
+const barHeight = (amount: string, max: bigint): string => {
+  const bps = max > 0n ? (shareBps(amount, max) ?? 0) : 0;
+  return `${Math.max(bps / 100, BigInt(amount) > 0n ? 2 : 0)}%`;
+};
+
+// The six-month trend with an in-place drill-down: a bar opens that month
+// day by day in the same spot; "Geri Dön" zooms back out.
+function CollectionsTrend({ monthly }: { monthly: Summary['monthlyCollections'] }) {
+  const [drilledMonth, setDrilledMonth] = useState<string | null>(null);
+  // Keyboard users land back on the bar they opened.
+  const bars = useRef(new Map<string, HTMLButtonElement>());
+  const returnTo = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (drilledMonth === null && returnTo.current !== null) {
+      bars.current.get(returnTo.current)?.focus();
+      returnTo.current = null;
+    }
+  }, [drilledMonth]);
+
+  if (drilledMonth !== null) {
+    return (
+      <DailyCollectionsChart
+        month={drilledMonth}
+        onBack={() => {
+          returnTo.current = drilledMonth;
+          setDrilledMonth(null);
+        }}
+      />
+    );
+  }
+
+  const maxMonth = maxOf(monthly.map((m) => m.amount));
+  return (
+    <div className="motion-safe:animate-fade-in">
+      <div className="mt-6 flex items-baseline justify-between gap-3">
+        <h3 className="text-sm font-medium text-slate-700">Son 6 ayın tahsilatı</h3>
+        <p className="text-xs text-slate-400">Günlük döküm için bir aya tıklayın</p>
+      </div>
+      <div className="mt-3 flex h-40 items-end gap-3" role="group" aria-label={`Aylık tahsilat: ${monthly.map((m) => `${MONTH_LONG.format(parseYmd(`${m.month}-01`))} ${tl(m.amount)}`).join(', ')}`}>
+        {monthly.map((m, i) => {
+          const current = i === monthly.length - 1;
+          return (
+            <button
+              key={m.month}
+              type="button"
+              ref={(el) => {
+                if (el) bars.current.set(m.month, el);
+                else bars.current.delete(m.month);
+              }}
+              onClick={() => setDrilledMonth(m.month)}
+              aria-label={`${MONTH_LONG.format(parseYmd(`${m.month}-01`))}: ${tl(m.amount)} — günlük dökümü göster`}
+              className={`group flex h-full flex-1 flex-col items-center justify-end gap-1.5 rounded-lg ${CLICKABLE}`}
+            >
+              <span className={`text-[11px] font-medium tabular-nums ${current ? 'text-slate-900' : 'text-slate-400'}`}>{BigInt(m.amount) > 0n ? tl(m.amount).replace(' ₺', '') : ''}</span>
+              <div
+                title={`${MONTH_LONG.format(parseYmd(`${m.month}-01`))}: ${tl(m.amount)}`}
+                className={`w-full max-w-12 rounded-t-lg transition-[height] duration-700 ${current ? 'bg-emerald-500' : 'bg-slate-300 group-hover:bg-slate-400'}`}
+                style={{ height: barHeight(m.amount, maxMonth) }}
+              />
+              <span className={`text-xs ${current ? 'font-semibold text-slate-900' : 'text-slate-500'}`}>{MONTH.format(parseYmd(`${m.month}-01`))}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// One month, day by day. Each day with cash opens the collections list for
+// that day — the records behind the bar.
+function DailyCollectionsChart({ month, onBack }: { month: string; onBack: () => void }) {
+  const query = useExecutiveDailyCollections(month);
+  const back = useRef<HTMLButtonElement>(null);
+  const monthName = MONTH_LONG.format(parseYmd(`${month}-01`));
+
+  useEffect(() => {
+    back.current?.focus();
+  }, []);
+
+  return (
+    <div className="motion-safe:animate-fade-in">
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+        <button
+          ref={back}
+          type="button"
+          onClick={onBack}
+          className={`inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-slate-700 ${CLICKABLE}`}
+        >
+          <span aria-hidden>←</span> Geri Dön
+        </button>
+        <div className="text-right">
+          <h3 className="text-sm font-medium text-slate-700">{monthName} — günlük tahsilat</h3>
+          {query.isSuccess ? <p className="text-lg font-semibold tabular-nums text-slate-900">{tl(query.data.total)}</p> : null}
+        </div>
+      </div>
+
+      {query.isPending ? (
+        <div aria-busy aria-label={`${monthName} günlük tahsilatı yükleniyor`} className="mt-3 h-40 animate-pulse rounded-xl bg-slate-100" />
+      ) : query.isError ? (
+        <p role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          {getApiErrorMessage(query.error, 'Günlük tahsilat yüklenemedi.')}
+        </p>
+      ) : (
+        <DailyBars data={query.data} />
+      )}
+    </div>
+  );
+}
+
+function DailyBars({ data }: { data: ExecutiveDailyCollections }) {
+  const max = maxOf(data.days.map((d) => d.amount));
+  const last = data.days.length;
+  return (
+    <>
+      <div
+        className="mt-3 flex h-40 items-end gap-px sm:gap-0.5"
+        role="group"
+        aria-label={`${MONTH_LONG.format(parseYmd(`${data.month}-01`))} günlük tahsilat: ${data.days
+          .filter((d) => BigInt(d.amount) > 0n)
+          .map((d) => `${SHORT_DATE.format(parseYmd(d.date))} ${tl(d.amount)}`)
+          .join(', ') || 'tahsilat yok'}`}
+      >
+        {data.days.map((d) => {
+          const future = d.date > data.asOf;
+          const today = d.date === data.asOf;
+          const hasCash = BigInt(d.amount) > 0n;
+          const tip = `${LONG_DATE.format(parseYmd(d.date))}: ${future ? 'henüz gelmedi' : `${tl(d.amount)} · ${formatCount(d.count)} tahsilat`}`;
+          const bar = (
+            <div
+              title={tip}
+              className={`w-full rounded-t-sm transition-[height] duration-500 ${today ? 'bg-emerald-500' : hasCash ? 'bg-sky-400 group-hover:bg-sky-500' : ''}`}
+              style={{ height: barHeight(d.amount, max) }}
+            />
+          );
+          const cell = `group flex h-full min-w-0 flex-1 flex-col items-center justify-end rounded-sm ${future ? 'bg-slate-50' : ''}`;
+          return hasCash ? (
+            <Link key={d.date} href={collectionsHref({ dateFrom: d.date, dateTo: d.date })} aria-label={`${tip} — tahsilatları aç`} className={`${cell} ${CLICKABLE}`}>
+              {bar}
+            </Link>
+          ) : (
+            <div key={d.date} aria-hidden className={cell}>
+              {bar}
+            </div>
+          );
+        })}
+      </div>
+      <div aria-hidden className="mt-1.5 flex gap-px text-[10px] tabular-nums text-slate-400 sm:gap-0.5">
+        {data.days.map((d) => {
+          const dayNo = Number(d.date.slice(8));
+          const labelled = dayNo === 1 || dayNo % 5 === 0 || dayNo === last;
+          return (
+            <span key={d.date} className={`min-w-0 flex-1 text-center ${d.date === data.asOf ? 'font-semibold text-slate-900' : ''}`}>
+              {labelled || d.date === data.asOf ? dayNo : ''}
+            </span>
+          );
+        })}
+      </div>
+      {BigInt(data.total) === 0n ? <p className="mt-3 text-sm text-slate-500">Bu ay tahsilat yok.</p> : null}
+    </>
   );
 }
 

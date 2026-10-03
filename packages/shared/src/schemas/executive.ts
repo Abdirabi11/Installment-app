@@ -57,3 +57,18 @@ export type ExecutiveSummary = {
   // Cash collected per calendar month, oldest first, current month last.
   monthlyCollections: { month: string; amount: string }[]; // month: YYYY-MM
 };
+
+// GET /dashboard/executive/collections-daily?month=YYYY-MM — the in-place
+// drill-down behind one bar of the six-month collections chart.
+export const executiveDailyCollectionsQuerySchema = z.object({
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'month must be YYYY-MM'),
+});
+export type ExecutiveDailyCollectionsQueryInput = z.infer<typeof executiveDailyCollectionsQuerySchema>;
+
+export type ExecutiveDailyCollections = {
+  month: string; // YYYY-MM, echoed
+  asOf: string; // YYYY-MM-DD — days after it have not happened yet
+  total: string; // kuruş, TRY; = sum of days[].amount
+  // Every calendar day of the month, first to last, zero-filled.
+  days: { date: string; amount: string; count: number }[];
+};

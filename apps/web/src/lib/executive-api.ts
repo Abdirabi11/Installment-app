@@ -1,4 +1,4 @@
-import type { ExecutiveSummary } from '@alacak-takip/shared';
+import type { ExecutiveDailyCollections, ExecutiveSummary } from '@alacak-takip/shared';
 import { useQuery } from '@tanstack/react-query';
 
 import { apiClient } from './api-client';
@@ -19,4 +19,15 @@ export const useExecutiveSummary = (window: Window, enabled: boolean) =>
       return (await apiClient.get<ExecutiveSummary>('/dashboard/executive', { params })).data;
     },
     enabled,
+  });
+
+// GET /dashboard/executive/collections-daily — one month of the six-month
+// collections chart, day by day. Fetched only once a bar is drilled into
+// (month !== null); same ['dashboard'] key family so it refreshes with it.
+export const useExecutiveDailyCollections = (month: string | null) =>
+  useQuery({
+    queryKey: ['dashboard', 'executive', 'daily', month],
+    queryFn: async () =>
+      (await apiClient.get<ExecutiveDailyCollections>('/dashboard/executive/collections-daily', { params: { month } })).data,
+    enabled: month !== null,
   });

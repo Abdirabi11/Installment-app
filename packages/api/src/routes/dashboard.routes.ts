@@ -1,7 +1,7 @@
-import { dashboardFilterSchema, executiveSummaryQuerySchema } from '@alacak-takip/shared';
+import { dashboardFilterSchema, executiveDailyCollectionsQuerySchema, executiveSummaryQuerySchema } from '@alacak-takip/shared';
 import { Router, type Router as RouterType } from 'express';
 
-import { getDashboardHandler, getExecutiveSummaryHandler } from '../handlers/dashboard.handlers.js';
+import { getDashboardHandler, getExecutiveDailyCollectionsHandler, getExecutiveSummaryHandler } from '../handlers/dashboard.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
 import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
 import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
@@ -27,4 +27,14 @@ dashboardRouter.get(
   rbacMiddleware('VIEW_DASHBOARD'),
   validate({ query: executiveSummaryQuerySchema }),
   getExecutiveSummaryHandler,
+);
+
+// Day-by-day drill-down of one month of the collections trend; same roles.
+dashboardRouter.get(
+  '/dashboard/executive/collections-daily',
+  authMiddleware,
+  globalApiRateLimiter,
+  rbacMiddleware('VIEW_DASHBOARD'),
+  validate({ query: executiveDailyCollectionsQuerySchema }),
+  getExecutiveDailyCollectionsHandler,
 );

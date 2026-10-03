@@ -840,3 +840,24 @@ export const getMonthlyCollections = async (fromDate: string, asOf: string): Pro
     .parse(rows)
     .map((r) => ({ month: r.month, amount: decimalToMinorUnits(r.amount) }));
 };
+
+const dailyCollectionRowSchema = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), amount: decimalLikeSchema, count: countSchema });
+
+// Cash collected per day in [fromDate, toDate], non-cancelled only; days
+// with no collections are absent (the service zero-fills). "paidAt" is a
+// @db.Date holding the İstanbul calendar day the cash came in, so it is
+// grouped as-is — shifting it by the +03:00 offset would move each
+// collection to the wrong day.
+export const getDailyCollections = async (fromDate: string, toDate: string): Promise<{ date: string; amount: bigint; count: number }[]> => {
+  const rows = await prisma.$queryRaw`
+    SELECT to_char(c."paidAt", 'YYYY-MM-DD') AS date, SUM(c.amount) AS amount, COUNT(*) AS count
+    FROM "Collection" c
+    WHERE c."cancelledAt" IS NULL AND c."paidAt" BETWEEN ${fromDate}::date AND ${toDate}::date
+    GROUP BY 1
+    ORDER BY 1
+  `;
+  return z
+    .array(dailyCollectionRowSchema)
+    .parse(rows)
+    .map((r) => ({ date: r.date, amount: decimalToMinorUnits(r.amount), count: Number(r.count) }));
+};
