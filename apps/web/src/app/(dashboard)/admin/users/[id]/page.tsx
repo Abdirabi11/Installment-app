@@ -1,10 +1,10 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 
+import { BackButton } from '../../../_components/back-button';
 import { useStepUp } from '../../../_components/step-up-dialog';
 import { AdminOnly } from '../../_components/admin-only';
 import { ADMIN_ERROR_MESSAGES, ROLE_LABELS, formatDateTime } from '../../_components/labels';
@@ -59,9 +59,12 @@ function UserDetail() {
   if (user.isPending) return <p className="text-sm text-slate-500">Yükleniyor…</p>;
   if (user.isError) {
     return (
-      <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
-        {describeApiError(user.error, { NOT_FOUND: 'Kullanıcı bulunamadı.' }, 'Kullanıcı yüklenemedi.')}
-      </p>
+      <div className="flex flex-col gap-4">
+        <BackButton fallbackHref="/admin/users" />
+        <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+          {describeApiError(user.error, { NOT_FOUND: 'Kullanıcı bulunamadı.' }, 'Kullanıcı yüklenemedi.')}
+        </p>
+      </div>
     );
   }
 
@@ -72,9 +75,7 @@ function UserDetail() {
 
   return (
     <div className="flex flex-col gap-6">
-      <Link href="/admin/users" className="text-sm text-slate-500 hover:text-slate-900">
-        ← Kullanıcılar
-      </Link>
+      <BackButton fallbackHref="/admin/users" />
 
       <section className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-4">

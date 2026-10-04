@@ -6,6 +6,7 @@ import { isAxiosError } from 'axios';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 
+import { BackButton } from '../../_components/back-button';
 import { ApplyAdvanceButton } from './_components/apply-advance-button';
 import { CancelFileButton } from './_components/cancel-file-button';
 import { InstallmentPlanTable } from './_components/installment-plan-table';
@@ -79,9 +80,12 @@ export default function FileDetailPage() {
   }
   if (fileQuery.isError) {
     return (
-      <p role="alert" className="text-sm text-red-600">
-        {getApiErrorMessage(fileQuery.error, 'Dosya yüklenemedi.')}
-      </p>
+      <div className="flex flex-col gap-4">
+        <BackButton fallbackHref="/files" />
+        <p role="alert" className="text-sm text-red-600">
+          {getApiErrorMessage(fileQuery.error, 'Dosya yüklenemedi.')}
+        </p>
+      </div>
     );
   }
 
@@ -99,6 +103,7 @@ export default function FileDetailPage() {
   return (
     <div className="flex flex-col gap-6">
       {dialog}
+      <BackButton fallbackHref="/files" />
 
       <div className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-4">

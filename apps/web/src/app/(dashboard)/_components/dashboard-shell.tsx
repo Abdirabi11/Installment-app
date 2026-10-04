@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { restoreSession } from '@/lib/api-client';
 import { useAuthStore } from '@/store/auth.store';
 
+import { useTrackInAppNavigation } from './back-button';
 import { Header } from './header';
 import { Sidebar } from './sidebar';
 
@@ -30,6 +31,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const user = useAuthStore((s) => s.user);
   const [checking, setChecking] = useState(() => !useAuthStore.getState().accessToken);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  useTrackInAppNavigation();
 
   useEffect(() => {
     if (useAuthStore.getState().accessToken) {

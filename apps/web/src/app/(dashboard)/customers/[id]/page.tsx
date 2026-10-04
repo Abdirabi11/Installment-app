@@ -6,6 +6,7 @@ import { isAxiosError } from 'axios';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 
+import { BackButton } from '../../_components/back-button';
 import { Tabs } from '../../_components/tabs';
 import { AdvancesTab } from '../_components/advances-tab';
 import { DocumentsTab } from '../_components/documents-tab';
@@ -62,13 +63,16 @@ export default function CustomerDetailPage() {
 
   if (query.isError) {
     return (
-      <p role="alert" className="text-sm text-red-600">
-        {isForbidden
-          ? 'Bu rol için müşteri verisine erişim bulunmuyor.'
-          : isNotFound
-            ? 'Müşteri bulunamadı.'
-            : getApiErrorMessage(query.error, 'Müşteri yüklenemedi.')}
-      </p>
+      <div className="flex flex-col gap-4">
+        <BackButton fallbackHref="/customers" />
+        <p role="alert" className="text-sm text-red-600">
+          {isForbidden
+            ? 'Bu rol için müşteri verisine erişim bulunmuyor.'
+            : isNotFound
+              ? 'Müşteri bulunamadı.'
+              : getApiErrorMessage(query.error, 'Müşteri yüklenemedi.')}
+        </p>
+      </div>
     );
   }
 
@@ -77,6 +81,7 @@ export default function CustomerDetailPage() {
 
   return (
     <div className="flex flex-col gap-6">
+      <BackButton fallbackHref="/customers" />
       <div className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
