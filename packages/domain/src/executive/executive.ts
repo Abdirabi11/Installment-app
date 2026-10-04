@@ -92,3 +92,33 @@ export const trailingMonths = (asOf: LocalDate, count: number): YearMonth[] => {
 };
 
 export const yearMonthKey = ({ year, month }: YearMonth): string => `${year}-${String(month).padStart(2, '0')}`;
+
+export type PersonnelFigures = {
+  readonly staffId: string;
+  readonly name: string;
+  readonly collectedInPeriod: bigint;
+  readonly activeFiles: number;
+  readonly overdueFiles: number;
+};
+
+export type RankedPersonnel<T extends PersonnelFigures> = T & { overdueRateBps: number | null; rank: number };
+
+// The dashboard leaderboard: most cash collected first, then the smaller
+// overdue rate (overdue / active files; null — no files — ranks last),
+// then name (Turkish collation), then id — a total order.
+export const rankPersonnel = <T extends PersonnelFigures>(rows: readonly T[]): RankedPersonnel<T>[] =>
+  rows
+    .map((row) => {
+      if (!Number.isInteger(row.activeFiles) || !Number.isInteger(row.overdueFiles) || row.overdueFiles > row.activeFiles) {
+        throw new RangeError(`rankPersonnel: overdueFiles ${row.overdueFiles} must be a whole number within activeFiles ${row.activeFiles}`);
+      }
+      return { ...row, overdueRateBps: ratioBps(BigInt(row.overdueFiles), BigInt(row.activeFiles)) };
+    })
+    .sort(
+      (a, b) =>
+        (a.collectedInPeriod > b.collectedInPeriod ? -1 : a.collectedInPeriod < b.collectedInPeriod ? 1 : 0) ||
+        compareNullable(a.overdueRateBps, b.overdueRateBps, 'asc') ||
+        a.name.localeCompare(b.name, 'tr') ||
+        (a.staffId < b.staffId ? -1 : a.staffId > b.staffId ? 1 : 0),
+    )
+    .map((row, index) => ({ ...row, rank: index + 1 }));

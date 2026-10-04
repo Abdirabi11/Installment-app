@@ -708,8 +708,17 @@ export type ExecutiveRow = {
   paidOfDueInPeriod: bigint;
 };
 
+// The executive queries' branch scope. undefined = every branch (GM /
+// ACCOUNTING); a branch manager's own branchId otherwise. The service
+// decides it from the caller's role — never from the request. Each query
+// applies it at every level that touches branch data (files, branches,
+// users), so a missed join cannot widen what a scoped caller sees.
+export type ExecutiveScope = { branchId?: string | undefined };
+
+const fileScopeSql = (scope: ExecutiveScope) => (scope.branchId ? Prisma.sql`AND f."branchId" = ${scope.branchId}::uuid` : Prisma.empty);
+
 // Dates are YYYY-MM-DD calendar dates; asOf is "today", injected.
-export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf: string): Promise<ExecutiveRow[]> => {
+export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf: string, scope: ExecutiveScope = {}): Promise<ExecutiveRow[]> => {
   const rows = await prisma.$queryRaw`
     WITH inst AS (
       SELECT
@@ -761,6 +770,7 @@ export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf
       FROM "ReceivableFile" f
       LEFT JOIN per_file_inst pfi ON pfi."fileId" = f.id
       LEFT JOIN per_file_coll pfc ON pfc."fileId" = f.id
+      WHERE TRUE ${fileScopeSql(scope)}
     )
     SELECT
       b.id AS "branchId",
@@ -784,6 +794,8 @@ export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf
       COALESCE(SUM(pf."paidOfDueInPeriod") FILTER (WHERE pf."isLive"), 0) AS "paidOfDueInPeriod"
     FROM "Branch" b
     LEFT JOIN per_file pf ON pf."branchId" = b.id
+    -- scoped: only that branch's row, and the total row sums only it
+    WHERE TRUE ${scope.branchId ? Prisma.sql`AND b.id = ${scope.branchId}::uuid` : Prisma.empty}
     GROUP BY GROUPING SETS ((b.id, b.name), ())
     -- a branch with no real file (active, completed or written off; drafts and
     -- cancelled files never happened) has nothing to compare, so it gets no
@@ -840,18 +852,21 @@ export type MonthlyTrendRow = { month: string; amount: bigint; dueInMonth: bigin
 // separate row sources stacked with UNION ALL before grouping; joining
 // collections to installments would multiply one by the other. Months with
 // nothing in them are absent (the service zero-fills).
-export const getMonthlyTrend = async (fromDate: string, asOf: string): Promise<MonthlyTrendRow[]> => {
+export const getMonthlyTrend = async (fromDate: string, asOf: string, scope: ExecutiveScope = {}): Promise<MonthlyTrendRow[]> => {
   const rows = await prisma.$queryRaw`
     WITH facts AS (
       SELECT date_trunc('month', c."paidAt") AS m, c.amount AS amount, 0::numeric AS due, 0::numeric AS paid
       FROM "Collection" c
+      JOIN "ReceivableFile" f ON f.id = c."fileId"
       WHERE c."cancelledAt" IS NULL AND c."paidAt" BETWEEN ${fromDate}::date AND ${asOf}::date
+        ${fileScopeSql(scope)}
       UNION ALL
       SELECT date_trunc('month', i."dueDate"), 0::numeric, i.amount, i."paidAmount"
       FROM "Installment" i
       JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
       JOIN "ReceivableFile" f ON f.id = p."fileId" AND f.status NOT IN ('DRAFT', 'CANCELLED')
       WHERE i."dueDate" BETWEEN ${fromDate}::date AND ${asOf}::date
+        ${fileScopeSql(scope)}
     )
     SELECT to_char(m, 'YYYY-MM') AS month, SUM(amount) AS amount, SUM(due) AS "dueInMonth", SUM(paid) AS "paidOfDueInMonth"
     FROM facts
@@ -866,5 +881,81 @@ export const getMonthlyTrend = async (fromDate: string, asOf: string): Promise<M
       amount: decimalToMinorUnits(r.amount),
       dueInMonth: decimalToMinorUnits(r.dueInMonth),
       paidOfDueInMonth: decimalToMinorUnits(r.paidOfDueInMonth),
+    }));
+};
+
+const personnelRowSchema = z.object({
+  staffId: z.string().uuid(),
+  name: z.string(),
+  collectedInPeriod: decimalLikeSchema,
+  activeFiles: countSchema,
+  overdueFiles: countSchema,
+});
+
+export type PersonnelRow = { staffId: string; name: string; collectedInPeriod: bigint; activeFiles: number; overdueFiles: number };
+
+// Per person, in scope, for the dashboard's Personel Performansı. Each
+// figure uses the definition of the list it links to, so a number and the
+// list behind it always agree:
+//   - collectedInPeriod: non-cancelled cash posted by them ("createdById",
+//     as /collections?staffId) in [dateFrom, dateTo];
+//   - activeFiles / overdueFiles: ACTIVE files assigned to them
+//     ("assignedUserId", as /files?staffId), overdue = an ACTIVE plan with
+//     an OVERDUE / PARTIAL_OVERDUE installment (file.service's
+//     hasOverdueInstallment, /files?health=OVERDUE).
+// Who is listed: every active agent and branch manager of the scope (so an
+// idle agent shows up as zero rather than disappearing), plus anyone else
+// with cash or files in it — e.g. accounting posting a payment. Cash and
+// files are aggregated per person in separate CTEs before the join.
+export const getPersonnelPerformance = async (dateFrom: string, dateTo: string, scope: ExecutiveScope = {}): Promise<PersonnelRow[]> => {
+  const rows = await prisma.$queryRaw`
+    WITH cash AS (
+      SELECT c."createdById" AS "staffId", SUM(c.amount) AS collected
+      FROM "Collection" c
+      JOIN "ReceivableFile" f ON f.id = c."fileId"
+      WHERE c."cancelledAt" IS NULL AND c."paidAt" BETWEEN ${dateFrom}::date AND ${dateTo}::date
+        ${fileScopeSql(scope)}
+      GROUP BY c."createdById"
+    ),
+    files AS (
+      SELECT
+        f."assignedUserId" AS "staffId",
+        COUNT(*) AS "activeFiles",
+        COUNT(*) FILTER (WHERE EXISTS (
+          SELECT 1
+          FROM "InstallmentPlan" p
+          JOIN "Installment" i ON i."planId" = p.id
+          WHERE p."fileId" = f.id AND p.status = 'ACTIVE' AND i.status IN ('OVERDUE', 'PARTIAL_OVERDUE')
+        )) AS "overdueFiles"
+      FROM "ReceivableFile" f
+      WHERE f.status = 'ACTIVE' AND f."assignedUserId" IS NOT NULL
+        ${fileScopeSql(scope)}
+      GROUP BY f."assignedUserId"
+    )
+    SELECT
+      u.id AS "staffId",
+      u."fullName" AS name,
+      COALESCE(cash.collected, 0) AS "collectedInPeriod",
+      COALESCE(files."activeFiles", 0) AS "activeFiles",
+      COALESCE(files."overdueFiles", 0) AS "overdueFiles"
+    FROM "User" u
+    LEFT JOIN cash ON cash."staffId" = u.id
+    LEFT JOIN files ON files."staffId" = u.id
+    WHERE cash."staffId" IS NOT NULL
+       OR files."staffId" IS NOT NULL
+       OR (
+         u."isActive" AND u.role IN ('COLLECTION_AGENT', 'BRANCH_MANAGER')
+         ${scope.branchId ? Prisma.sql`AND u."branchId" = ${scope.branchId}::uuid` : Prisma.empty}
+       )
+  `;
+  return z
+    .array(personnelRowSchema)
+    .parse(rows)
+    .map((r) => ({
+      staffId: r.staffId,
+      name: r.name,
+      collectedInPeriod: decimalToMinorUnits(r.collectedInPeriod),
+      activeFiles: Number(r.activeFiles),
+      overdueFiles: Number(r.overdueFiles),
     }));
 };

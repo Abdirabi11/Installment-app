@@ -99,9 +99,10 @@ export default function DashboardPage() {
   }
 
   const isForbidden = isAxiosError(query.error) && query.error.response?.status === 403;
-  // The owner / general manager gets the visual executive summary first;
-  // the detailed indicators stay underneath.
-  const isExecutive = user.role === 'GENERAL_MANAGER';
+  // The owner / general manager (every branch) and a branch manager (their
+  // own branch — the API scopes it) get the visual summary first; the
+  // detailed indicators stay underneath.
+  const isExecutive = user.role === 'GENERAL_MANAGER' || user.role === 'BRANCH_MANAGER';
 
   return (
     <div className="flex flex-col gap-6">

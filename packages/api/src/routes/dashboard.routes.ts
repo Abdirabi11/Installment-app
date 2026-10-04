@@ -18,8 +18,8 @@ dashboardRouter.get(
   getDashboardHandler,
 );
 
-// Owner / general-manager summary: every branch, so GENERAL_MANAGER and
-// ACCOUNTING only (enforced in executive.service.ts, §13.1).
+// Owner / general-manager summary: every branch for GENERAL_MANAGER and
+// ACCOUNTING, their own branch only for BRANCH_MANAGER (executive.service.ts, §13.1).
 dashboardRouter.get(
   '/dashboard/executive',
   authMiddleware,

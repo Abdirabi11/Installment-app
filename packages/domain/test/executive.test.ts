@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
-import { rankBranches, ratioBps, splitPortfolio, trailingMonths, yearMonthKey, type BranchPerformance } from '../src/executive/executive.js';
+import { rankBranches, rankPersonnel, ratioBps, splitPortfolio, trailingMonths, yearMonthKey, type BranchPerformance } from '../src/executive/executive.js';
 
 describe('ratioBps', () => {
   it('floors to whole basis points', () => {
@@ -141,5 +141,53 @@ describe('trailingMonths', () => {
   it('rejects a non-positive or fractional count', () => {
     expect(() => trailingMonths({ year: 2026, month: 1, day: 1 }, 0)).toThrow(RangeError);
     expect(() => trailingMonths({ year: 2026, month: 1, day: 1 }, 1.5)).toThrow(RangeError);
+  });
+});
+
+describe('rankPersonnel', () => {
+  const p = (staffId: string, name: string, collected: bigint, active: number, overdue: number) => ({ staffId, name, collectedInPeriod: collected, activeFiles: active, overdueFiles: overdue });
+
+  it('most cash first; the overdue rate breaks a tie, lower first', () => {
+    const ranked = rankPersonnel([p('a', 'Ayşe', 100n, 10, 5), p('b', 'Burak', 300n, 10, 9), p('c', 'Cem', 100n, 10, 1)]);
+    expect(ranked.map((r) => [r.staffId, r.rank])).toEqual([
+      ['b', 1],
+      ['c', 2],
+      ['a', 3],
+    ]);
+  });
+
+  it('overdue rate in floored basis points; null with no active files, and that ranks last among equals', () => {
+    const ranked = rankPersonnel([p('x', 'X', 0n, 0, 0), p('y', 'Y', 0n, 3, 1)]);
+    expect(ranked[0]).toMatchObject({ staffId: 'y', overdueRateBps: 3333, rank: 1 });
+    expect(ranked[1]).toMatchObject({ staffId: 'x', overdueRateBps: null, rank: 2 });
+  });
+
+  it('then Turkish name order, then id', () => {
+    const ranked = rankPersonnel([p('2', 'Şule', 0n, 1, 0), p('1', 'Sena', 0n, 1, 0), p('4', 'Can', 0n, 1, 0), p('3', 'Can', 0n, 1, 0)]);
+    expect(ranked.map((r) => r.staffId)).toEqual(['3', '4', '1', '2']);
+  });
+
+  it('compares kuruş exactly beyond Number.MAX_SAFE_INTEGER', () => {
+    const big = 10n ** 20n;
+    expect(rankPersonnel([p('a', 'A', big, 0, 0), p('b', 'B', big + 1n, 0, 0)])[0]?.staffId).toBe('b');
+  });
+
+  it('is a total order: the result does not depend on input order', () => {
+    const row = fc.record({
+      staffId: fc.uuid(),
+      name: fc.constantFrom('Ayşe', 'Ali', 'Çağrı', 'Zeynep'),
+      collectedInPeriod: fc.bigInt({ min: 0n, max: 10n ** 12n }),
+      activeFiles: fc.integer({ min: 0, max: 50 }),
+    }).chain((r) => fc.integer({ min: 0, max: r.activeFiles }).map((overdueFiles) => ({ ...r, overdueFiles })));
+    fc.assert(
+      fc.property(fc.uniqueArray(row, { selector: (r) => r.staffId, maxLength: 12 }), (rows) => {
+        const ids = rankPersonnel(rows).map((r) => r.staffId);
+        expect(rankPersonnel([...rows].reverse()).map((r) => r.staffId)).toEqual(ids);
+      }),
+    );
+  });
+
+  it('refuses more overdue files than active ones', () => {
+    expect(() => rankPersonnel([p('a', 'A', 0n, 1, 2)])).toThrow(RangeError);
   });
 });

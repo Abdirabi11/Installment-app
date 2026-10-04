@@ -46,6 +46,9 @@ export type ExecutiveFigures = {
 export type ExecutiveBranchFigures = ExecutiveFigures & { branchId: string; branchName: string; rank: number };
 
 export type ExecutiveSummary = {
+  // The branch the whole summary is limited to: a branch manager's own
+  // branch, null for GENERAL_MANAGER / ACCOUNTING (every branch).
+  scopeBranchId: string | null;
   asOf: string; // YYYY-MM-DD
   dateFrom: string;
   dateTo: string;
@@ -59,6 +62,18 @@ export type ExecutiveSummary = {
   // window its figures equal total.collectedInPeriod / dueInPeriod /
   // paidOfDueInPeriod.
   monthlyCollections: ExecutiveMonth[];
+  // Most cash collected first (rankPersonnel in @alacak-takip/domain).
+  personnelPerformance: ExecutivePersonnel[];
+};
+
+export type ExecutivePersonnel = {
+  staffId: string;
+  name: string;
+  rank: number;
+  collectedInPeriod: string; // cash they posted in the period (as /collections?staffId)
+  activeFiles: number; // ACTIVE files assigned to them (as /files?staffId)
+  overdueFiles: number; // of those, with an overdue installment
+  overdueRateBps: number | null; // overdueFiles / activeFiles; null with no files
 };
 
 export type ExecutiveMonth = {

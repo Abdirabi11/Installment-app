@@ -1,5 +1,6 @@
 import {
   rankBranches,
+  rankPersonnel,
   ratioBps,
   splitPortfolio,
   trailingMonths,
@@ -10,25 +11,48 @@ import type { ExecutiveFigures, ExecutiveSummary, ExecutiveSummaryQueryInput } f
 import { Role } from '@prisma/client';
 
 import { redis } from '../redis.js';
-import { getExecutiveFigures, getMonthlyTrend, type ExecutiveRow } from '../repositories/sql/reports.repository.js';
+import {
+  getExecutiveFigures,
+  getMonthlyTrend,
+  getPersonnelPerformance,
+  type ExecutiveRow,
+  type ExecutiveScope,
+} from '../repositories/sql/reports.repository.js';
 import type { AuthContext } from '../security/authContext.js';
 import { ForbiddenError } from '../security/errors.js';
 import { toLocalDate } from './localDate.util.js';
 
-// The owner / general-manager summary covers every branch, so it is only
-// for the roles whose data scope is every branch (§13.1): GENERAL_MANAGER
-// and ACCOUNTING. A branch manager comparing their branch with others
-// would be reading data outside their scope.
-const EXECUTIVE_ROLES: ReadonlySet<Role> = new Set([Role.GENERAL_MANAGER, Role.ACCOUNTING]);
+// Who may see the summary, and of what (§13.1): GENERAL_MANAGER and
+// ACCOUNTING every branch; a BRANCH_MANAGER only their own branch — every
+// figure, the trend and the personnel list are computed over it alone, so
+// no other branch's data is ever read for them. The scope comes from the
+// token, never from the request. Agents and SYSTEM_ADMIN are refused.
+const resolveExecutiveScope = (auth: AuthContext): ExecutiveScope => {
+  switch (auth.role) {
+    case Role.GENERAL_MANAGER:
+    case Role.ACCOUNTING:
+      return {};
+    case Role.BRANCH_MANAGER:
+      if (!auth.branchId) {
+        throw new ForbiddenError('Branch manager has no assigned branch');
+      }
+      return { branchId: auth.branchId };
+    default:
+      throw new ForbiddenError('The executive summary is for GENERAL_MANAGER, ACCOUNTING and BRANCH_MANAGER only');
+  }
+};
 
 const TREND_MONTHS = 6;
 
-// Under dashboard:v1:ALL:* so invalidateDashboardCache's "every
-// all-branches view" pattern clears it on CollectionPosted, same 60s TTL.
-// v2: monthlyCollections gained dueInMonth / paidOfDueInMonth — a new key so
-// a payload cached in the old shape is never served to the new client.
+// Keyed by scope — dashboard:v1:<branchId|ALL>:executive:… — so a branch
+// manager's summary and the all-branches one never share an entry, and
+// invalidateDashboardCache's per-branch and "ALL" patterns clear both on
+// CollectionPosted; same 60s TTL. The version segment changes with the
+// payload shape (v3: scopeBranchId, personnelPerformance) so an entry
+// cached in an older shape is never served to the new client.
 const CACHE_TTL_SECONDS = 60;
-const cacheKey = (asOf: string, dateFrom: string, dateTo: string): string => `dashboard:v1:ALL:executive:v2:${asOf}:${dateFrom}:${dateTo}`;
+const cacheKey = (scope: ExecutiveScope, asOf: string, dateFrom: string, dateTo: string): string =>
+  `dashboard:v1:${scope.branchId ?? 'ALL'}:executive:v3:${asOf}:${dateFrom}:${dateTo}`;
 
 const iso = (d: LocalDate): string =>
   `${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
@@ -62,16 +86,14 @@ const toFigures = (row: ExecutiveRow): ExecutiveFigures => {
 };
 
 export const getExecutiveSummary = async (auth: AuthContext, query: ExecutiveSummaryQueryInput, now: Date): Promise<ExecutiveSummary> => {
-  if (!EXECUTIVE_ROLES.has(auth.role)) {
-    throw new ForbiddenError('The executive summary covers every branch — GENERAL_MANAGER or ACCOUNTING only');
-  }
+  const scope = resolveExecutiveScope(auth);
 
   const today = toLocalDate(now);
   const asOf = iso(today);
   const dateFrom = query.dateFrom ? iso(toLocalDate(query.dateFrom)) : iso({ ...today, day: 1 });
   const dateTo = query.dateTo ? iso(toLocalDate(query.dateTo)) : asOf;
 
-  const key = cacheKey(asOf, dateFrom, dateTo);
+  const key = cacheKey(scope, asOf, dateFrom, dateTo);
   const cached = await redis.get(key);
   if (cached) {
     return JSON.parse(cached) as ExecutiveSummary;
@@ -81,7 +103,11 @@ export const getExecutiveSummary = async (auth: AuthContext, query: ExecutiveSum
   const [firstMonth] = months;
   const trendFrom = iso({ year: firstMonth?.year ?? today.year, month: firstMonth?.month ?? today.month, day: 1 });
 
-  const [rows, monthly] = await Promise.all([getExecutiveFigures(dateFrom, dateTo, asOf), getMonthlyTrend(trendFrom, asOf)]);
+  const [rows, monthly, personnel] = await Promise.all([
+    getExecutiveFigures(dateFrom, dateTo, asOf, scope),
+    getMonthlyTrend(trendFrom, asOf, scope),
+    getPersonnelPerformance(dateFrom, dateTo, scope),
+  ]);
 
   const totalRow = rows.find((r) => r.branchId === null);
   if (!totalRow) {
@@ -102,6 +128,7 @@ export const getExecutiveSummary = async (auth: AuthContext, query: ExecutiveSum
   const u = totalRow.upcoming;
 
   const summary: ExecutiveSummary = {
+    scopeBranchId: scope.branchId ?? null,
     asOf,
     dateFrom,
     dateTo,
@@ -123,6 +150,15 @@ export const getExecutiveSummary = async (auth: AuthContext, query: ExecutiveSum
         paidOfDueInMonth: (m?.paidOfDueInMonth ?? 0n).toString(),
       };
     }),
+    personnelPerformance: rankPersonnel(personnel).map((p) => ({
+      staffId: p.staffId,
+      name: p.name,
+      rank: p.rank,
+      collectedInPeriod: p.collectedInPeriod.toString(),
+      activeFiles: p.activeFiles,
+      overdueFiles: p.overdueFiles,
+      overdueRateBps: p.overdueRateBps,
+    })),
   };
 
   await redis.set(key, JSON.stringify(summary), 'EX', CACHE_TTL_SECONDS);

@@ -28,14 +28,15 @@ const query = (params: Record<string, string | undefined>): string => {
   return q.toString();
 };
 
-// Active files, optionally overdue / in an aging bucket / in a branch.
-export const filesHref = (p: { health?: FileHealthInput; agingBucket?: ExecutiveOverdueBucket; branchId?: string }): string =>
-  `/files?${query({ status: 'ACTIVE', health: p.agingBucket ? 'OVERDUE' : p.health, agingBucket: p.agingBucket, branchId: p.branchId })}`;
+// Active files, optionally overdue / in an aging bucket / in a branch /
+// assigned to one person.
+export const filesHref = (p: { health?: FileHealthInput; agingBucket?: ExecutiveOverdueBucket; branchId?: string; staffId?: string }): string =>
+  `/files?${query({ status: 'ACTIVE', health: p.agingBucket ? 'OVERDUE' : p.health, agingBucket: p.agingBucket, branchId: p.branchId, staffId: p.staffId })}`;
 
-// Non-cancelled payments, optionally in a date window / branch — the same
-// set the dashboard's collection figures sum.
-export const collectionsHref = (p: { dateFrom?: string; dateTo?: string; branchId?: string }): string =>
-  `/collections?${query({ cancelled: 'false', dateFrom: p.dateFrom, dateTo: p.dateTo, branchId: p.branchId })}`;
+// Non-cancelled payments, optionally in a date window / branch / posted by
+// one person — the same set the dashboard's collection figures sum.
+export const collectionsHref = (p: { dateFrom?: string; dateTo?: string; branchId?: string; staffId?: string }): string =>
+  `/collections?${query({ cancelled: 'false', dateFrom: p.dateFrom, dateTo: p.dateTo, branchId: p.branchId, staffId: p.staffId })}`;
 
 // "2026-09" → the first and last day of that month.
 export const monthRange = (yearMonth: string): { dateFrom: string; dateTo: string } => {

@@ -1,6 +1,6 @@
 'use client';
 
-import type { ExecutiveBranchFigures, ExecutiveMonth, ExecutiveOverdueBucket, ExecutiveSummary as Summary } from '@alacak-takip/shared';
+import type { ExecutiveBranchFigures, ExecutiveMonth, ExecutiveOverdueBucket, ExecutivePersonnel, ExecutiveSummary as Summary } from '@alacak-takip/shared';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -63,7 +63,9 @@ export function ExecutiveSummary({ dateFrom, dateTo }: { dateFrom?: string | und
         <CashFlowCard s={s} />
         <RiskCard s={s} />
       </div>
-      <BranchComparison s={s} />
+      <PersonnelScorecard s={s} />
+      {/* A branch manager's summary covers one branch: nothing to compare. */}
+      {s.scopeBranchId === null && <BranchComparison s={s} />}
     </div>
   );
 }
@@ -80,7 +82,9 @@ function PortfolioHero({ s }: { s: Summary }) {
     <section className="overflow-hidden rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-slate-800 p-6 text-white shadow-lg sm:p-8">
       <div className="flex flex-wrap items-start justify-between gap-6">
         <div>
-          <p className="text-sm font-medium uppercase tracking-wider text-slate-400">Yönetici Özeti</p>
+          <p className="text-sm font-medium uppercase tracking-wider text-slate-400">
+            {s.scopeBranchId === null ? 'Yönetici Özeti' : `Şube Özeti${s.branches[0] ? ` · ${s.branches[0].branchName}` : ''}`}
+          </p>
           <p className="mt-1 text-sm text-slate-400">{LONG_DATE.format(parseYmd(s.asOf))} itibarıyla</p>
           <p className="mt-6 text-base text-slate-300">Aktif alacak portföyü</p>
           <p className="mt-1 text-4xl font-bold tracking-tight tabular-nums sm:text-5xl">{tl(t.totalDebt)}</p>
@@ -315,7 +319,83 @@ function RiskCard({ s }: { s: Summary }) {
   );
 }
 
-// ── 4. Branches, best first ───────────────────────────────────────────────
+// ── 4. People, most cash first ───────────────────────────────────────────
+const PERSONNEL_PREVIEW = 8;
+
+function PersonnelScorecard({ s }: { s: Summary }) {
+  const [showAll, setShowAll] = useState(false);
+  const people = s.personnelPerformance;
+  const shown = showAll ? people : people.slice(0, PERSONNEL_PREVIEW);
+  const maxCash = people.reduce((m, p) => (BigInt(p.collectedInPeriod) > m ? BigInt(p.collectedInPeriod) : m), 0n);
+  const period = { dateFrom: s.dateFrom, dateTo: s.dateTo };
+
+  return (
+    <Card title="Personel Performansı" subtitle="Dönemde en çok tahsilat yapan önde · gecikme oranı: üzerindeki aktif dosyaların gecikmede olanı">
+      {people.length === 0 ? (
+        <p className="text-sm text-slate-500">Henüz personel verisi yok.</p>
+      ) : (
+        <>
+          <div aria-hidden className="mb-2 hidden grid-cols-[2.25rem_minmax(9rem,1fr)_minmax(10rem,1.4fr)_minmax(10rem,1fr)] gap-4 px-3 text-xs font-medium text-slate-400 md:grid">
+            <span />
+            <span>Personel</span>
+            <span>Dönem tahsilatı</span>
+            <span>Gecikme oranı</span>
+          </div>
+          <ol className="grid gap-2">
+            {shown.map((p) => (
+              <PersonRow key={p.staffId} p={p} maxCash={maxCash} period={period} top={p.rank === 1 && BigInt(p.collectedInPeriod) > 0n} />
+            ))}
+          </ol>
+          {people.length > PERSONNEL_PREVIEW && (
+            <button
+              type="button"
+              onClick={() => setShowAll((v) => !v)}
+              aria-expanded={showAll}
+              className={`mt-3 rounded-md text-sm font-medium text-slate-600 underline-offset-2 hover:text-slate-900 hover:underline ${CLICKABLE}`}
+            >
+              {showAll ? 'Daha az göster' : `Tümünü göster (${formatCount(people.length)})`}
+            </button>
+          )}
+        </>
+      )}
+    </Card>
+  );
+}
+
+function PersonRow({ p, maxCash, period, top }: { p: ExecutivePersonnel; maxCash: bigint; period: { dateFrom: string; dateTo: string }; top: boolean }) {
+  const cashHref = collectionsHref({ ...period, staffId: p.staffId });
+  const overdueHref = filesHref({ health: 'OVERDUE', staffId: p.staffId });
+  return (
+    <li className={`grid items-center gap-x-4 gap-y-2 rounded-xl border px-3 py-2.5 md:grid-cols-[2.25rem_minmax(9rem,1fr)_minmax(10rem,1.4fr)_minmax(10rem,1fr)] ${top ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200'}`}>
+      <div className="flex items-center gap-3 md:contents">
+        <span className={`flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-bold ${top ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'}`}>{p.rank}</span>
+        <div className="min-w-0">
+          <Link href={cashHref} className={`block truncate font-medium text-slate-900 underline-offset-2 hover:underline ${CLICKABLE}`}>
+            {p.name}
+          </Link>
+          <Link href={filesHref({ staffId: p.staffId })} className={`text-xs text-slate-500 underline-offset-2 hover:underline ${CLICKABLE}`}>
+            {formatCount(p.activeFiles)} aktif dosya
+          </Link>
+        </div>
+      </div>
+      <Link href={cashHref} aria-label={`${p.name}: dönem tahsilatı ${tl(p.collectedInPeriod)} — tahsilatları aç`} className={`-m-1 grid gap-1 rounded-lg p-1 hover:bg-slate-50 ${CLICKABLE}`}>
+        <span className="text-sm font-semibold tabular-nums text-slate-900">{tl(p.collectedInPeriod)}</span>
+        <ProgressBar bps={maxCash > 0n ? shareBps(p.collectedInPeriod, maxCash) : 0} colorClass="bg-emerald-500" label={`${p.name} dönem tahsilatı`} />
+      </Link>
+      <Link href={overdueHref} aria-label={`${p.name}: ${formatCount(p.overdueFiles)} / ${formatCount(p.activeFiles)} dosya gecikmede — dosyaları aç`} className={`-m-1 grid gap-1 rounded-lg p-1 hover:bg-slate-50 ${CLICKABLE}`}>
+        <span className="flex items-baseline justify-between gap-2 text-sm">
+          <span className={`font-semibold tabular-nums ${p.overdueRateBps === null ? 'text-slate-400' : 'text-rose-600'}`}>{formatBps(p.overdueRateBps)}</span>
+          <span className="text-xs tabular-nums text-slate-500">
+            {formatCount(p.overdueFiles)} / {formatCount(p.activeFiles)} dosya
+          </span>
+        </span>
+        <ProgressBar bps={p.overdueRateBps} colorClass="bg-rose-500" label={`${p.name} gecikme oranı`} />
+      </Link>
+    </li>
+  );
+}
+
+// ── 5. Branches, best first ───────────────────────────────────────────────
 function BranchComparison({ s }: { s: Summary }) {
   const branches = s.branches;
   const showWinner = branches.length > 1 && branches[0]?.periodCollectionBps !== null;

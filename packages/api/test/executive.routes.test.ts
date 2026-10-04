@@ -16,6 +16,11 @@ let admin: Actor;
 let emptyBranch: { id: string };
 let cancelledOnlyBranch: { id: string };
 let cancelledFile: { id: string };
+// A second, fully separate branch (own staff, customer, files) for the
+// branch-manager scope tests: nothing of it may reach h.manager's summary.
+// Closed in the top-level afterAll — a harness's close() quits the
+// process-wide redis client, so it must run after every test.
+let other: Harness | undefined;
 
 const ymd = (d: { year: number; month: number; day: number }): string =>
   `${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
@@ -30,7 +35,10 @@ type Figures = Record<string, unknown> & {
   overdueByBucket: Record<string, string>;
   rank?: number;
 };
+type Personnel = { staffId: string; name: string; rank: number; collectedInPeriod: string; activeFiles: number; overdueFiles: number; overdueRateBps: number | null };
 type Summary = {
+  scopeBranchId: string | null;
+  personnelPerformance: Personnel[];
   asOf: string;
   dateFrom: string;
   dateTo: string;
@@ -122,6 +130,7 @@ afterAll(async () => {
   const ids = [gm, admin].map((a) => a.id);
   await h.prisma.session.deleteMany({ where: { userId: { in: ids } } });
   await h.prisma.user.deleteMany({ where: { id: { in: ids } } });
+  await other?.close();
   await h.close();
 }, 60_000);
 
@@ -199,10 +208,9 @@ describe('GET /dashboard/executive', () => {
     expect(s.dateTo).toBe(ymd(day(0)));
   });
 
-  it('accounting sees the same summary; branch staff and SYSTEM_ADMIN are refused', async () => {
+  it('accounting sees the same summary; agents and SYSTEM_ADMIN are refused', async () => {
     const acct = await summary(h.accounting);
     expect(acct.branches.find((b) => b.branchId === h.branch.id)).toMatchObject({ totalDebt: '210000' });
-    expect((await h.call(h.manager, 'GET', `/dashboard/executive?${PERIOD}`)).status).toBe(403);
     expect((await h.call(h.agent, 'GET', `/dashboard/executive?${PERIOD}`)).status).toBe(403);
     expect((await h.call(admin, 'GET', `/dashboard/executive?${PERIOD}`)).status).toBe(403);
   });
@@ -276,5 +284,144 @@ describe('GET /dashboard/executive — monthly trend figures', () => {
     expect(afterCancel.amount).toBe(before.amount);
     expect(afterCancel.paid).toBe(before.paid);
     expect(afterCancel.due - before.due).toBe(10000n);
+  });
+});
+
+describe('GET /dashboard/executive — branch manager scope', () => {
+  let o: Harness; // = o, non-optional inside this block
+  let orphanManager: Actor;
+
+  beforeAll(async () => {
+    other = await setupHarness('EXOT');
+    o = other;
+    const { signAccessToken } = await import('../src/security/jwt.js');
+    const user = await h.prisma.user.create({
+      data: { email: `${h.tag.toLowerCase()}-orphan-bm@example.com`, passwordHash: 'x', fullName: `${h.tag} orphan bm`, role: 'BRANCH_MANAGER' },
+    });
+    const session = await h.prisma.session.create({
+      data: { userId: user.id, refreshTokenHash: `${h.tag}-orphan-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000), mfaAt: new Date() },
+    });
+    orphanManager = {
+      id: user.id,
+      sessionId: session.id,
+      token: await signAccessToken({ sub: user.id, role: 'BRANCH_MANAGER', branchId: null, sessionId: session.id, mfa: true }),
+    };
+  }, 120_000);
+
+  afterAll(async () => {
+    await h.prisma.session.deleteMany({ where: { userId: orphanManager.id } });
+    await h.prisma.user.deleteMany({ where: { id: orphanManager.id } });
+  }, 60_000);
+
+  const clearCache = async (): Promise<void> => {
+    const { redis } = await import('../src/redis.js');
+    const keys = await redis.keys('dashboard:v1:*:executive:*');
+    if (keys.length > 0) await redis.del(...keys);
+  };
+  const figures = (f: Figures) => {
+    const { branchId: _b, branchName: _n, rank: _r, ...rest } = f;
+    return rest;
+  };
+
+  it('sees only their own branch: one branch row, and the total is exactly that branch as the GM sees it', async () => {
+    await clearCache();
+    const [bm, all] = [await summary(h.manager), await summary(gm)];
+    expect(bm.scopeBranchId).toBe(h.branch.id);
+    expect(all.scopeBranchId).toBeNull();
+    expect(bm.branches.map((b) => b.branchId)).toEqual([h.branch.id]);
+    const gmRow = all.branches.find((b) => b.branchId === h.branch.id);
+    expect(gmRow).toBeDefined();
+    expect(figures(bm.total)).toEqual(figures(gmRow as Figures));
+    expect(figures(bm.branches[0] as Figures)).toEqual(figures(gmRow as Figures));
+  });
+
+  it('another branch’s new file and cash change nothing for the branch manager, and exactly that much for the GM', async () => {
+    await clearCache();
+    const bmBefore = await summary(h.manager, '');
+    const gmBefore = await summary(gm, '');
+
+    const f = await createActiveFile(o, '50000', { planType: 'CUSTOM', count: 1, intervalType: 'MONTHLY', firstDueDate: day(0), customLines: [{ dueDate: day(0), amount: '50000' }] });
+    const paid = await post(o, o.agent, f.fileId, { amount: '7777' });
+    expect(paid.status, JSON.stringify(paid.body)).toBe(201);
+
+    await clearCache();
+    const bmAfter = await summary(h.manager, '');
+    const gmAfter = await summary(gm, '');
+
+    // Every byte of the branch manager's summary is unchanged: figures,
+    // monthly trend and personnel.
+    expect(bmAfter).toEqual(bmBefore);
+
+    expect(big(gmAfter.total['collectedInPeriod'] as string) - big(gmBefore.total['collectedInPeriod'] as string)).toBe(7777n);
+    expect(big(gmAfter.total['dueInPeriod'] as string) - big(gmBefore.total['dueInPeriod'] as string)).toBe(50000n);
+    const month = (s: Summary) => s.monthlyCollections.at(-1) ?? { amount: '0', dueInMonth: '0', paidOfDueInMonth: '0' };
+    expect(big(month(gmAfter).amount) - big(month(gmBefore).amount)).toBe(7777n);
+    expect(big(month(gmAfter).dueInMonth) - big(month(gmBefore).dueInMonth)).toBe(50000n);
+    expect(gmAfter.personnelPerformance.find((p) => p.staffId === o.agent.id)).toMatchObject({ collectedInPeriod: '7777', activeFiles: 1 });
+  });
+
+  it('lists only their branch’s people; another branch’s staff never appear', async () => {
+    await clearCache();
+    const bm = await summary(h.manager);
+    const ids = bm.personnelPerformance.map((p) => p.staffId);
+    expect(ids).toContain(h.agent.id);
+    expect(ids).toContain(h.manager.id); // idle, still listed — at zero
+    expect(ids).not.toContain(o.agent.id);
+    expect(ids).not.toContain(o.manager.id);
+    expect(bm.personnelPerformance.find((p) => p.staffId === h.manager.id)).toMatchObject({ collectedInPeriod: '0', activeFiles: 0, overdueFiles: 0, overdueRateBps: null });
+  });
+
+  it('a cached all-branches summary is never served to the branch manager, nor theirs to the GM', async () => {
+    await clearCache();
+    expect((await summary(gm)).scopeBranchId).toBeNull();
+    const bm = await summary(h.manager);
+    expect(bm.scopeBranchId).toBe(h.branch.id);
+    expect(bm.branches.map((b) => b.branchId)).toEqual([h.branch.id]);
+
+    await clearCache();
+    await summary(h.manager);
+    const all = await summary(gm);
+    expect(all.scopeBranchId).toBeNull();
+    expect(all.branches.map((b) => b.branchId)).toEqual(expect.arrayContaining([h.branch.id, o.branch.id]));
+  });
+
+  it('cannot widen the scope by asking for another branch', async () => {
+    await clearCache();
+    const res = await h.call(h.manager, 'GET', `/dashboard/executive?${PERIOD}&branchId=${o.branch.id}`);
+    expect(res.status).toBe(200);
+    const s = res.body as unknown as Summary;
+    expect(s.scopeBranchId).toBe(h.branch.id);
+    expect(s.branches.map((b) => b.branchId)).toEqual([h.branch.id]);
+  });
+
+  it('a branch manager with no branch is refused', async () => {
+    expect((await h.call(orphanManager, 'GET', `/dashboard/executive?${PERIOD}`)).status).toBe(403);
+  });
+});
+
+describe('GET /dashboard/executive — personnel performance', () => {
+  it('the people’s cash adds up to the period’s cash, in both scopes', async () => {
+    for (const actor of [gm, h.manager]) {
+      const s = await summary(actor);
+      expect(s.personnelPerformance.reduce((acc, p) => acc + big(p.collectedInPeriod), 0n)).toBe(big(s.total['collectedInPeriod'] as string));
+    }
+  });
+
+  it('counts the agent’s assigned active files and the overdue ones, like the branch figures', async () => {
+    const s = await summary(h.manager);
+    const agent = s.personnelPerformance.find((p) => p.staffId === h.agent.id);
+    // Every active file of this branch was opened (and so is assigned) by h.agent.
+    expect(agent).toMatchObject({ activeFiles: s.total['activeFileCount'], overdueFiles: s.total['overdueFileCount'] });
+    expect(agent?.overdueRateBps).toBe(Math.floor((Number(s.total['overdueFileCount']) * 10000) / Number(s.total['activeFileCount'])));
+  });
+
+  it('ranked 1..n by cash, highest first; never more overdue than active files', async () => {
+    const s = await summary(gm);
+    const list = s.personnelPerformance;
+    expect(list.map((p) => p.rank)).toEqual(list.map((_, i) => i + 1));
+    for (let i = 1; i < list.length; i++) {
+      expect(big((list[i - 1] as Personnel).collectedInPeriod)).toBeGreaterThanOrEqual(big((list[i] as Personnel).collectedInPeriod));
+    }
+    for (const p of list) expect(p.overdueFiles).toBeLessThanOrEqual(p.activeFiles);
   });
 });
