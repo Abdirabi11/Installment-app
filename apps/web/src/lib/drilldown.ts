@@ -37,6 +37,13 @@ export const filesHref = (p: { health?: FileHealthInput; agingBucket?: Executive
 export const collectionsHref = (p: { dateFrom?: string; dateTo?: string; branchId?: string }): string =>
   `/collections?${query({ cancelled: 'false', dateFrom: p.dateFrom, dateTo: p.dateTo, branchId: p.branchId })}`;
 
+// "2026-09" → the first and last day of that month.
+export const monthRange = (yearMonth: string): { dateFrom: string; dateTo: string } => {
+  const [y = 1970, m = 1] = yearMonth.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return { dateFrom: `${yearMonth}-01`, dateTo: `${yearMonth}-${String(last).padStart(2, '0')}` };
+};
+
 // The list pages' side: health / agingBucket / staffId from the URL
 // (malformed values are ignored), and a way to drop one.
 export const useDrilldown = () => {

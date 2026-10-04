@@ -823,41 +823,48 @@ export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf
     }));
 };
 
-const monthlyCollectionRowSchema = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/), amount: decimalLikeSchema });
+const monthlyTrendRowSchema = z.object({
+  month: z.string().regex(/^\d{4}-\d{2}$/),
+  amount: decimalLikeSchema,
+  dueInMonth: decimalLikeSchema,
+  paidOfDueInMonth: decimalLikeSchema,
+});
 
-// Cash collected per calendar month in [fromDate, asOf]; months with no
-// collections are simply absent (the service fills them with zero).
-export const getMonthlyCollections = async (fromDate: string, asOf: string): Promise<{ month: string; amount: bigint }[]> => {
+export type MonthlyTrendRow = { month: string; amount: bigint; dueInMonth: bigint; paidOfDueInMonth: bigint };
+
+// Per calendar month in [fromDate, asOf]: cash collected (non-cancelled, by
+// "paidAt") and the installments due that month with what has been paid on
+// them — the same rules as getExecutiveFigures' collectedInPeriod /
+// dueInPeriod / paidOfDueInPeriod (ACTIVE plans of live files), so a month
+// reads exactly like the period figures for that window. Cash and dues are
+// separate row sources stacked with UNION ALL before grouping; joining
+// collections to installments would multiply one by the other. Months with
+// nothing in them are absent (the service zero-fills).
+export const getMonthlyTrend = async (fromDate: string, asOf: string): Promise<MonthlyTrendRow[]> => {
   const rows = await prisma.$queryRaw`
-    SELECT to_char(date_trunc('month', c."paidAt"), 'YYYY-MM') AS month, SUM(c.amount) AS amount
-    FROM "Collection" c
-    WHERE c."cancelledAt" IS NULL AND c."paidAt" BETWEEN ${fromDate}::date AND ${asOf}::date
-    GROUP BY 1
-    ORDER BY 1
+    WITH facts AS (
+      SELECT date_trunc('month', c."paidAt") AS m, c.amount AS amount, 0::numeric AS due, 0::numeric AS paid
+      FROM "Collection" c
+      WHERE c."cancelledAt" IS NULL AND c."paidAt" BETWEEN ${fromDate}::date AND ${asOf}::date
+      UNION ALL
+      SELECT date_trunc('month', i."dueDate"), 0::numeric, i.amount, i."paidAmount"
+      FROM "Installment" i
+      JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
+      JOIN "ReceivableFile" f ON f.id = p."fileId" AND f.status NOT IN ('DRAFT', 'CANCELLED')
+      WHERE i."dueDate" BETWEEN ${fromDate}::date AND ${asOf}::date
+    )
+    SELECT to_char(m, 'YYYY-MM') AS month, SUM(amount) AS amount, SUM(due) AS "dueInMonth", SUM(paid) AS "paidOfDueInMonth"
+    FROM facts
+    GROUP BY m
+    ORDER BY m
   `;
   return z
-    .array(monthlyCollectionRowSchema)
+    .array(monthlyTrendRowSchema)
     .parse(rows)
-    .map((r) => ({ month: r.month, amount: decimalToMinorUnits(r.amount) }));
-};
-
-const dailyCollectionRowSchema = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), amount: decimalLikeSchema, count: countSchema });
-
-// Cash collected per day in [fromDate, toDate], non-cancelled only; days
-// with no collections are absent (the service zero-fills). "paidAt" is a
-// @db.Date holding the İstanbul calendar day the cash came in, so it is
-// grouped as-is — shifting it by the +03:00 offset would move each
-// collection to the wrong day.
-export const getDailyCollections = async (fromDate: string, toDate: string): Promise<{ date: string; amount: bigint; count: number }[]> => {
-  const rows = await prisma.$queryRaw`
-    SELECT to_char(c."paidAt", 'YYYY-MM-DD') AS date, SUM(c.amount) AS amount, COUNT(*) AS count
-    FROM "Collection" c
-    WHERE c."cancelledAt" IS NULL AND c."paidAt" BETWEEN ${fromDate}::date AND ${toDate}::date
-    GROUP BY 1
-    ORDER BY 1
-  `;
-  return z
-    .array(dailyCollectionRowSchema)
-    .parse(rows)
-    .map((r) => ({ date: r.date, amount: decimalToMinorUnits(r.amount), count: Number(r.count) }));
+    .map((r) => ({
+      month: r.month,
+      amount: decimalToMinorUnits(r.amount),
+      dueInMonth: decimalToMinorUnits(r.dueInMonth),
+      paidOfDueInMonth: decimalToMinorUnits(r.paidOfDueInMonth),
+    }));
 };

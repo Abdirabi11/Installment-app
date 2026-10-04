@@ -1,4 +1,4 @@
-import { daysInMonth, type LocalDate } from '../schedule/localDate.js';
+import type { LocalDate } from '../schedule/localDate.js';
 
 // Pure arithmetic behind the owner / general-manager executive summary.
 // Money is bigint minor units throughout; ratios leave as integer basis
@@ -92,10 +92,3 @@ export const trailingMonths = (asOf: LocalDate, count: number): YearMonth[] => {
 };
 
 export const yearMonthKey = ({ year, month }: YearMonth): string => `${year}-${String(month).padStart(2, '0')}`;
-
-// Every calendar day of the month, first to last — the x-axis of the daily
-// collections drill-down, so days with no cash still show as zero.
-export const daysOfMonth = ({ year, month }: YearMonth): LocalDate[] => {
-  const count = daysInMonth(year, month); // throws on a month outside 1..12
-  return Array.from({ length: count }, (_, i) => ({ year, month, day: i + 1 }));
-};

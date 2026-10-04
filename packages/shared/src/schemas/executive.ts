@@ -54,21 +54,16 @@ export type ExecutiveSummary = {
   branches: ExecutiveBranchFigures[];
   // Still-unpaid, not-yet-overdue installments by days until due.
   upcoming: { due0To30: string; due31To60: string; due61To90: string; due90Plus: string };
-  // Cash collected per calendar month, oldest first, current month last.
-  monthlyCollections: { month: string; amount: string }[]; // month: YYYY-MM
+  // Per calendar month, oldest first, current month last (month: YYYY-MM).
+  // The current month runs to asOf, so with the default month-to-date
+  // window its figures equal total.collectedInPeriod / dueInPeriod /
+  // paidOfDueInPeriod.
+  monthlyCollections: ExecutiveMonth[];
 };
 
-// GET /dashboard/executive/collections-daily?month=YYYY-MM — the in-place
-// drill-down behind one bar of the six-month collections chart.
-export const executiveDailyCollectionsQuerySchema = z.object({
-  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'month must be YYYY-MM'),
-});
-export type ExecutiveDailyCollectionsQueryInput = z.infer<typeof executiveDailyCollectionsQuerySchema>;
-
-export type ExecutiveDailyCollections = {
-  month: string; // YYYY-MM, echoed
-  asOf: string; // YYYY-MM-DD — days after it have not happened yet
-  total: string; // kuruş, TRY; = sum of days[].amount
-  // Every calendar day of the month, first to last, zero-filled.
-  days: { date: string; amount: string; count: number }[];
+export type ExecutiveMonth = {
+  month: string;
+  amount: string; // cash collected that month (non-cancelled, by paidAt)
+  dueInMonth: string; // installments due that month (same rule as dueInPeriod)
+  paidOfDueInMonth: string; // what has been paid on those installments
 };

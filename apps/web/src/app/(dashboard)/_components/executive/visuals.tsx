@@ -147,12 +147,30 @@ export function Donut({
   );
 }
 
-export function Card({ title, subtitle, children, className = '' }: { title: string; subtitle?: string; children: React.ReactNode; className?: string }) {
+// `action` sits on the subtitle line, e.g. a reset button for a selection.
+export function Card({
+  title,
+  subtitle,
+  action,
+  children,
+  className = '',
+}: {
+  title: string;
+  subtitle?: string;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+  className?: string;
+}) {
   return (
     <section className={`rounded-2xl border border-slate-200 bg-white p-6 shadow-sm ${className}`}>
       <header className="mb-5">
         <h2 className="text-lg font-semibold text-slate-900">{title}</h2>
-        {subtitle && <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>}
+        {(subtitle || action) && (
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+            {subtitle && <p className="text-sm text-slate-500">{subtitle}</p>}
+            {action}
+          </div>
+        )}
       </header>
       {children}
     </section>

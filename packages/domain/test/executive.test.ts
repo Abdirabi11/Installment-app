@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
-import { rankBranches, ratioBps, splitPortfolio, daysOfMonth, trailingMonths, yearMonthKey, type BranchPerformance } from '../src/executive/executive.js';
+import { rankBranches, ratioBps, splitPortfolio, trailingMonths, yearMonthKey, type BranchPerformance } from '../src/executive/executive.js';
 
 describe('ratioBps', () => {
   it('floors to whole basis points', () => {
@@ -141,38 +141,5 @@ describe('trailingMonths', () => {
   it('rejects a non-positive or fractional count', () => {
     expect(() => trailingMonths({ year: 2026, month: 1, day: 1 }, 0)).toThrow(RangeError);
     expect(() => trailingMonths({ year: 2026, month: 1, day: 1 }, 1.5)).toThrow(RangeError);
-  });
-});
-
-describe('daysOfMonth', () => {
-  it('lists every day of a 30- and a 31-day month, first to last', () => {
-    const sept = daysOfMonth({ year: 2026, month: 9 });
-    expect(sept).toHaveLength(30);
-    expect(sept[0]).toEqual({ year: 2026, month: 9, day: 1 });
-    expect(sept.at(-1)).toEqual({ year: 2026, month: 9, day: 30 });
-    expect(daysOfMonth({ year: 2026, month: 12 })).toHaveLength(31);
-  });
-
-  it('follows the leap-year rule for February, centuries included', () => {
-    expect(daysOfMonth({ year: 2026, month: 2 })).toHaveLength(28);
-    expect(daysOfMonth({ year: 2028, month: 2 })).toHaveLength(29);
-    expect(daysOfMonth({ year: 1900, month: 2 })).toHaveLength(28);
-    expect(daysOfMonth({ year: 2000, month: 2 })).toHaveLength(29);
-  });
-
-  it('days are consecutive and all inside the month', () => {
-    fc.assert(
-      fc.property(fc.integer({ min: 1900, max: 2200 }), fc.integer({ min: 1, max: 12 }), (year, month) => {
-        const days = daysOfMonth({ year, month });
-        expect(days.length).toBeGreaterThanOrEqual(28);
-        expect(days.length).toBeLessThanOrEqual(31);
-        days.forEach((d, i) => expect(d).toEqual({ year, month, day: i + 1 }));
-      }),
-    );
-  });
-
-  it('rejects a month outside 1..12', () => {
-    expect(() => daysOfMonth({ year: 2026, month: 0 })).toThrow();
-    expect(() => daysOfMonth({ year: 2026, month: 13 })).toThrow();
   });
 });
