@@ -185,12 +185,64 @@ describe('reports.repository — getAgingReport / getAgingDrillThrough', () => {
   });
 
   it('drills through a bucket to the exact installment behind it', async () => {
-    const rows = await reports.getAgingDrillThrough('EARLY', branchA.id);
+    const { items: rows, total, page, pageSize } = await reports.getAgingDrillThrough('EARLY', branchA.id, { page: 1, pageSize: 20 });
     expect(rows).toHaveLength(1);
+    expect(total).toBe(1);
+    expect({ page, pageSize }).toEqual({ page: 1, pageSize: 20 });
     expect(rows[0]?.installmentId).toBe(installmentA2Id);
     expect(rows[0]?.customerName).toBe('Customer A');
     expect(rows[0]?.overdueAmount).toBe('30000');
     expect(rows[0]?.daysOverdue).toBe(5);
+  });
+
+  it('paginates the drill-through: stable order across pages even with tied due dates, real total past the end', async () => {
+    // Own branch, so the other suites' per-branch totals are untouched.
+    const branchC = await prisma.branch.create({ data: { code: `${FIXTURE_TAG}-C`, name: `${FIXTURE_TAG} Branch C` } });
+    const customerC = await prisma.customer.create({
+      data: { customerNo: `${FIXTURE_TAG}-CC`, type: 'INDIVIDUAL', fullName: 'Customer C', phone: '5550000003', branchId: branchC.id },
+    });
+    const fileC = await prisma.receivableFile.create({
+      data: {
+        fileNo: `${FIXTURE_TAG}-FC`, customerId: customerC.id, branchId: branchC.id,
+        type: 'PRODUCT', currency: 'TRY', totalAmount: '500.00', status: 'ACTIVE',
+      },
+    });
+    const planC = await prisma.installmentPlan.create({
+      data: { fileId: fileC.id, version: 1, planType: 'EQUAL', intervalType: 'MONTHLY', installmentCount: 5, status: 'ACTIVE', activatedAt: today },
+    });
+    try {
+      // Five EARLY installments: two 6 days overdue, three tied at 3 days.
+      const dueDays = [6, 6, 3, 3, 3];
+      const created = [];
+      for (const [i, d] of dueDays.entries()) {
+        created.push(await prisma.installment.create({
+          data: { planId: planC.id, seq: i + 1, dueDate: daysAgo(d), amount: '100.00', paidAmount: '0.00', status: 'OVERDUE' },
+        }));
+      }
+
+      const pages = [];
+      for (const pageNo of [1, 2, 3]) {
+        pages.push(await reports.getAgingDrillThrough('EARLY', branchC.id, { page: pageNo, pageSize: 2 }));
+      }
+      expect(pages.map((p) => p.items.length)).toEqual([2, 2, 1]);
+      expect(pages.every((p) => p.total === 5)).toBe(true);
+
+      const seen = pages.flatMap((p) => p.items.map((r) => r.installmentId));
+      expect(new Set(seen).size).toBe(5); // nothing repeated or skipped across page boundaries
+      expect(new Set(seen)).toEqual(new Set(created.map((c) => c.id)));
+      const days = pages.flatMap((p) => p.items.map((r) => r.daysOverdue));
+      expect(days).toEqual([...days].sort((a, b) => b - a)); // most overdue first
+
+      const pastEnd = await reports.getAgingDrillThrough('EARLY', branchC.id, { page: 4, pageSize: 2 });
+      expect(pastEnd.items).toHaveLength(0);
+      expect(pastEnd.total).toBe(5);
+    } finally {
+      await prisma.installment.deleteMany({ where: { planId: planC.id } });
+      await prisma.installmentPlan.deleteMany({ where: { id: planC.id } });
+      await prisma.receivableFile.deleteMany({ where: { id: fileC.id } });
+      await prisma.customer.deleteMany({ where: { id: customerC.id } });
+      await prisma.branch.deleteMany({ where: { id: branchC.id } });
+    }
   });
 });
 

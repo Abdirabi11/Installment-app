@@ -13,7 +13,7 @@ import {
   getCollectionReport,
   getFinancialSummary,
   getStaffPerformance,
-  type AgingDrillThroughRow,
+  type AgingDrillThroughPage,
   type AgingReportRow,
   type CashFlowRow,
   type CollectionReportRow,
@@ -57,9 +57,9 @@ export const getAgingReportView = async (auth: AuthContext, query: BranchOnlyFil
 export const getAgingDrillThroughView = async (
   auth: AuthContext,
   query: AgingDrillThroughQueryInput,
-): Promise<AgingDrillThroughRow[]> => {
+): Promise<AgingDrillThroughPage> => {
   const scope = resolveBranchStaffScope(auth, query);
-  return getAgingDrillThrough(query.bucket, scope.branchId);
+  return getAgingDrillThrough(query.bucket, scope.branchId, { page: query.page, pageSize: query.pageSize });
 };
 
 export const getCashFlowProjectionView = async (auth: AuthContext, query: BranchOnlyFilterInput): Promise<CashFlowRow[]> => {

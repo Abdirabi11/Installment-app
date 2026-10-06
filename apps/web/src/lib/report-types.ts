@@ -36,3 +36,23 @@ export type ExportReadyPayload = {
   format: ExportFormatInput;
   downloadUrl: string;
 };
+
+// Mirrors AgingDrillThroughPage (packages/api/src/repositories/sql/
+// reports.repository.ts) — one page of the installments behind one
+// branch+bucket cell of the aging report, most overdue first.
+export type AgingDrillThroughRow = {
+  installmentId: string;
+  fileId: string;
+  customerId: string;
+  customerName: string;
+  dueDate: string;
+  daysOverdue: number;
+  overdueAmount: string; // minor units
+};
+
+export type AgingDrillThroughPage = {
+  items: AgingDrillThroughRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+};

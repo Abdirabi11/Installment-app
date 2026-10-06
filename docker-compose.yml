@@ -9,6 +9,9 @@ x-api-env: &api-env
   NODE_ENV: production
   PORT: "3000"
   DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+  # Postgres connections per api/worker process (db.ts). Keep
+  # (api replicas + worker replicas) × this well under max_connections (100).
+  DATABASE_CONNECTION_LIMIT: ${DATABASE_CONNECTION_LIMIT:-10}
   REDIS_URL: redis://redis:6379
   JWT_ACCESS_PRIVATE_KEY: ${JWT_ACCESS_PRIVATE_KEY}
   JWT_ACCESS_PUBLIC_KEY: ${JWT_ACCESS_PUBLIC_KEY}

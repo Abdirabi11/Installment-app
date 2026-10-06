@@ -12,14 +12,15 @@ import {
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 
-import { ReportTable } from './_components/report-table';
+import { AgingDrillThrough, type AgingCell } from './_components/aging-drill-through';
+import { ReportTable, type ReportRowAction } from './_components/report-table';
 import { BranchSelect, StaffSelect } from '../_components/filters/lookup-selects';
 import type { ToastItem } from '../_components/toast';
 import { ToastStack } from '../_components/toast';
 import { getApiErrorMessage } from '@/lib/errors';
 import { useKeyedIdempotency } from '@/lib/idempotency';
 import { getReport, requestExport } from '@/lib/report-api';
-import type { ExportReadyPayload, ReportFilters, RequestExportInput } from '@/lib/report-types';
+import type { ExportReadyPayload, ReportFilters, ReportRow, RequestExportInput } from '@/lib/report-types';
 import { useExportReadyNotifications } from '@/lib/socket';
 import { useAuthStore } from '@/store/auth.store';
 
@@ -47,6 +48,7 @@ export default function ReportsPage() {
   const [staffId, setStaffId] = useState('');
   const [method, setMethod] = useState<PaymentMethodInput | ''>('');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [agingCell, setAgingCell] = useState<AgingCell | null>(null);
 
   const needsDateRange = REPORTS_NEEDING_DATE_RANGE.has(reportType);
 
@@ -62,6 +64,17 @@ export default function ReportsPage() {
     queryFn: () => getReport(reportType, filters),
     enabled: !needsDateRange || (!!dateFrom && !!dateTo),
   });
+
+  // Aging rows with a bucket (not the branch subtotals) open their
+  // installments below the table.
+  const agingRowAction: ReportRowAction = {
+    label: 'Taksitleri Gör',
+    enabled: (row: ReportRow) => typeof row['bucket'] === 'string',
+    onSelect: (row: ReportRow) => {
+      const branch = row['branchId'];
+      setAgingCell({ bucket: row['bucket'] as string, branchId: typeof branch === 'string' ? branch : null });
+    },
+  };
 
   const dismissToast = (id: string): void => setToasts((prev) => prev.filter((t) => t.id !== id));
 
@@ -110,7 +123,10 @@ export default function ReportsPage() {
           <span className="text-slate-600">Rapor Türü</span>
           <select
             value={reportType}
-            onChange={(e) => setReportType(e.target.value as ReportTypeInput)}
+            onChange={(e) => {
+              setReportType(e.target.value as ReportTypeInput);
+              setAgingCell(null);
+            }}
             className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
           >
             {reportTypeSchema.options.map((type) => (
@@ -152,6 +168,7 @@ export default function ReportsPage() {
               onChange={(id) => {
                 setBranchId(id);
                 setStaffId('');
+                setAgingCell(null);
               }}
             />
           </label>
@@ -222,7 +239,14 @@ export default function ReportsPage() {
           {getApiErrorMessage(reportQuery.error, 'Rapor yüklenemedi.')}
         </p>
       )}
-      {reportQuery.isSuccess && <ReportTable reportType={reportType} rows={reportQuery.data} />}
+      {reportQuery.isSuccess && (
+        <ReportTable
+          reportType={reportType}
+          rows={reportQuery.data}
+          {...(reportType === 'AGING_REPORT' ? { rowAction: agingRowAction } : {})}
+        />
+      )}
+      {reportType === 'AGING_REPORT' && agingCell && <AgingDrillThrough cell={agingCell} onClose={() => setAgingCell(null)} />}
     </div>
   );
 }

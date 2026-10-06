@@ -315,3 +315,34 @@ describe('login timing (email enumeration)', () => {
     }
   });
 });
+
+describe('socket room joins are rate limited per socket', () => {
+  it('acks the first JOIN_LIMIT joins (mixed events) and refuses the rest before any lookup', async () => {
+    const { JOIN_LIMIT } = await import('../src/realtime/joinRateLimit.js');
+    const url = await openSocket(agent.token);
+
+    // Socket.IO v4 over long-polling: `42<ackId>[event, arg]` emits with an
+    // ack, `43<ackId>[result]` is the ack; packets are \x1e-separated.
+    const total = JOIN_LIMIT + 5;
+    const packets = Array.from({ length: total }, (_, i) =>
+      i % 2 === 0 ? `42${i}${JSON.stringify(['join:branch', branch.id])}` : `42${i}${JSON.stringify(['join:file', randomUUID()])}`,
+    );
+    await fetch(url, { method: 'POST', body: packets.join('\x1e'), headers: { 'content-type': 'text/plain' } });
+
+    const acks = new Map<number, boolean>();
+    const deadline = Date.now() + 10_000;
+    while (acks.size < total && Date.now() < deadline) {
+      const text = await (await fetch(url, { signal: AbortSignal.timeout(5_000) })).text();
+      for (const packet of text.split('\x1e')) {
+        const m = /^43(\d+)\[(true|false)\]$/.exec(packet);
+        if (m) acks.set(Number(m[1]), m[2] === 'true');
+      }
+    }
+    expect(acks.size).toBe(total);
+    // Branch joins to the agent's own branch are allowed; random file ids
+    // are not theirs — so within the budget, even ids succeed, odd fail.
+    for (let i = 0; i < JOIN_LIMIT; i += 1) expect(acks.get(i), `join ${i}`).toBe(i % 2 === 0);
+    // Past the budget, even an otherwise-allowed branch join is refused.
+    for (let i = JOIN_LIMIT; i < total; i += 1) expect(acks.get(i), `join ${i}`).toBe(false);
+  });
+});

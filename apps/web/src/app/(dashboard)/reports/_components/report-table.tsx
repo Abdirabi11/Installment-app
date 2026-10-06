@@ -13,7 +13,11 @@ const ROW_CLASS: Record<RowEmphasis, string> = {
 // columns (@alacak-takip/shared — the same ones the export worker renders
 // files with) map each to Turkish headers and formatted cells: ids become
 // names, minor units become "405.700,00 ₺", roll-up rows are emphasised.
-export function ReportTable({ reportType, rows }: { reportType: ReportTypeInput; rows: ReportRow[] }) {
+// An optional per-row action (the aging report's drill-through): rendered
+// as a trailing button column on the rows `enabled` accepts.
+export type ReportRowAction = { label: string; enabled: (row: ReportRow) => boolean; onSelect: (row: ReportRow) => void };
+
+export function ReportTable({ reportType, rows, rowAction }: { reportType: ReportTypeInput; rows: ReportRow[]; rowAction?: ReportRowAction }) {
   const lookups = useLookupNames();
 
   if (rows.length === 0) {
@@ -32,6 +36,11 @@ export function ReportTable({ reportType, rows }: { reportType: ReportTypeInput;
                 {col.header}
               </th>
             ))}
+            {rowAction && (
+              <th scope="col" className="px-4 py-3">
+                <span className="sr-only">{rowAction.label}</span>
+              </th>
+            )}
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
@@ -47,6 +56,15 @@ export function ReportTable({ reportType, rows }: { reportType: ReportTypeInput;
                     {cellText(col.cell(row, lookups))}
                   </td>
                 ))}
+                {rowAction && (
+                  <td className="whitespace-nowrap px-4 py-2 text-right">
+                    {rowAction.enabled(row) && (
+                      <button type="button" onClick={() => rowAction.onSelect(row)} className="text-blue-700 underline-offset-2 hover:underline">
+                        {rowAction.label}
+                      </button>
+                    )}
+                  </td>
+                )}
               </tr>
             );
           })}

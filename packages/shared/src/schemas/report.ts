@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { paginationSchema } from './common.js';
 import { riskLevelSchema } from './customer.js';
 import { fileStatusSchema } from './file.js';
 import { paymentMethodSchema } from './plan.js';
@@ -46,8 +47,12 @@ export type BranchOnlyFilterInput = z.infer<typeof branchOnlyFilterSchema>;
 
 // Aging report and cash-flow projection are point-in-time snapshots (as of
 // today), not historical windows — no date range to validate.
-export const agingDrillThroughQuerySchema = branchOnlyFilterSchema.extend({
-  bucket: z.string().min(1),
+// Paginated (same page/pageSize contract as every other list endpoint, max
+// 100 per page): a SERIOUS bucket across all branches can hold tens of
+// thousands of installments, and an unbounded result was one request away
+// from a multi-megabyte response and a long-running query.
+export const agingDrillThroughQuerySchema = branchOnlyFilterSchema.merge(paginationSchema).extend({
+  bucket: z.string().min(1).max(64),
 });
 export type AgingDrillThroughQueryInput = z.infer<typeof agingDrillThroughQuerySchema>;
 

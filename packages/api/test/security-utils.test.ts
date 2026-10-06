@@ -163,3 +163,20 @@ describe('recovery codes', () => {
     expect(hashRecoveryCode(generateRecoveryCode())).not.toBe(hashRecoveryCode(code));
   });
 });
+
+describe('database connection pool bound', () => {
+  it('appends connection_limit when DATABASE_URL has none, keeping every other parameter', async () => {
+    const { withConnectionLimit } = await import('../src/db.js');
+    const url = new URL(withConnectionLimit('postgresql://u:p%40ss@db:5432/app?schema=public', 10));
+    expect(url.searchParams.get('connection_limit')).toBe('10');
+    expect(url.searchParams.get('schema')).toBe('public');
+    expect(url.password).toBe('p%40ss');
+    expect(url.host).toBe('db:5432');
+  });
+
+  it("never overrides an operator's explicit connection_limit", async () => {
+    const { withConnectionLimit } = await import('../src/db.js');
+    const url = new URL(withConnectionLimit('postgresql://u:p@db:5432/app?schema=public&connection_limit=25', 10));
+    expect(url.searchParams.getAll('connection_limit')).toEqual(['25']);
+  });
+});

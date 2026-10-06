@@ -328,16 +328,24 @@ export type AgingDrillThroughRow = {
   overdueAmount: string;
 };
 
-export const getAgingDrillThrough = async (bucket: string, branchId?: string): Promise<AgingDrillThroughRow[]> => {
-  const rows = await prisma.$queryRaw`
-    SELECT
-      i.id AS "installmentId",
-      f.id AS "fileId",
-      f."customerId" AS "customerId",
-      cu."fullName" AS "customerName",
-      i."dueDate" AS "dueDate",
-      (CURRENT_DATE - i."dueDate") AS "daysOverdue",
-      (i.amount - i."paidAmount") AS "overdueAmount"
+export type AgingDrillThroughPage = {
+  items: AgingDrillThroughRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+};
+
+// One page of the installments behind a bucket cell. Ordered by daysOverdue
+// DESC with the installment id as a tiebreaker — many installments share a
+// due date, and without a total order LIMIT/OFFSET could repeat or skip rows
+// across pages. The count is a separate query (not COUNT(*) OVER ()) so a
+// page past the end still reports the real total.
+export const getAgingDrillThrough = async (
+  bucket: string,
+  branchId: string | undefined,
+  pagination: { page: number; pageSize: number },
+): Promise<AgingDrillThroughPage> => {
+  const fromWhere = Prisma.sql`
     FROM "Installment" i
     JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
     JOIN "ReceivableFile" f ON f.id = p."fileId"
@@ -345,19 +353,42 @@ export const getAgingDrillThrough = async (bucket: string, branchId?: string): P
     WHERE i.status IN ('OVERDUE', 'PARTIAL_OVERDUE')
       AND ${AGING_BUCKET_CASE_SQL} = ${bucket}
       ${branchFilterSql(branchId)}
-    ORDER BY "daysOverdue" DESC
   `;
+  const offset = (pagination.page - 1) * pagination.pageSize;
+
+  const [rows, countRows] = await Promise.all([
+    prisma.$queryRaw`
+      SELECT
+        i.id AS "installmentId",
+        f.id AS "fileId",
+        f."customerId" AS "customerId",
+        cu."fullName" AS "customerName",
+        i."dueDate" AS "dueDate",
+        (CURRENT_DATE - i."dueDate") AS "daysOverdue",
+        (i.amount - i."paidAmount") AS "overdueAmount"
+      ${fromWhere}
+      ORDER BY "daysOverdue" DESC, i.id
+      LIMIT ${pagination.pageSize} OFFSET ${offset}
+    `,
+    prisma.$queryRaw`SELECT COUNT(*) AS "total" ${fromWhere}`,
+  ]);
 
   const parsed = z.array(agingDrillThroughRowSchema).parse(rows);
-  return parsed.map((r) => ({
-    installmentId: r.installmentId,
-    fileId: r.fileId,
-    customerId: r.customerId,
-    customerName: r.customerName,
-    dueDate: r.dueDate,
-    daysOverdue: Number(r.daysOverdue),
-    overdueAmount: minorUnits(r.overdueAmount),
-  }));
+  const [{ total }] = z.tuple([z.object({ total: countSchema })]).parse(countRows);
+  return {
+    items: parsed.map((r) => ({
+      installmentId: r.installmentId,
+      fileId: r.fileId,
+      customerId: r.customerId,
+      customerName: r.customerName,
+      dueDate: r.dueDate,
+      daysOverdue: Number(r.daysOverdue),
+      overdueAmount: minorUnits(r.overdueAmount),
+    })),
+    total: Number(total),
+    page: pagination.page,
+    pageSize: pagination.pageSize,
+  };
 };
 
 // ══════════════════════════════════════════════════════════════════════

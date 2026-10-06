@@ -13,6 +13,7 @@ import { TokenInvalidError, verifyAccessToken } from '../security/jwt.js';
 import { assertMfaSatisfied } from '../security/mfaPolicy.js';
 import { assertSessionAlive } from '../services/session.service.js';
 import { fileScopeFilter } from '../services/file.service.js';
+import { createJoinRateLimiter } from './joinRateLimit.js';
 
 // §21 — "Socket.IO with the Redis adapter so instances can scale
 // horizontally. JWT-authenticated on connect; the same AuthContext and
@@ -63,6 +64,8 @@ const canJoinBranch = (auth: AuthContext, branchId: string): boolean => {
       return false;
   }
 };
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const canJoinFile = async (auth: AuthContext, fileId: string): Promise<boolean> => {
   if (auth.role === Role.SYSTEM_ADMIN) {
@@ -118,7 +121,23 @@ export const initSocketServer = (httpServer: HttpServer): SocketServerHandle => 
       void socket.join(`session-family:${socket.sessionFamilyId}`);
     }
 
+    const joinLimiter = createJoinRateLimiter();
+    // Drops a join over the per-socket budget (realtime/joinRateLimit.ts)
+    // before any scope check or query runs; the client sees ack(false), the
+    // same as an unauthorized join.
+    const joinAllowed = (event: string): boolean => {
+      if (joinLimiter.tryAcquire(Date.now())) {
+        return true;
+      }
+      logWithContext('warn', 'socket join rate limit exceeded', { event, userId: auth.userId, socketId: socket.id });
+      return false;
+    };
+
     socket.on('join:branch', (branchId: unknown, ack?: (ok: boolean) => void) => {
+      if (!joinAllowed('join:branch')) {
+        ack?.(false);
+        return;
+      }
       const ok = typeof branchId === 'string' && canJoinBranch(auth, branchId);
       if (ok) {
         void socket.join(`branch:${branchId as string}`);
@@ -139,7 +158,13 @@ export const initSocketServer = (httpServer: HttpServer): SocketServerHandle => 
     });
 
     socket.on('join:file', (fileId: unknown, ack?: (ok: boolean) => void) => {
-      if (typeof fileId !== 'string') {
+      if (!joinAllowed('join:file')) {
+        ack?.(false);
+        return;
+      }
+      // Not a uuid can't be a file — refuse without a query (and without the
+      // Postgres cast error a malformed id would otherwise log as a failure).
+      if (typeof fileId !== 'string' || !UUID_PATTERN.test(fileId)) {
         ack?.(false);
         return;
       }

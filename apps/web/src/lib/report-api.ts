@@ -2,7 +2,14 @@ import type { ReportTypeInput } from '@alacak-takip/shared';
 
 import { apiClient } from './api-client';
 import { idempotencyHeaders } from './idempotency';
-import type { ExportStatusResult, ReportFilters, ReportRow, RequestExportInput, RequestExportResult } from './report-types';
+import type {
+  AgingDrillThroughPage,
+  ExportStatusResult,
+  ReportFilters,
+  ReportRow,
+  RequestExportInput,
+  RequestExportResult,
+} from './report-types';
 
 // financial-summary/collections/staff-performance require dateFrom+dateTo
 // (report.service.ts throws DATE_RANGE_REQUIRED server-side for the export
@@ -18,6 +25,17 @@ const LIVE_REPORT_PATHS: Record<ReportTypeInput, string> = {
 
 export const getReport = async (reportType: ReportTypeInput, filters: ReportFilters): Promise<ReportRow[]> => {
   const response = await apiClient.get<ReportRow[]>(LIVE_REPORT_PATHS[reportType], { params: filters });
+  return response.data;
+};
+
+// §30 drill-through, paginated server-side (max 100 per page).
+export const getAgingDrillThrough = async (params: {
+  bucket: string;
+  branchId?: string;
+  page: number;
+  pageSize: number;
+}): Promise<AgingDrillThroughPage> => {
+  const response = await apiClient.get<AgingDrillThroughPage>('/reports/aging/drill-through', { params });
   return response.data;
 };
 
