@@ -3,7 +3,7 @@ import './setup-env.js';
 import { describe, expect, it } from 'vitest';
 
 import { computeBlindIndex, decrypt, encrypt, normalizeForBlindIndex } from '../src/security/encryption.js';
-import { hashPassword, verifyPassword } from '../src/security/password.js';
+import { hashPassword, verifyPassword, verifyPasswordAgainstDummy } from '../src/security/password.js';
 import { generateRefreshToken, hashRefreshToken } from '../src/security/refreshToken.js';
 import {
   formatRecoveryCode,
@@ -25,6 +25,20 @@ describe('password hashing', () => {
     expect(hash).toContain('m=65536');
     expect(hash).toContain('t=3');
     expect(hash).toContain('p=4');
+  });
+
+  it('the dummy verification (unknown-email login) never matches and costs a real Argon2id verify', async () => {
+    const hash = await hashPassword('timing reference');
+    const startReal = performance.now();
+    await verifyPassword(hash, 'wrong password');
+    const real = performance.now() - startReal;
+    await verifyPasswordAgainstDummy('warm-up'); // the dummy hash is built at import; don't time that
+    const startDummy = performance.now();
+    await expect(verifyPasswordAgainstDummy('anything')).resolves.toBe(false);
+    const dummy = performance.now() - startDummy;
+    // Same parameters → same order of cost. Loose bounds: this guards against
+    // the dummy becoming a no-op, not against scheduler noise.
+    expect(dummy).toBeGreaterThan(real / 4);
   });
 });
 

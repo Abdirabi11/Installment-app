@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 import type { PrismaClient, Role as RoleType } from '@prisma/client';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Self-service password change and SYSTEM_ADMIN deactivation / reactivation,
 // through the real app against live Postgres and Redis.
@@ -284,5 +284,34 @@ describe('deactivating and reactivating users', () => {
     const res = await call('POST', `/admin/users/${admin.id}/deactivate`, { token: admin.token, body: { reason: 'oops' }, idempotent: true });
     expect(res.status).toBe(422);
     expect(res.body.error?.code).toBe('CANNOT_TARGET_SELF');
+  });
+});
+
+describe('login timing (email enumeration)', () => {
+  // Every failed login must run exactly one Argon2id verification, whether the
+  // email is unknown, the account is inactive, or the password is wrong —
+  // otherwise response time reveals which emails are registered.
+  it('unknown email, inactive account and wrong password each cost one Argon2id verify and fail identically', async () => {
+    const argon2 = (await import('argon2')).default;
+    const active = await makeUser(Role.COLLECTION_AGENT, 'timing-active');
+    const inactive = await makeUser(Role.COLLECTION_AGENT, 'timing-inactive');
+    await prisma.user.update({ where: { id: inactive.id }, data: { isActive: false } });
+
+    const spy = vi.spyOn(argon2, 'verify');
+    try {
+      for (const [email, password] of [
+        [`${TAG.toLowerCase()}-nobody@example.com`, PASSWORD],
+        [inactive.email, PASSWORD],
+        [active.email, 'Wrong-Passphrase-00'],
+      ] as const) {
+        spy.mockClear();
+        const res = await login(email, password);
+        expect(res.status, email).toBe(401);
+        expect(res.body.error, email).toMatchObject({ code: 'UNAUTHORIZED', message: 'Invalid credentials' });
+        expect(spy, email).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

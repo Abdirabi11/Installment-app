@@ -1,4 +1,6 @@
 version: 2
-paths-ignored:
-  - "packages/api/test/**"
-  - "packages/domain/test/**"
+# No path exclusions: test code is scanned too, so a real secret hardcoded in a
+# test fixture is caught like one anywhere else. Fixture values must be
+# obviously fake (e.g. "Original-Passphrase-77"); if a specific known-safe
+# finding ever needs silencing, use `ggshield secret ignore` for that one
+# match rather than excluding a whole directory.

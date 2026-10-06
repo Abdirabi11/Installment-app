@@ -62,7 +62,7 @@ class DomainEventEmitter {
 
   emit(event: DomainEvent): void {
     this.emitter.emit(event.type, event);
-  }
+ }
 }
 
 export const events = new DomainEventEmitter();

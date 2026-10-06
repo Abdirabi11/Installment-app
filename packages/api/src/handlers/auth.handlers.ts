@@ -23,7 +23,7 @@ import {
   verifyTotpEnrollmentToken,
 } from '../security/jwt.js';
 import { assertMfaSatisfied, isMfaMandatory } from '../security/mfaPolicy.js';
-import { verifyPassword } from '../security/password.js';
+import { verifyPassword, verifyPasswordAgainstDummy } from '../security/password.js';
 import { writeSecurityEvent } from '../services/audit.service.js';
 import {
   completeTotpEnrollment,
@@ -153,7 +153,13 @@ export const login = async (req: Request, res: Response): Promise<void> => {
   const meta = sessionMetaFrom(req);
 
   const user = await prisma.user.findUnique({ where: { email } });
-  if (!user || !user.isActive || !(await verifyPassword(user.passwordHash, password))) {
+  // Every failure path pays for exactly one Argon2id verification — unknown
+  // email (against a dummy hash) and inactive account included — so response
+  // time can't be used to enumerate registered or deactivated emails.
+  const passwordMatches = user
+    ? await verifyPassword(user.passwordHash, password)
+    : await verifyPasswordAgainstDummy(password);
+  if (!user || !user.isActive || !passwordMatches) {
     // §14.1 "failed logins by account and IP" — recorded even when the
     // account doesn't exist or is inactive, so a login-guessing spray is
     // visible on the security screen the same as a wrong password would be.
