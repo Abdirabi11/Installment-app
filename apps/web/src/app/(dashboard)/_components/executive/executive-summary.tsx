@@ -63,9 +63,9 @@ export function ExecutiveSummary({ dateFrom, dateTo }: { dateFrom?: string | und
         <CashFlowCard s={s} />
         <RiskCard s={s} />
       </div>
-      <PersonnelScorecard s={s} />
       {/* A branch manager's summary covers one branch: nothing to compare. */}
       {s.scopeBranchId === null && <BranchComparison s={s} />}
+      <PersonnelScorecard s={s} />
     </div>
   );
 }
