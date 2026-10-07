@@ -243,13 +243,23 @@ export const getCollectionReport = async (
 // bucketFor() in application code, so it cannot call the pure function
 // directly the way aging.service.ts does. If DEFAULT_AGING_BUCKETS ever
 // changes, this CASE expression needs the same edit.
+//
+// `asOf` — "today" for every point-in-time query in this file — is passed
+// in by the caller as the İstanbul calendar day (localDate.util.ts's
+// istanbulDbDate), never Postgres's CURRENT_DATE: that follows the database
+// session's TimeZone setting, which differs between deployments (UTC in the
+// postgres image) and is a day behind İstanbul from 00:00 to 03:00.
 // ══════════════════════════════════════════════════════════════════════
-const AGING_BUCKET_CASE_SQL = Prisma.sql`
+// Bound as the literal day "YYYY-MM-DD", not a Date: a timestamp parameter
+// cast with ::date would pass through the session TimeZone again.
+const sqlDay = (d: Date): string => d.toISOString().slice(0, 10);
+
+const agingBucketCaseSql = (asOf: Date) => Prisma.sql`
   CASE
-    WHEN (CURRENT_DATE - i."dueDate") BETWEEN 1 AND 7 THEN 'EARLY'
-    WHEN (CURRENT_DATE - i."dueDate") BETWEEN 8 AND 30 THEN 'FOLLOW_UP'
-    WHEN (CURRENT_DATE - i."dueDate") BETWEEN 31 AND 60 THEN 'SERIOUS'
-    WHEN (CURRENT_DATE - i."dueDate") BETWEEN 61 AND 90 THEN 'CRITICAL'
+    WHEN (${sqlDay(asOf)}::date - i."dueDate") BETWEEN 1 AND 7 THEN 'EARLY'
+    WHEN (${sqlDay(asOf)}::date - i."dueDate") BETWEEN 8 AND 30 THEN 'FOLLOW_UP'
+    WHEN (${sqlDay(asOf)}::date - i."dueDate") BETWEEN 31 AND 60 THEN 'SERIOUS'
+    WHEN (${sqlDay(asOf)}::date - i."dueDate") BETWEEN 61 AND 90 THEN 'CRITICAL'
     ELSE 'LEGAL_CANDIDATE'
   END
 `;
@@ -270,7 +280,7 @@ export type AgingReportRow = {
   totalOverdueAmount: string;
 };
 
-export const getAgingReport = async (branchId?: string): Promise<AgingReportRow[]> => {
+export const getAgingReport = async (asOf: Date, branchId?: string): Promise<AgingReportRow[]> => {
   const rows = await prisma.$queryRaw`
     WITH overdue AS (
       SELECT
@@ -278,7 +288,7 @@ export const getAgingReport = async (branchId?: string): Promise<AgingReportRow[
         f.id AS "fileId",
         f."branchId" AS "branchId",
         (i.amount - i."paidAmount") AS "overdueAmount",
-        ${AGING_BUCKET_CASE_SQL} AS bucket
+        ${agingBucketCaseSql(asOf)} AS bucket
       FROM "Installment" i
       JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
       JOIN "ReceivableFile" f ON f.id = p."fileId"
@@ -341,6 +351,7 @@ export type AgingDrillThroughPage = {
 // across pages. The count is a separate query (not COUNT(*) OVER ()) so a
 // page past the end still reports the real total.
 export const getAgingDrillThrough = async (
+  asOf: Date,
   bucket: string,
   branchId: string | undefined,
   pagination: { page: number; pageSize: number },
@@ -351,7 +362,7 @@ export const getAgingDrillThrough = async (
     JOIN "ReceivableFile" f ON f.id = p."fileId"
     JOIN "Customer" cu ON cu.id = f."customerId"
     WHERE i.status IN ('OVERDUE', 'PARTIAL_OVERDUE')
-      AND ${AGING_BUCKET_CASE_SQL} = ${bucket}
+      AND ${agingBucketCaseSql(asOf)} = ${bucket}
       ${branchFilterSql(branchId)}
   `;
   const offset = (pagination.page - 1) * pagination.pageSize;
@@ -364,7 +375,7 @@ export const getAgingDrillThrough = async (
         f."customerId" AS "customerId",
         cu."fullName" AS "customerName",
         i."dueDate" AS "dueDate",
-        (CURRENT_DATE - i."dueDate") AS "daysOverdue",
+        (${sqlDay(asOf)}::date - i."dueDate") AS "daysOverdue",
         (i.amount - i."paidAmount") AS "overdueAmount"
       ${fromWhere}
       ORDER BY "daysOverdue" DESC, i.id
@@ -415,12 +426,12 @@ export type CashFlowRow = {
   totalDue: string;
 };
 
-export const getCashFlowProjection = async (branchId?: string): Promise<CashFlowRow[]> => {
+export const getCashFlowProjection = async (asOf: Date, branchId?: string): Promise<CashFlowRow[]> => {
   const rows = await prisma.$queryRaw`
     WITH upcoming AS (
       SELECT
         f."branchId" AS "branchId",
-        (i."dueDate" - CURRENT_DATE) AS "daysUntilDue",
+        (i."dueDate" - ${sqlDay(asOf)}::date) AS "daysUntilDue",
         (i.amount - i."paidAmount") AS "dueAmount"
       FROM "Installment" i
       JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
@@ -589,6 +600,7 @@ export type DashboardKpiFilters = {
 };
 
 export const getDashboardKpis = async (
+  asOf: Date,
   dateFrom: Date,
   dateTo: Date,
   filters: DashboardKpiFilters = {},
@@ -625,7 +637,7 @@ export const getDashboardKpis = async (
     collection_agg AS (
       SELECT
         c."fileId" AS "fileId",
-        SUM(c.amount) FILTER (WHERE c."paidAt" = CURRENT_DATE) AS "collectedToday",
+        SUM(c.amount) FILTER (WHERE c."paidAt" = ${sqlDay(asOf)}::date) AS "collectedToday",
         SUM(c.amount) FILTER (WHERE c."paidAt" >= ${dateFrom}::date AND c."paidAt" <= ${dateTo}::date) AS "collectedInPeriod"
       FROM "Collection" c
       WHERE c."cancelledAt" IS NULL

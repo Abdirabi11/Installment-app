@@ -85,8 +85,11 @@ export const useRealtimeDashboard = (activeFilterBranchId?: string): void => {
 
     const sock = getSocket(accessToken);
 
+    // Same trigger moves the Raporlar figures (['report', …]) — a collection
+    // posted by someone else must not leave an open report stale.
     const handleInvalidate = (): void => {
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['report'] });
     };
 
     const join = (): void => {

@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { prisma } from '../db.js';
 import { logWithContext } from '../observability/logger.js';
 import { reconciliationLastRunTimestamp, reconciliationMismatchesTotal } from '../observability/metrics.js';
-import { toLocalDate } from './localDate.util.js';
+import { istanbulDate, toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits } from './money.util.js';
 
 // §12.3 — "the single most important job. Independently recomputes from
@@ -392,7 +392,7 @@ export const runNightlyReconciliation = async (now: Date): Promise<NightlyReconc
     PLAN_INV1: await checkPlanInv1(),
     ADVANCE_USED_AMOUNT: await checkAdvanceUsedAmount(),
     ACTIVE_PLAN_COUNT: await checkActivePlanCount(),
-    INSTALLMENT_STATUS: await checkInstallmentStatus(toLocalDate(now)),
+    INSTALLMENT_STATUS: await checkInstallmentStatus(istanbulDate(now)),
   };
   const totalMismatches = Object.values(byCheck).reduce((sum, n) => sum + n, 0);
 

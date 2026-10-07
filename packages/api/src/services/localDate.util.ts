@@ -16,6 +16,11 @@ export const istanbulDate = (instant: Date): LocalDate => toLocalDate(new Date(i
 
 export const localDateToJsDate = (d: LocalDate): Date => new Date(Date.UTC(d.year, d.month - 1, d.day));
 
+// The İstanbul calendar day of `instant` in the form Prisma uses for
+// @db.Date (UTC midnight) — "today" as a SQL parameter (`${asOf}::date`)
+// instead of CURRENT_DATE, which follows the database session's time zone.
+export const istanbulDbDate = (instant: Date): Date => localDateToJsDate(istanbulDate(instant));
+
 // The instant İstanbul's calendar day "YYYY-MM-DD" begins (00:00 UTC+3).
 // For filtering timestamps by the days a user picks: [start(d), start(d+1)).
 export const istanbulDayStart = (isoDay: string, plusDays = 0): Date => {

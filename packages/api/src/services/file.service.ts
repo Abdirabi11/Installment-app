@@ -10,7 +10,7 @@ import { assertAssignableInBranch } from './assignee.util.js';
 import { writeAuditLog } from './audit.service.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
 import { generateFileNo } from './sequence.util.js';
-import { instantDayRange, localDateToJsDate, toLocalDate } from './localDate.util.js';
+import { instantDayRange, istanbulDate, localDateToJsDate } from './localDate.util.js';
 
 // §13.1 — the exact scopeFilter shape given in the architecture, applied to
 // ReceivableFile instead of the example's generic ctx.
@@ -184,11 +184,11 @@ const hasOverdueInstallment = (dueDate?: Prisma.DateTimeFilter): Prisma.Receivab
 });
 
 // health / agingBucket: the dashboard's payment-health split, over active
-// files only. "Today" is the executive summary's (UTC calendar day), so a
+// files only. "Today" is the executive summary's (İstanbul calendar day), so a
 // chart segment and the list it opens count the same files.
 const healthFilters = (query: SearchFileInput, now: Date): Prisma.ReceivableFileWhereInput[] => {
   if (query.agingBucket) {
-    const range = bucketDueDateRange(query.agingBucket, toLocalDate(now));
+    const range = bucketDueDateRange(query.agingBucket, istanbulDate(now));
     if (!range) return [{ id: { in: [] } }];
     const dueDate: Prisma.DateTimeFilter = { lte: localDateToJsDate(range.to), ...(range.from ? { gte: localDateToJsDate(range.from) } : {}) };
     return [{ status: 'ACTIVE' }, hasOverdueInstallment(dueDate)];

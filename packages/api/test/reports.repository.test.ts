@@ -31,6 +31,11 @@ const FIXTURE_TAG = `RPT-${Date.now()}`;
 const today = new Date();
 const daysAgo = (n: number) => new Date(today.getTime() - n * 86_400_000);
 const daysFromNow = (n: number) => new Date(today.getTime() + n * 86_400_000);
+// "Today" for the point-in-time queries, injected (production passes the
+// İstanbul day). The fixtures' due dates are stored as the UTC day of
+// daysAgo(n), so the matching asOf is today's UTC day — independent of the
+// clock and of the database session's TimeZone.
+const asOf = new Date(today.toISOString().slice(0, 10));
 const dateFrom = daysAgo(90);
 const dateTo = daysFromNow(90);
 
@@ -166,7 +171,7 @@ describe('reports.repository — getCollectionReport', () => {
 
 describe('reports.repository — getAgingReport / getAgingDrillThrough', () => {
   it('buckets overdue installments per branch and includes a branch subtotal row', async () => {
-    const rows = await reports.getAgingReport(branchA.id);
+    const rows = await reports.getAgingReport(asOf, branchA.id);
 
     const early = rows.find((r) => r.bucket === 'EARLY');
     const serious = rows.find((r) => r.bucket === 'SERIOUS');
@@ -179,13 +184,13 @@ describe('reports.repository — getAgingReport / getAgingDrillThrough', () => {
   });
 
   it('buckets a different branch into CRITICAL independently', async () => {
-    const rows = await reports.getAgingReport(branchB.id);
+    const rows = await reports.getAgingReport(asOf, branchB.id);
     const critical = rows.find((r) => r.bucket === 'CRITICAL');
     expect(critical?.totalOverdueAmount).toBe('20000'); // 200.00 TRY
   });
 
   it('drills through a bucket to the exact installment behind it', async () => {
-    const { items: rows, total, page, pageSize } = await reports.getAgingDrillThrough('EARLY', branchA.id, { page: 1, pageSize: 20 });
+    const { items: rows, total, page, pageSize } = await reports.getAgingDrillThrough(asOf, 'EARLY', branchA.id, { page: 1, pageSize: 20 });
     expect(rows).toHaveLength(1);
     expect(total).toBe(1);
     expect({ page, pageSize }).toEqual({ page: 1, pageSize: 20 });
@@ -193,6 +198,12 @@ describe('reports.repository — getAgingReport / getAgingDrillThrough', () => {
     expect(rows[0]?.customerName).toBe('Customer A');
     expect(rows[0]?.overdueAmount).toBe('30000');
     expect(rows[0]?.daysOverdue).toBe(5);
+  });
+
+  it('measures overdue days from the injected asOf day, not the database clock', async () => {
+    const nextDay = new Date(asOf.getTime() + 86_400_000);
+    const { items } = await reports.getAgingDrillThrough(nextDay, 'EARLY', branchA.id, { page: 1, pageSize: 20 });
+    expect(items.find((r) => r.installmentId === installmentA2Id)?.daysOverdue).toBe(6);
   });
 
   it('paginates the drill-through: stable order across pages even with tied due dates, real total past the end', async () => {
@@ -222,7 +233,7 @@ describe('reports.repository — getAgingReport / getAgingDrillThrough', () => {
 
       const pages = [];
       for (const pageNo of [1, 2, 3]) {
-        pages.push(await reports.getAgingDrillThrough('EARLY', branchC.id, { page: pageNo, pageSize: 2 }));
+        pages.push(await reports.getAgingDrillThrough(asOf, 'EARLY', branchC.id, { page: pageNo, pageSize: 2 }));
       }
       expect(pages.map((p) => p.items.length)).toEqual([2, 2, 1]);
       expect(pages.every((p) => p.total === 5)).toBe(true);
@@ -233,7 +244,7 @@ describe('reports.repository — getAgingReport / getAgingDrillThrough', () => {
       const days = pages.flatMap((p) => p.items.map((r) => r.daysOverdue));
       expect(days).toEqual([...days].sort((a, b) => b - a)); // most overdue first
 
-      const pastEnd = await reports.getAgingDrillThrough('EARLY', branchC.id, { page: 4, pageSize: 2 });
+      const pastEnd = await reports.getAgingDrillThrough(asOf, 'EARLY', branchC.id, { page: 4, pageSize: 2 });
       expect(pastEnd.items).toHaveLength(0);
       expect(pastEnd.total).toBe(5);
     } finally {
@@ -248,7 +259,7 @@ describe('reports.repository — getAgingReport / getAgingDrillThrough', () => {
 
 describe('reports.repository — getCashFlowProjection', () => {
   it('places already-overdue and near-term amounts in the 0-30 bucket for branch A', async () => {
-    const rows = await reports.getCashFlowProjection(branchA.id);
+    const rows = await reports.getCashFlowProjection(asOf, branchA.id);
     const branchRow = rows.find((r) => r.branchId === branchA.id);
     // 300 (overdue) + 500 (overdue remaining) + 400 (due in 20d) = 1200.00 TRY
     expect(branchRow?.due0To30).toBe('120000');
@@ -256,7 +267,7 @@ describe('reports.repository — getCashFlowProjection', () => {
   });
 
   it('places a 45-day-out amount in the 31-60 bucket for branch B', async () => {
-    const rows = await reports.getCashFlowProjection(branchB.id);
+    const rows = await reports.getCashFlowProjection(asOf, branchB.id);
     const branchRow = rows.find((r) => r.branchId === branchB.id);
     expect(branchRow?.due0To30).toBe('20000'); // the 65-day-overdue 200.00
     expect(branchRow?.due31To60).toBe('60000'); // the 45-day-out 600.00
@@ -283,7 +294,7 @@ describe('reports.repository — getStaffPerformance', () => {
 
 describe('reports.repository — getDashboardKpis', () => {
   it('scopes every indicator to branch A only', async () => {
-    const kpis = await reports.getDashboardKpis(dateFrom, dateTo, { branchId: branchA.id });
+    const kpis = await reports.getDashboardKpis(asOf, dateFrom, dateTo, { branchId: branchA.id });
     expect(kpis.totalFileCount).toBe(1);
     expect(kpis.activeFileCount).toBe(1);
     expect(kpis.overdueFileCount).toBe(1);
@@ -294,7 +305,7 @@ describe('reports.repository — getDashboardKpis', () => {
   });
 
   it('scopes every indicator to branch B independently', async () => {
-    const kpis = await reports.getDashboardKpis(dateFrom, dateTo, { branchId: branchB.id });
+    const kpis = await reports.getDashboardKpis(asOf, dateFrom, dateTo, { branchId: branchB.id });
     expect(kpis.totalFileCount).toBe(1);
     expect(kpis.overdueFileCount).toBe(1);
     expect(kpis.totalOutstandingBalance).toBe('80000'); // (200-0)+(600-0) = 800.00 TRY
@@ -303,9 +314,9 @@ describe('reports.repository — getDashboardKpis', () => {
   });
 
   it('filters by staffId down to that one file', async () => {
-    const kpis = await reports.getDashboardKpis(dateFrom, dateTo, { branchId: branchA.id, staffId: userA.id });
+    const kpis = await reports.getDashboardKpis(asOf, dateFrom, dateTo, { branchId: branchA.id, staffId: userA.id });
     expect(kpis.totalFileCount).toBe(1);
-    const noneForOtherStaff = await reports.getDashboardKpis(dateFrom, dateTo, { branchId: branchA.id, staffId: userB.id });
+    const noneForOtherStaff = await reports.getDashboardKpis(asOf, dateFrom, dateTo, { branchId: branchA.id, staffId: userB.id });
     expect(noneForOtherStaff.totalFileCount).toBe(0);
   });
 });

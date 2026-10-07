@@ -280,7 +280,8 @@ describe('the report-export worker', () => {
 
     // Same rows as the live report for the same scope — in Turkish, with
     // the branch's name, and the amount in lira (500,00), not kuruş (50000).
-    const expected = await getAgingReport(branch.id);
+    const { istanbulDbDate } = await import('../src/services/localDate.util.js');
+    const expected = await getAgingReport(istanbulDbDate(new Date()), branch.id);
     const lines = bytes.toString('utf8').replace(/^\uFEFF/, '').trimEnd().split('\r\n');
     expect(lines[0]).toBe('Şube;Gecikme Grubu;Dosya;Taksit;Gecikmiş Tutar (₺)');
     expect(lines.length - 1).toBe(expected.length);

@@ -16,6 +16,7 @@ import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { resolveBranchStaffScope } from '../security/scope.js';
 import { emitToUser } from '../realtime/emitter.js';
+import { istanbulDbDate } from '../services/localDate.util.js';
 import { buildCsv, buildExcelWorkbook, buildPdfReport, type ReportDocument, type ReportRow } from './renderers.js';
 
 // Reports that read a historical window need one; aging/cash-flow are
@@ -103,9 +104,9 @@ const fetchReportRows = async (data: ExportJobData): Promise<ReportRow[]> => {
         ...(filters.method !== undefined ? { method: filters.method } : {}),
       });
     case 'AGING_REPORT':
-      return getAgingReport(filters.branchId);
+      return getAgingReport(istanbulDbDate(new Date()), filters.branchId);
     case 'CASH_FLOW':
-      return getCashFlowProjection(filters.branchId);
+      return getCashFlowProjection(istanbulDbDate(new Date()), filters.branchId);
     case 'STAFF_PERFORMANCE':
       return getStaffPerformance(new Date(filters.dateFrom as string), new Date(filters.dateTo as string), filters.branchId);
   }

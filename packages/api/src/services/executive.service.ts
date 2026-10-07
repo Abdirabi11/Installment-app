@@ -20,7 +20,7 @@ import {
 } from '../repositories/sql/reports.repository.js';
 import type { AuthContext } from '../security/authContext.js';
 import { ForbiddenError } from '../security/errors.js';
-import { toLocalDate } from './localDate.util.js';
+import { istanbulDate, toLocalDate } from './localDate.util.js';
 
 // Who may see the summary, and of what (§13.1): GENERAL_MANAGER and
 // ACCOUNTING every branch; a BRANCH_MANAGER only their own branch — every
@@ -88,7 +88,7 @@ const toFigures = (row: ExecutiveRow): ExecutiveFigures => {
 export const getExecutiveSummary = async (auth: AuthContext, query: ExecutiveSummaryQueryInput, now: Date): Promise<ExecutiveSummary> => {
   const scope = resolveExecutiveScope(auth);
 
-  const today = toLocalDate(now);
+  const today = istanbulDate(now);
   const asOf = iso(today);
   const dateFrom = query.dateFrom ? iso(toLocalDate(query.dateFrom)) : iso({ ...today, day: 1 });
   const dateTo = query.dateTo ? iso(toLocalDate(query.dateTo)) : asOf;

@@ -260,7 +260,7 @@ export const applyAdvanceToFile = async (
     throw new DomainError('NO_ACTIVE_PLAN', 'File has no ACTIVE installment plan');
   }
 
-  const today = toLocalDate(now);
+  const today = istanbulDate(now);
   const snapshot: InstallmentSnapshot[] = plan.installments.map((i) => ({
     id: i.id,
     seq: i.seq,
@@ -604,7 +604,7 @@ const postCollectionCore = async (
     amount: decimalToMinorUnits(i.amount),
     paidAmount: decimalToMinorUnits(i.paidAmount),
   }));
-  const today = toLocalDate(now);
+  const today = istanbulDate(now);
 
   // 3. Pure domain call.
   const mode: AllocationMode = input.mode;
@@ -961,7 +961,7 @@ const cancelCollectionCore = async (
       delta: -decimalToMinorUnits(a.amount),
     })),
     effectiveDate: now,
-    today: toLocalDate(now),
+    today: istanbulDate(now),
     allowFileReopen: true,
   });
 

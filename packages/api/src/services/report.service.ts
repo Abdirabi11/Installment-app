@@ -22,6 +22,7 @@ import {
 } from '../repositories/sql/reports.repository.js';
 import type { AuthContext } from '../security/authContext.js';
 import { resolveBranchStaffScope } from '../security/scope.js';
+import { istanbulDbDate } from './localDate.util.js';
 
 // §16/§13.1 — every live report endpoint goes through resolveBranchStaffScope
 // before touching the repository layer, exactly like dashboard.service.ts
@@ -51,7 +52,7 @@ export const getCollectionReportView = async (
 
 export const getAgingReportView = async (auth: AuthContext, query: BranchOnlyFilterInput): Promise<AgingReportRow[]> => {
   const scope = resolveBranchStaffScope(auth, query);
-  return getAgingReport(scope.branchId);
+  return getAgingReport(istanbulDbDate(new Date()), scope.branchId);
 };
 
 export const getAgingDrillThroughView = async (
@@ -59,12 +60,12 @@ export const getAgingDrillThroughView = async (
   query: AgingDrillThroughQueryInput,
 ): Promise<AgingDrillThroughPage> => {
   const scope = resolveBranchStaffScope(auth, query);
-  return getAgingDrillThrough(query.bucket, scope.branchId, { page: query.page, pageSize: query.pageSize });
+  return getAgingDrillThrough(istanbulDbDate(new Date()), query.bucket, scope.branchId, { page: query.page, pageSize: query.pageSize });
 };
 
 export const getCashFlowProjectionView = async (auth: AuthContext, query: BranchOnlyFilterInput): Promise<CashFlowRow[]> => {
   const scope = resolveBranchStaffScope(auth, query);
-  return getCashFlowProjection(scope.branchId);
+  return getCashFlowProjection(istanbulDbDate(new Date()), scope.branchId);
 };
 
 export const getStaffPerformanceView = async (

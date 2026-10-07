@@ -4,7 +4,7 @@ import { env } from './config/env.js';
 import { prisma } from './db.js';
 import { processExportJob } from './exports/export.service.js';
 import { bullConnection } from './jobs/connection.js';
-import { SWEEP_SCHEDULE } from './jobs/schedule.js';
+import { syncSweepSchedule } from './jobs/schedule.js';
 import { closeEmitter } from './realtime/emitter.js';
 import {
   deadLetterQueue,
@@ -27,7 +27,7 @@ import { startMetricsServer } from './observability/metrics.js';
 import { agingTaskGenerator, dailyStatusSweep } from './services/aging.service.js';
 import { purgeExpiredIdempotencyRecords } from './services/idempotency.service.js';
 import { dispatchDueNotifications, processNotification, type NotificationDeps } from './services/notification.service.js';
-import { toLocalDate } from './services/localDate.util.js';
+import { istanbulDate } from './services/localDate.util.js';
 import { evaluatePromises } from './services/promise.service.js';
 import { runNightlyReconciliation } from './services/reconciliation.service.js';
 import { createWebhookProcessor } from './webhooks/webhook.service.js';
@@ -94,7 +94,7 @@ const promiseWorker = new Worker<PromiseReevaluateJob>(
   'promise',
   async (job: Job<PromiseReevaluateJob>) => {
     const now = new Date();
-    const result = await evaluatePromises(toLocalDate(now), now, job.data.customerId);
+    const result = await evaluatePromises(istanbulDate(now), now, job.data.customerId);
     logWithContext('info', 'promise reevaluate (per-customer)', { jobId: job.id, ...result });
   },
   { connection: bullConnection },
@@ -121,7 +121,9 @@ const sweepWorker = new Worker<SweepJob>(
   'sweep',
   async (job: Job<SweepJob>) => {
     const now = new Date();
-    const today = toLocalDate(now);
+    // The İstanbul calendar day (§4.2) — never the UTC one, which is still
+    // yesterday until 03:00 İstanbul time.
+    const today = istanbulDate(now);
 
     switch (job.name) {
       case 'daily-status-sweep': {
@@ -207,12 +209,12 @@ attachFailureHandling(exportWorker, deadLetterQueue);
 
 // Registers the §12.2 schedule entries in jobs/schedule.ts (the rest —
 // legal-candidate-flagger, risk-recompute-all, etc. — belong to later
-// sprints). Calling queue.add with a `repeat` option is idempotent: BullMQ
-// upserts the repeatable job definition by name+pattern+data rather than
-// piling up duplicates on every worker restart.
+// sprints) as İstanbul-time job schedulers, removing any stale ones
+// (syncSweepSchedule). Idempotent across worker restarts and replicas.
 const registerSweepSchedule = async (): Promise<void> => {
-  for (const { name, pattern } of SWEEP_SCHEDULE) {
-    await sweepQueue.add(name, {}, { repeat: { pattern } });
+  const { removed } = await syncSweepSchedule(sweepQueue);
+  if (removed.length > 0) {
+    logWithContext('info', 'removed stale sweep schedulers', { removed });
   }
 };
 

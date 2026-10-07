@@ -49,6 +49,8 @@ export const invalidateAfterCollectionChange = async (queryClient: QueryClient, 
     queryClient.invalidateQueries({ queryKey: ['collections'] }),
     queryClient.invalidateQueries({ queryKey: ['files'] }),
     queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+    // Raporlar: every live report and the aging drill-through (['report', …]).
+    queryClient.invalidateQueries({ queryKey: ['report'] }),
     // Overpayments bank advances; cancellations void them; applications use them.
     queryClient.invalidateQueries({ queryKey: ['customer-advances'] }),
     queryClient.invalidateQueries({ queryKey: ['collection'] }),

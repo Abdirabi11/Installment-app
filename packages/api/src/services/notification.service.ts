@@ -6,7 +6,7 @@ import { isAutomatedCollectionMessage, renderTemplate, type Language, type Templ
 import type { Channel, MessageSender } from '../comms/types.js';
 import { prisma } from '../db.js';
 import type { NotificationJob } from '../jobs/queues.js';
-import { localDateToJsDate, toLocalDate } from './localDate.util.js';
+import { istanbulDate, localDateToJsDate, toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits } from './money.util.js';
 
 // ══════════ §17 notifications ══════════
@@ -192,7 +192,7 @@ export const processNotification = async (job: NotificationJob, deps: Notificati
   if (existing && TERMINAL.includes(existing.status)) return 'duplicate';
 
   const now = deps.now();
-  const context = await loadContext(job, toLocalDate(now));
+  const context = await loadContext(job, istanbulDate(now));
   if (!context) return 'obsolete';
   const { template, customer } = context;
 

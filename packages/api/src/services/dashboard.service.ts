@@ -4,6 +4,7 @@ import { redis } from '../redis.js';
 import { type DashboardKpiFilters, type DashboardKpis, getDashboardKpis } from '../repositories/sql/reports.repository.js';
 import type { AuthContext } from '../security/authContext.js';
 import { resolveBranchStaffScope } from '../security/scope.js';
+import { istanbulDbDate } from './localDate.util.js';
 
 const CACHE_TTL_SECONDS = 60;
 const CACHE_KEY_PREFIX = 'dashboard:v1';
@@ -25,7 +26,7 @@ const resolveScope = (auth: AuthContext, filters: DashboardFilterInput): Dashboa
 
 const isoDate = (d: Date): string => d.toISOString().slice(0, 10);
 
-const cacheKey = (scope: DashboardKpiFilters, dateFrom: Date, dateTo: Date): string =>
+const cacheKey = (scope: DashboardKpiFilters, dateFrom: Date, dateTo: Date, asOf: Date): string =>
   [
     CACHE_KEY_PREFIX,
     scope.branchId ?? 'ALL',
@@ -34,6 +35,7 @@ const cacheKey = (scope: DashboardKpiFilters, dateFrom: Date, dateTo: Date): str
     scope.fileStatus ?? 'ALL',
     isoDate(dateFrom),
     isoDate(dateTo),
+    isoDate(asOf), // "collected today" — a new İstanbul day is a new entry
   ].join(':');
 
 const startOfMonth = (d: Date): Date => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
@@ -48,16 +50,19 @@ export const getDashboard = async (
   now: Date,
 ): Promise<DashboardKpis> => {
   const scope = resolveScope(auth, filters);
-  const dateFrom = filters.dateFrom ?? startOfMonth(now);
-  const dateTo = filters.dateTo ?? now;
-  const key = cacheKey(scope, dateFrom, dateTo);
+  // İstanbul's calendar day, not the UTC one (a day behind until 03:00 —
+  // and on the 1st, a month behind).
+  const today = istanbulDbDate(now);
+  const dateFrom = filters.dateFrom ?? startOfMonth(today);
+  const dateTo = filters.dateTo ?? today;
+  const key = cacheKey(scope, dateFrom, dateTo, today);
 
   const cached = await redis.get(key);
   if (cached) {
     return JSON.parse(cached) as DashboardKpis;
   }
 
-  const kpis = await getDashboardKpis(dateFrom, dateTo, scope);
+  const kpis = await getDashboardKpis(today, dateFrom, dateTo, scope);
   await redis.set(key, JSON.stringify(kpis), 'EX', CACHE_TTL_SECONDS);
   return kpis;
 };

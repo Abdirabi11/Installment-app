@@ -1,5 +1,6 @@
 'use client';
 
+import { istanbulIsoDay } from '@alacak-takip/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
@@ -13,7 +14,7 @@ import { useAuthStore } from '@/store/auth.store';
 
 type WizardStep = 'FILE' | 'PLAN' | 'PREVIEW';
 
-const todayInputValue = (): string => new Date().toISOString().slice(0, 10);
+const todayInputValue = (): string => istanbulIsoDay(new Date());
 
 const STEP_LABELS: Record<WizardStep, string> = {
   FILE: 'Dosya Bilgileri',

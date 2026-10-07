@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  istanbulIsoDay,
   PAYMENT_METHOD_LABELS,
   paymentMethodSchema,
   REPORT_TYPE_LABELS,
@@ -21,7 +22,7 @@ import { getApiErrorMessage } from '@/lib/errors';
 import { useKeyedIdempotency } from '@/lib/idempotency';
 import { getReport, requestExport } from '@/lib/report-api';
 import type { ExportReadyPayload, ReportFilters, ReportRow, RequestExportInput } from '@/lib/report-types';
-import { useExportReadyNotifications } from '@/lib/socket';
+import { useExportReadyNotifications, useRealtimeDashboard } from '@/lib/socket';
 import { useAuthStore } from '@/store/auth.store';
 
 // reports.repository.ts's own query comments: aging/cash-flow are
@@ -30,11 +31,10 @@ import { useAuthStore } from '@/store/auth.store';
 const REPORTS_NEEDING_DATE_RANGE: ReadonlySet<ReportTypeInput> = new Set(['FINANCIAL_SUMMARY', 'COLLECTION_REPORT', 'STAFF_PERFORMANCE']);
 const EXPORT_FORMAT_LABELS: Record<ExportFormatInput, string> = { CSV: 'CSV', EXCEL: 'Excel', PDF: 'PDF' };
 
-const todayInputValue = (): string => new Date().toISOString().slice(0, 10);
-const startOfMonthInputValue = (): string => {
-  const d = new Date();
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString().slice(0, 10);
-};
+// İstanbul calendar days, not UTC: between 00:00 and 03:00 the UTC day (and
+// on the 1st, the UTC month) is still the previous one.
+const todayInputValue = (): string => istanbulIsoDay(new Date());
+const startOfMonthInputValue = (): string => `${todayInputValue().slice(0, 8)}01`;
 
 export default function ReportsPage() {
   const role = useAuthStore((s) => s.user?.role);
@@ -90,6 +90,9 @@ export default function ReportsPage() {
     ]);
   }, []);
   useExportReadyNotifications(onExportReady);
+  // Live refresh when a collection is posted/cancelled in the branch being
+  // viewed — the same dashboard:invalidate signal also invalidates ['report'].
+  useRealtimeDashboard(branchId || undefined);
 
   // A key per distinct export request while it is in flight: a double-click
   // on the same export queues one job, not two (INV-13).

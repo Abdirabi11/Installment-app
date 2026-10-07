@@ -18,7 +18,7 @@ import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { writeAuditLog } from './audit.service.js';
 import { fileScopeFilter } from './file.service.js';
-import { localDateToJsDate, toLocalDate } from './localDate.util.js';
+import { istanbulDate, localDateToJsDate, toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
 import { assertFileInScope } from './scopeGuard.js';
 import { generateReceiptNo } from './sequence.util.js';
@@ -333,7 +333,7 @@ export const activatePlan = async (
     // DUE_TODAY; a backdated one (migrated debt, a CUSTOM line in the past)
     // is already OVERDUE. Nothing is paid yet: the down payment is outside
     // the installments and has no allocations.
-    const today = toLocalDate(now);
+    const today = istanbulDate(now);
     for (const installment of existing.installments) {
       const status = deriveInstallmentStatus({
         amount: decimalToMinorUnits(installment.amount),

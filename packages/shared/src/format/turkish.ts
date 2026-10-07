@@ -64,3 +64,9 @@ export const formatBps = (bps: number | null): string => (bps === null ? '—' :
 // A calendar date as the İstanbul office reads it: 29.09.2026.
 const DATE_TR = new Intl.DateTimeFormat('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Istanbul' });
 export const formatDateTr = (date: Date): string => DATE_TR.format(date);
+
+// The İstanbul calendar day of an instant as "YYYY-MM-DD" — the value a date
+// input should default to. Never `toISOString().slice(0, 10)`: that is the
+// UTC day, which is still yesterday between 00:00 and 03:00 in İstanbul.
+const ISO_DAY_ISTANBUL = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Europe/Istanbul' });
+export const istanbulIsoDay = (instant: Date): string => ISO_DAY_ISTANBUL.format(instant);
