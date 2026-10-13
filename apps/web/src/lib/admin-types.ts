@@ -42,6 +42,14 @@ export type AdminBranch = { id: string; code: string; name: string; isActive: bo
 
 export type CreateUserResult = { user: AdminUser; temporaryPassword: string };
 
+// POST /admin/users/:userId/access — the user after the change, how many
+// sessions were ended, and the permissions the new role could not keep.
+// POST /admin/users/:userId/password-reset — the one-time temporary password,
+// as on create: shown once, never stored in the query cache.
+export type ResetPasswordResult = { user: AdminUser; temporaryPassword: string; sessionsRevoked: number };
+
+export type ChangeUserAccessResult = { user: AdminUser; sessionsRevoked: number; permissionsRevoked: PermissionInput[] };
+
 export type AdminSession = {
   id: string;
   familyId: string;

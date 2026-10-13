@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto';
 
-import type { CreateUserInput, GrantPermissionInput, ListUsersQueryInput } from '@alacak-takip/shared';
+import type { ChangeUserAccessInput, CreateUserInput, GrantPermissionInput, ListUsersQueryInput, UpdateUserInput } from '@alacak-takip/shared';
 import type { Permission, Prisma, Role } from '@prisma/client';
 
 import { prisma } from '../db.js';
+import { redis } from '../redis.js';
 import type { TraceContext } from '../middlewares/traceContext.js';
+import { logWithContext } from '../observability/logger.js';
 import { disconnectSessionFamily, disconnectUser } from '../realtime/emitter.js';
 import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
@@ -383,6 +385,222 @@ export const resetTotp = async (
   return result;
 };
 
+// The administrator corrects a user's display name and/or sign-in email.
+// The row is locked first so the audit row's oldValue is what was actually
+// replaced, even when two administrators edit at once. Fields submitted
+// unchanged are not changes; nothing changed writes no audit row. Sessions
+// are untouched: neither is a credential (the password and 2FA stay), and
+// the user sees the change at their next sign-in or refresh. An email must
+// stay unique, compared case-insensitively as on create.
+export const updateUser = async (
+  actor: AuthContext,
+  targetUserId: string,
+  input: UpdateUserInput,
+  trace: TraceContext | undefined,
+  meta: Meta,
+): Promise<AdminUserDto> =>
+  prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${targetUserId}::uuid FOR UPDATE`;
+    const target = await loadTarget(tx, targetUserId);
+    const fullName = input.fullName !== undefined && input.fullName !== target.fullName ? input.fullName : undefined;
+    const newEmail = input.email !== undefined && input.email !== target.email ? input.email : undefined;
+    if (fullName === undefined && newEmail === undefined) {
+      return tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
+    }
+    // Only a different address can clash; a letter-case fix of one's own cannot.
+    if (newEmail !== undefined && newEmail.toLowerCase() !== target.email.toLowerCase()) {
+      const clash = await tx.user.findFirst({ where: { email: { equals: newEmail, mode: 'insensitive' }, id: { not: targetUserId } } });
+      if (clash) {
+        throw new DomainError('EMAIL_TAKEN', 'A user with this email already exists');
+      }
+    }
+    const user = await tx.user.update({
+      where: { id: targetUserId },
+      data: { ...(fullName !== undefined ? { fullName } : {}), ...(newEmail !== undefined ? { email: newEmail } : {}) },
+      select: userDtoSelect,
+    });
+    await writeAuditLog(tx, trace, {
+      userId: actor.userId,
+      action: 'user.update',
+      entityType: 'User',
+      entityId: targetUserId,
+      oldValue: { ...(fullName !== undefined ? { fullName: target.fullName } : {}), ...(newEmail !== undefined ? { email: target.email } : {}) },
+      newValue: { ...(fullName !== undefined ? { fullName } : {}), ...(newEmail !== undefined ? { email: newEmail } : {}) },
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      note: input.reason,
+    });
+    return user;
+  });
+
+// ── Role & branch ──────────────────────────────────────────────────────────
+
+const ASSIGNABLE: ReadonlySet<Role> = new Set<Role>(['COLLECTION_AGENT', 'BRANCH_MANAGER']);
+
+// Changing who someone is (§13.1: what they may see is their role and
+// branch). MANAGE_USER_SECURITY at the route: a SYSTEM_ADMIN with a fresh
+// 2FA step-up — promoting an account to GENERAL_MANAGER or SYSTEM_ADMIN is
+// what a hijacked admin session would do first. In one transaction, with
+// its audit row ("user.role_change", always audited per §14):
+//   - never on the administrator's own account (separation of duties; also
+//     what keeps at least one SYSTEM_ADMIN in place);
+//   - refused while the person still holds open work the change would
+//     strand — DRAFT/ACTIVE files, live customers, active branch-access
+//     grants assigned to them, open tasks — whenever they leave their
+//     branch or stop being assignable; those are reassigned first (§13.1:
+//     work is assigned only within the record's own branch);
+//   - sensitive permissions the new role may not hold are revoked (§13: a
+//     grant only means something for a role the matrix lets use it);
+//   - every session ends and open sockets are cut: an access token carries
+//     the role and branch for up to 15 minutes, and the old ones must not
+//     outlive the change. A role that needs 2FA enrols at next sign-in.
+export const changeUserAccess = async (
+  actor: AuthContext,
+  targetUserId: string,
+  input: ChangeUserAccessInput,
+  now: Date,
+  trace: TraceContext | undefined,
+  meta: Meta,
+): Promise<{ user: AdminUserDto; sessionsRevoked: number; permissionsRevoked: Permission[] }> => {
+  refuseSelf(actor, targetUserId, 'change the role or branch');
+  const role = input.role;
+  const branchId = input.branchId ?? null;
+
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${targetUserId}::uuid FOR UPDATE`;
+    const target = await loadTarget(tx, targetUserId);
+    if (target.role === role && target.branchId === branchId) {
+      const user = await tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
+      return { user, sessionsRevoked: 0, permissionsRevoked: [] as Permission[], changed: false };
+    }
+    if (branchId !== null) {
+      const branch = await tx.branch.findUnique({ where: { id: branchId } });
+      if (!branch || !branch.isActive) {
+        throw new DomainError('BRANCH_NOT_FOUND', 'branchId must reference an active branch');
+      }
+    }
+
+    const strandsWork = ASSIGNABLE.has(target.role) && (!ASSIGNABLE.has(role) || branchId !== target.branchId);
+    if (strandsWork) {
+      const [files, customers, grants, tasks] = await Promise.all([
+        tx.receivableFile.count({ where: { assignedUserId: targetUserId, status: { in: ['DRAFT', 'ACTIVE'] } } }),
+        tx.customer.count({ where: { assignedUserId: targetUserId, deletedAt: null } }),
+        tx.customerBranchAccess.count({ where: { assignedUserId: targetUserId, revokedAt: null } }),
+        tx.collectionTask.count({ where: { ownerId: targetUserId, status: { in: ['OPEN', 'IN_PROGRESS'] } } }),
+      ]);
+      if (files + customers + grants + tasks > 0) {
+        throw new DomainError(
+          'USER_HAS_OPEN_ASSIGNMENTS',
+          `Reassign this user's open work first: ${files} file(s), ${customers} customer(s), ${grants} shared-customer assignment(s), ${tasks} open task(s)`,
+        );
+      }
+    }
+
+    const grantsHeld = await tx.userPermission.findMany({ where: { userId: targetUserId } });
+    const revoke = grantsHeld.filter((g) => !rolesEligibleForPermission(g.permission).includes(role));
+    for (const g of revoke) {
+      await tx.userPermission.delete({ where: { userId_permission: { userId: targetUserId, permission: g.permission } } });
+      await writeAuditLog(tx, trace, {
+        userId: actor.userId,
+        action: 'permission.revoke',
+        entityType: 'UserPermission',
+        entityId: `${targetUserId}:${g.permission}`,
+        oldValue: grantSnapshot(g),
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        note: `role changed to ${role}: ${input.reason}`,
+      });
+    }
+
+    await tx.user.update({ where: { id: targetUserId }, data: { role, branchId } });
+    await lockUserSessions(tx, targetUserId);
+    const revoked = await tx.session.updateMany({ where: { userId: targetUserId, revokedAt: null }, data: { revokedAt: now } });
+
+    await writeAuditLog(tx, trace, {
+      userId: actor.userId,
+      action: 'user.role_change',
+      entityType: 'User',
+      entityId: targetUserId,
+      oldValue: { role: target.role, branchId: target.branchId },
+      newValue: { role, branchId, permissionsRevoked: revoke.map((g) => g.permission), sessionsRevoked: revoked.count },
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      note: input.reason,
+    });
+
+    const user = await tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
+    return { user, sessionsRevoked: revoked.count, permissionsRevoked: revoke.map((g) => g.permission), changed: true };
+  });
+
+  if (result.changed) disconnectUser(targetUserId);
+  return { user: result.user, sessionsRevoked: result.sessionsRevoked, permissionsRevoked: result.permissionsRevoked };
+};
+
+// ── Password reset ─────────────────────────────────────────────────────────
+
+// A staff member locked out of their account (forgotten password, or the
+// login limiter after failed attempts). MANAGE_USER_SECURITY at the route —
+// SYSTEM_ADMIN with a fresh 2FA step-up — since a reset hands the admin a
+// working password for someone else's account. In one transaction with its
+// audit row ("user.password_reset", never the password or its hash):
+//   - never on the administrator's own account (they change their own
+//     password themselves, knowing the current one);
+//   - a new random temporary password (as on create), Argon2id-hashed,
+//     with mustChangePassword: the account can do nothing but replace it;
+//   - every session ends and open sockets are cut, so whoever held the old
+//     password keeps nothing.
+// 2FA is left as it is: a lost phone is resetTotp, a separate decision.
+// The per-account login limiter is cleared afterwards, so the person can
+// sign in now rather than when its 15-minute window runs out. An inactive
+// account may be reset (e.g. before reactivation) but still cannot sign in.
+export const resetPassword = async (
+  actor: AuthContext,
+  targetUserId: string,
+  reason: string,
+  now: Date,
+  trace: TraceContext | undefined,
+  meta: Meta,
+): Promise<{ user: AdminUserDto; temporaryPassword: string; sessionsRevoked: number }> => {
+  refuseSelf(actor, targetUserId, 'reset the password');
+  // Argon2id is deliberately slow: hash before the transaction opens.
+  const temporaryPassword = generateTemporaryPassword();
+  const passwordHash = await hashPassword(temporaryPassword);
+
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${targetUserId}::uuid FOR UPDATE`;
+    const target = await loadTarget(tx, targetUserId);
+    await tx.user.update({ where: { id: targetUserId }, data: { passwordHash, mustChangePassword: true } });
+    await lockUserSessions(tx, targetUserId);
+    const revoked = await tx.session.updateMany({ where: { userId: targetUserId, revokedAt: null }, data: { revokedAt: now } });
+
+    await writeAuditLog(tx, trace, {
+      userId: actor.userId,
+      action: 'user.password_reset',
+      entityType: 'User',
+      entityId: targetUserId,
+      oldValue: { mustChangePassword: target.mustChangePassword },
+      newValue: { mustChangePassword: true, sessionsRevoked: revoked.count },
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      note: reason,
+    });
+
+    const user = await tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
+    return { user, sessionsRevoked: revoked.count, email: target.email };
+  });
+
+  disconnectUser(targetUserId);
+  // Same key as authAccountRateLimiter (rate-limit-redis: prefix + key). A
+  // failure here only means the person waits out the window: logged, not fatal.
+  await redis.del(`rl:auth-account:acct:${result.email.trim().toLowerCase()}`).catch((err: unknown) => {
+    logWithContext('warn', 'password reset: could not clear the login rate limit', {
+      userId: targetUserId,
+      error: err instanceof Error ? err.message : err,
+    });
+  });
+  return { user: result.user, temporaryPassword, sessionsRevoked: result.sessionsRevoked };
+};
+
 // ── Deactivation ───────────────────────────────────────────────────────────
 
 // Offboarding / suspected compromise. The account can no longer sign in
@@ -391,39 +609,6 @@ export const resetTotp = async (
 // explicitly, and open sockets cut, so nothing depends on that check alone.
 // Data, permissions and history stay: deactivation is reversible and nothing
 // is deleted.
-// The administrator corrects a user's display name. The row is locked first
-// so the audit row's oldValue is the name actually replaced, even when two
-// administrators edit at once. Submitting the current name changes nothing
-// and writes no audit row. Sessions are untouched: the name is not a
-// credential, and the user sees it at their next sign-in or refresh.
-export const updateUser = async (
-  actor: AuthContext,
-  targetUserId: string,
-  input: { fullName: string; reason: string },
-  trace: TraceContext | undefined,
-  meta: Meta,
-): Promise<AdminUserDto> =>
-  prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${targetUserId}::uuid FOR UPDATE`;
-    const target = await loadTarget(tx, targetUserId);
-    if (target.fullName === input.fullName) {
-      return tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
-    }
-    const user = await tx.user.update({ where: { id: targetUserId }, data: { fullName: input.fullName }, select: userDtoSelect });
-    await writeAuditLog(tx, trace, {
-      userId: actor.userId,
-      action: 'user.update',
-      entityType: 'User',
-      entityId: targetUserId,
-      oldValue: { fullName: target.fullName },
-      newValue: { fullName: input.fullName },
-      ip: meta.ip,
-      userAgent: meta.userAgent,
-      note: input.reason,
-    });
-    return user;
-  });
-
 export const deactivateUser = async (
   actor: AuthContext,
   targetUserId: string,

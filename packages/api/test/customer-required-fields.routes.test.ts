@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { setupHarness, type Harness } from './support/moneyHarness.js';
+import { setupHarness, type Harness, type Json } from './support/moneyHarness.js';
 import { uniqueTestPhone, uniqueTestTckn, uniqueTestVkn } from './support/identity.js';
 
 // Required customer record (client, 2026-10): name, phone and address for every
@@ -37,8 +37,11 @@ const withoutKey = (body: Record<string, unknown>, key: string): Record<string, 
   return rest;
 };
 
-const issueFields = (body: { error?: { details?: unknown } }): string[] =>
-  Array.isArray(body.error?.details) ? (body.error.details as { path: unknown[] }[]).map((i) => String(i.path[0])) : [];
+// VALIDATION_ERROR's details are the ZodError issues; the field is the first path segment.
+const issueFields = (body: Json): string[] => {
+  const details: unknown = (body.error as { details?: unknown } | undefined)?.details;
+  return Array.isArray(details) ? (details as Array<{ path: unknown[] }>).map((i) => String(i.path[0])) : [];
+};
 
 describe('create', () => {
   it('a complete individual is created', async () => {

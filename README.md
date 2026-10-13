@@ -125,6 +125,30 @@ through the normal in-app user-management flow once the first admin can log
 in — this script exists only to break the bootstrap chicken-and-egg
 problem.
 
+### Production bootstrap: branches and first staff
+
+```bash
+cp production-seed.example.json production-seed.json   # then edit: real branches, names, emails
+docker compose run --rm seed-production                 # dry run: validates, prints the plan, writes nothing
+docker compose run --rm seed-production --config /seed/production-seed.json --apply
+```
+
+`packages/api/scripts/seed-production.ts` creates the branches and staff
+accounts listed in `production-seed.json` (gitignored and dockerignored — it
+names real people; mounted read-only at run time) and nothing else: no
+customers, files or installments, and it refuses a database that already has
+any. A user's optional `"password"` in the config is used as given (at
+least 12 characters); without one a random temporary password is generated.
+Either way it is Argon2id-hashed and the account has `mustChangePassword`,
+so each person signs in with it and must then choose their own. The
+`--apply` run prints the credentials once as a Markdown table. Placeholder
+email domains (`example.com`, `*.test`) are accepted and flagged in the output. ACCOUNTING, GENERAL_MANAGER and SYSTEM_ADMIN enrol 2FA at
+first login. Rerunnable: existing branches and users are left untouched, and
+a config that disagrees with an existing account (role, branch) is refused.
+Sensitive permissions (cancel collection, refund, …) are granted afterwards
+by the SYSTEM_ADMIN in the app, behind the usual 2FA step-up. Locally:
+`pnpm --filter @alacak-takip/api seed:production --config ../../production-seed.json [--apply]`.
+
 ## Backups
 
 ```bash

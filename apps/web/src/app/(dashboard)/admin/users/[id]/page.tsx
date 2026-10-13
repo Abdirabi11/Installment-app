@@ -9,7 +9,9 @@ import { useStepUp } from '../../../_components/step-up-dialog';
 import { AdminOnly } from '../../_components/admin-only';
 import { ADMIN_ERROR_MESSAGES, ROLE_LABELS, formatDateTime } from '../../_components/labels';
 import { ReasonAction } from '../../../_components/reason-action';
-import { EditNameAction } from './_components/edit-name-action';
+import { ChangeAccessAction } from './_components/change-access-action';
+import { EditDetailsAction } from './_components/edit-details-action';
+import { ResetPasswordAction } from './_components/reset-password-action';
 import { PermissionMatrix } from './_components/permission-matrix';
 
 import {
@@ -116,12 +118,23 @@ function UserDetail() {
         )}
 
         <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
-          <EditNameAction
+          <EditDetailsAction
             user={u}
             onSuccess={(updated) => {
-              // Renaming yourself: the header reads the signed-in user from the auth store.
-              if (isSelf) useAuthStore.setState((st) => (st.user ? { user: { ...st.user, fullName: updated.fullName } } : st));
-              done('Kullanıcının adı güncellendi.', updated);
+              // Editing yourself: the header reads the signed-in user from the auth store.
+              if (isSelf) useAuthStore.setState((st) => (st.user ? { user: { ...st.user, fullName: updated.fullName, email: updated.email } } : st));
+              done('Kullanıcı bilgileri güncellendi.', updated);
+            }}
+          />
+          <ChangeAccessAction
+            user={u}
+            branches={branches.data ?? []}
+            disabled={isSelf || !branches.isSuccess}
+            disabledReason={isSelf ? selfReason : 'Şubeler yükleniyor…'}
+            requestStepUp={requestStepUp}
+            onSuccess={(r) => {
+              const lost = r.permissionsRevoked.length > 0 ? `, ${r.permissionsRevoked.length} yetki kaldırıldı` : '';
+              done(`Rol / şube güncellendi; ${r.sessionsRevoked} oturum kapatıldı${lost}.`, r.user);
             }}
           />
           {u.isActive ? (
@@ -149,6 +162,13 @@ function UserDetail() {
             />
           )}
 
+          <ResetPasswordAction
+            user={u}
+            disabled={isSelf}
+            disabledReason="Kendi şifrenizi buradan sıfırlayamazsınız; mevcut şifrenizle Şifre Değiştir sayfasından değiştirin."
+            requestStepUp={requestStepUp}
+            onDone={(r) => done(`Şifre sıfırlandı; ${r.sessionsRevoked} oturum kapatıldı. Kullanıcı ilk girişte şifresini değiştirecek.`, r.user)}
+          />
           <ReasonAction
             label="Tüm Oturumları Kapat"
             title="Tüm oturumları kapat"

@@ -24,3 +24,6 @@ coverage
 
 backups
 .history
+
+# Real staff list for seed-production — mounted at run time, never baked into an image.
+production-seed.json

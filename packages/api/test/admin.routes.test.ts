@@ -248,6 +248,8 @@ describe('only a SYSTEM_ADMIN can reach user management (GENERAL_MANAGER: remote
       body: { reason: 'deny test' },
     },
     { name: 'reset 2FA', method: 'POST', path: `/admin/users/${gm.id}/totp/reset`, body: { reason: 'deny test' } },
+    { name: 'change role/branch', method: 'POST', path: `/admin/users/${agent.id}/access`, body: { role: 'GENERAL_MANAGER', reason: 'deny test' } },
+    { name: 'reset password', method: 'POST', path: `/admin/users/${agent.id}/password-reset`, body: { reason: 'deny test' } },
     { name: 'deactivate user', method: 'POST', path: `/admin/users/${agent.id}/deactivate`, body: { reason: 'deny test' } },
     { name: 'reactivate user', method: 'POST', path: `/admin/users/${agent.id}/reactivate`, body: { reason: 'deny test' } },
     { name: 'security audit log', method: 'GET', path: '/admin/audit-logs' },
@@ -278,6 +280,8 @@ describe('only a SYSTEM_ADMIN can reach user management (GENERAL_MANAGER: remote
       expect((await prisma.session.findUniqueOrThrow({ where: { id: agent.sessionId } })).revokedAt).toBeNull();
       expect((await prisma.user.findUniqueOrThrow({ where: { id: agent.id } })).isActive).toBe(true);
       expect((await prisma.user.findUniqueOrThrow({ where: { id: agent.id } })).fullName).not.toBe('Denied Name');
+      expect((await prisma.user.findUniqueOrThrow({ where: { id: agent.id } })).role).toBe(Role.COLLECTION_AGENT);
+      expect((await prisma.user.findUniqueOrThrow({ where: { id: agent.id } })).mustChangePassword).toBe(false);
       expect(await prisma.user.count({ where: { email: { startsWith: `${TAG.toLowerCase()}-denied` } } })).toBe(0);
     },
   );
@@ -290,7 +294,7 @@ describe('only a SYSTEM_ADMIN can reach user management (GENERAL_MANAGER: remote
   });
 
   it('a SYSTEM_ADMIN without a fresh step-up is refused the security-sensitive routes only', async () => {
-    for (const route of routes().filter((r) => ['grant permission', 'revoke permission', 'reset 2FA'].includes(r.name))) {
+    for (const route of routes().filter((r) => ['grant permission', 'revoke permission', 'reset 2FA', 'change role/branch', 'reset password'].includes(r.name))) {
       const res = await call(route.method, route.path, { token: adminNoStepUp.token, body: route.body, idempotent: true });
       expect(res.status, route.name).toBe(403);
       expect(res.body.error?.code, route.name).toBe('STEP_UP_REQUIRED');
@@ -518,6 +522,207 @@ describe('editing a user’s name', () => {
     const row = await prisma.user.findUniqueOrThrow({ where: { id: target.id } });
     expect(row.role).toBe(Role.COLLECTION_AGENT);
     expect(await auditRows('user.update', target.id)).toHaveLength(0);
+  });
+});
+
+describe('editing a user’s email', () => {
+  it('updates the sign-in email, audits old and new; login then works with the new address only', async () => {
+    const target = await makeActor(Role.COLLECTION_AGENT, `remail-${randomUUID().slice(0, 4)}`);
+    const before = (await prisma.user.findUniqueOrThrow({ where: { id: target.id } })).email;
+    const next = email('renamed');
+    const res = await call('PATCH', `/admin/users/${target.id}`, { token: admin.token, body: { email: next, reason: 'kurumsal adrese geçti' }, idempotent: true });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body['email']).toBe(next);
+    const [row] = await auditRows('user.update', target.id);
+    expectCompleteAuditRow(row);
+    expect(row?.oldValue).toEqual({ email: before });
+    expect(row?.newValue).toEqual({ email: next });
+    // Sessions stay: an email is not a credential.
+    expect((await prisma.session.findUniqueOrThrow({ where: { id: target.sessionId } })).revokedAt).toBeNull();
+    expect((await login(next)).status).not.toBe(401);
+    expect((await login(before)).status).toBe(401);
+  });
+
+  it('refuses an address another user already has, in any letter case', async () => {
+    const target = await makeActor(Role.COLLECTION_AGENT, `remail-clash-${randomUUID().slice(0, 4)}`);
+    const taken = (await prisma.user.findUniqueOrThrow({ where: { id: agent.id } })).email.toUpperCase();
+    const res = await call('PATCH', `/admin/users/${target.id}`, { token: admin.token, body: { email: taken, reason: 'çakışma' }, idempotent: true });
+    expect(res.status).toBe(422);
+    expect(res.body.error?.code).toBe('EMAIL_TAKEN');
+    expect(await auditRows('user.update', target.id)).toHaveLength(0);
+  });
+
+  it('needs something to change, and a valid address', async () => {
+    for (const body of [{ reason: 'boş' }, { email: 'not-an-email', reason: 'geçersiz' }]) {
+      const res = await call('PATCH', `/admin/users/${agent.id}`, { token: admin.token, body, idempotent: true });
+      expect(res.status, JSON.stringify(body)).toBe(400);
+    }
+  });
+});
+
+describe('changing a user’s role and branch', () => {
+  const change = (actor: Actor, userId: string, body: Record<string, unknown>) =>
+    call('POST', `/admin/users/${userId}/access`, { token: actor.token, body: { reason: 'görev değişikliği', ...body }, idempotent: true });
+
+  it('promotes a branch manager to accounting: branch cleared, ineligible permissions revoked, sessions ended — all audited', async () => {
+    const target = await makeActor(Role.BRANCH_MANAGER, `promote-${randomUUID().slice(0, 4)}`);
+    // DUE_DATE_CHANGE is a branch-manager/GM permission, COLLECTION_CANCEL one accounting may hold too.
+    await prisma.userPermission.createMany({
+      data: [Permission.DUE_DATE_CHANGE, Permission.COLLECTION_CANCEL].map((permission) => ({ userId: target.id, permission, grantedBy: admin.id })),
+    });
+
+    const res = await change(admin, target.id, { role: 'ACCOUNTING', branchId: null });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body['permissionsRevoked']).toEqual([Permission.DUE_DATE_CHANGE]);
+    expect(res.body['sessionsRevoked']).toBe(1);
+    expect(res.body['user']).toMatchObject({ role: 'ACCOUNTING', branchId: null });
+
+    const row = await prisma.user.findUniqueOrThrow({ where: { id: target.id }, include: { permissions: true } });
+    expect(row.role).toBe(Role.ACCOUNTING);
+    expect(row.permissions.map((p) => p.permission)).toEqual([Permission.COLLECTION_CANCEL]);
+    expect((await prisma.session.findUniqueOrThrow({ where: { id: target.sessionId } })).revokedAt).not.toBeNull();
+    // The old token, still carrying BRANCH_MANAGER, is dead.
+    expect((await call('GET', '/customers', { token: target.token })).status).toBe(401);
+
+    const [audit] = await auditRows('user.role_change', target.id);
+    expectCompleteAuditRow(audit);
+    expect(audit?.oldValue).toEqual({ role: 'BRANCH_MANAGER', branchId: branch.id });
+    expect(audit?.newValue).toMatchObject({ role: 'ACCOUNTING', branchId: null, permissionsRevoked: ['DUE_DATE_CHANGE'], sessionsRevoked: 1 });
+    expect(audit?.note).toBe('görev değişikliği');
+    expect(await auditRows('permission.revoke', `${target.id}:DUE_DATE_CHANGE`)).toHaveLength(1);
+  });
+
+  it('the same role and branch again changes nothing: no audit row, sessions kept', async () => {
+    const target = await makeActor(Role.COLLECTION_AGENT, `same-${randomUUID().slice(0, 4)}`);
+    const res = await change(admin, target.id, { role: 'COLLECTION_AGENT', branchId: branch.id });
+    expect(res.status).toBe(200);
+    expect(res.body['sessionsRevoked']).toBe(0);
+    expect(await auditRows('user.role_change', target.id)).toHaveLength(0);
+    expect((await prisma.session.findUniqueOrThrow({ where: { id: target.sessionId } })).revokedAt).toBeNull();
+  });
+
+  it('refuses while the person still holds open work they would strand; agent → manager in the same branch is fine', async () => {
+    const target = await makeActor(Role.COLLECTION_AGENT, `busy-${randomUUID().slice(0, 4)}`);
+    const otherBranch = await prisma.branch.create({ data: { code: `${TAG}-O${randomUUID().slice(0, 3)}`, name: `${TAG} Other` } });
+    const customer = await prisma.customer.create({
+      data: { customerNo: `${TAG}-C-${randomUUID().slice(0, 6)}`, type: 'INDIVIDUAL', fullName: `${TAG} Hasta`, phone: `5${String(Date.now()).slice(-9)}`, branchId: branch.id, assignedUserId: target.id },
+    });
+
+    for (const body of [{ role: 'COLLECTION_AGENT', branchId: otherBranch.id }, { role: 'ACCOUNTING', branchId: null }]) {
+      const res = await change(admin, target.id, body);
+      expect(res.status, JSON.stringify(body)).toBe(422);
+      expect(res.body.error?.code).toBe('USER_HAS_OPEN_ASSIGNMENTS');
+    }
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: target.id } })).role).toBe(Role.COLLECTION_AGENT);
+
+    const promoted = await change(admin, target.id, { role: 'BRANCH_MANAGER', branchId: branch.id });
+    expect(promoted.status, JSON.stringify(promoted.body)).toBe(200);
+    expect(promoted.body['user']).toMatchObject({ role: 'BRANCH_MANAGER', branchId: branch.id });
+
+    await prisma.customer.delete({ where: { id: customer.id } });
+    await prisma.branch.delete({ where: { id: otherBranch.id } });
+  });
+
+  it('never on one’s own account, never into an inactive branch, and the branch must match the role', async () => {
+    const self = await change(admin, admin.id, { role: 'GENERAL_MANAGER', branchId: null });
+    expect(self.status).toBe(422);
+    expect(self.body.error?.code).toBe('CANNOT_TARGET_SELF');
+
+    const target = await makeActor(Role.COLLECTION_AGENT, `branchless-${randomUUID().slice(0, 4)}`);
+    const closed = await change(admin, target.id, { role: 'COLLECTION_AGENT', branchId: inactiveBranch.id });
+    expect(closed.status).toBe(422);
+    expect(closed.body.error?.code).toBe('BRANCH_NOT_FOUND');
+
+    for (const body of [
+      { role: 'BRANCH_MANAGER' }, // branch-scoped, no branch
+      { role: 'GENERAL_MANAGER', branchId: branch.id }, // not branch-scoped, but a branch
+      { role: 'OWNER', branchId: null },
+      { role: 'ACCOUNTING', branchId: null, isActive: false }, // extra field
+    ]) {
+      const res = await change(admin, target.id, body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+    }
+    expect(await auditRows('user.role_change', target.id)).toHaveLength(0);
+  });
+});
+
+describe('resetting a user’s password', () => {
+  const reset = (actor: Actor, userId: string, key?: string) =>
+    fetch(`${baseUrl}/admin/users/${userId}/password-reset`, {
+      method: 'POST',
+      headers: {
+        'user-agent': USER_AGENT,
+        authorization: `Bearer ${actor.token}`,
+        'content-type': 'application/json',
+        'idempotency-key': key ?? `${TAG}-${randomUUID()}`,
+      },
+      body: JSON.stringify({ reason: 'personel şifresini unuttu, kimliği yüz yüze doğrulandı' }),
+    }).then(async (r) => ({ status: r.status, body: (await r.json()) as Json }));
+
+  it('issues a temporary password once, ends every session, unlocks the account, and audits without the secret', async () => {
+    const target = await makeActor(Role.COLLECTION_AGENT, `pwreset-${randomUUID().slice(0, 4)}`);
+    const { email: targetEmail } = await prisma.user.findUniqueOrThrow({ where: { id: target.id } });
+    const sockUrl = await openSocket(target.token);
+
+    // Locked out: five wrong passwords trip the per-account login limiter
+    // (its 429 body is plain text, hence the raw status check).
+    const loginStatus = async (password: string): Promise<number> =>
+      (
+        await fetch(`${baseUrl}/auth/login`, {
+          method: 'POST',
+          headers: { 'user-agent': USER_AGENT, 'content-type': 'application/json' },
+          body: JSON.stringify({ email: targetEmail, password }),
+        })
+      ).status;
+    for (let i = 0; i < 5; i += 1) await loginStatus('wrong-password-123');
+    expect(await loginStatus(PASSWORD)).toBe(429);
+
+    const key = `${TAG}-pwreset-${randomUUID()}`;
+    const res = await reset(admin, target.id, key);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const temporaryPassword = res.body['temporaryPassword'] as string;
+    expect(temporaryPassword.length).toBeGreaterThanOrEqual(32);
+    expect(res.body['sessionsRevoked']).toBe(1);
+    expect(res.body['user']).toMatchObject({ id: target.id, mustChangePassword: true });
+    expect(JSON.stringify(res.body)).not.toMatch(/passwordHash|argon2/);
+
+    // Every session gone: the old token and socket are dead.
+    expect((await prisma.session.findUniqueOrThrow({ where: { id: target.sessionId } })).revokedAt).not.toBeNull();
+    expect((await call('GET', '/customers', { token: target.token })).status).toBe(401);
+    expect(await socketWasDisconnected(sockUrl)).toBe(true);
+
+    // Unlocked, and only the new password works — and it must be replaced first.
+    expect((await login(targetEmail, PASSWORD)).status).toBe(401);
+    const signIn = await login(targetEmail, temporaryPassword);
+    expect(signIn.status, JSON.stringify(signIn.body)).toBe(200);
+    expect((signIn.body['user'] as { mustChangePassword: boolean }).mustChangePassword).toBe(true);
+
+    const [row, ...more] = await auditRows('user.password_reset', target.id);
+    expect(more).toHaveLength(0);
+    expectCompleteAuditRow(row);
+    expect(row?.newValue).toEqual({ mustChangePassword: true, sessionsRevoked: 1 });
+    expect(row?.note).toBe('personel şifresini unuttu, kimliği yüz yüze doğrulandı');
+    const rowJson = JSON.stringify({ oldValue: row?.oldValue, newValue: row?.newValue, note: row?.note });
+    expect(rowJson).not.toContain(temporaryPassword);
+    expect(rowJson).not.toMatch(/argon2/);
+
+    // A retried request (same key) replays the same password, never a
+    // second reset; the replay cache holds it encrypted, not in clear.
+    const replay = await reset(admin, target.id, key);
+    expect(replay.status).toBe(200);
+    expect(replay.body['temporaryPassword']).toBe(temporaryPassword);
+    expect(await auditRows('user.password_reset', target.id)).toHaveLength(1);
+    const cached = await prisma.idempotencyRecord.findMany({ where: { userId: admin.id, key: { contains: key } } });
+    expect(cached.length).toBeGreaterThan(0);
+    for (const c of cached) expect(JSON.stringify(c.responseBody ?? null)).not.toContain(temporaryPassword);
+  });
+
+  it('never on one’s own account, and an unknown user is 404', async () => {
+    const self = await reset(admin, admin.id);
+    expect(self.status).toBe(422);
+    expect(self.body.error?.code).toBe('CANNOT_TARGET_SELF');
+    expect((await reset(admin, randomUUID())).status).toBe(404);
+    expect(await prisma.auditLog.count({ where: { action: 'user.password_reset', entityId: admin.id } })).toBe(0);
   });
 });
 

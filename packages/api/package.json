@@ -16,7 +16,8 @@
     "prisma:migrate": "prisma migrate dev",
     "bundle": "node esbuild.config.js",
     "seed": "tsx --env-file=.env scripts/seed-admin.ts",
-    "seed:dev": "tsx --env-file=.env scripts/seed-dev-data.ts"
+    "seed:dev": "tsx --env-file=.env scripts/seed-dev-data.ts",
+    "seed:production": "tsx --env-file=.env scripts/seed-production.ts"
   },
   "dependencies": {
     "@alacak-takip/domain": "workspace:*",

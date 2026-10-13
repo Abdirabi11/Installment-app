@@ -35,6 +35,8 @@ export const ADMIN_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   USER_ALREADY_ACTIVE: 'Kullanıcı zaten aktif.',
   EXPIRY_IN_PAST: 'Bitiş tarihi gelecekte olmalıdır.',
   PERMISSION_NOT_APPLICABLE: 'Bu yetki kullanıcının rolü için geçerli değil.',
+  USER_HAS_OPEN_ASSIGNMENTS:
+    'Kullanıcının üzerinde açık işler var (dosya, müşteri, paylaşılan müşteri veya görev). Rolünü ya da şubesini değiştirmeden önce bunları başka bir personele atayın.',
 };
 
 export const formatDateTime = (iso: string | null): string =>

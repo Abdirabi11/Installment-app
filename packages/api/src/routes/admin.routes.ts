@@ -9,6 +9,7 @@ import {
   financialAuditQuerySchema,
   securityAuditLogQuerySchema,
   updateUserSchema,
+  changeUserAccessSchema,
   userIdParamSchema,
   userPermissionParamSchema,
   userSessionParamSchema,
@@ -31,6 +32,8 @@ import {
   terminateAllSessionsHandler,
   terminateSessionHandler,
   updateUserHandler,
+  changeUserAccessHandler,
+  resetPasswordHandler,
   createBranchHandler,
   deleteBranchHandler,
   listBranchesWithCountsHandler,
@@ -90,7 +93,7 @@ adminRouter.get('/admin/users', ...admin, validate({ query: listUsersQuerySchema
 adminRouter.post('/admin/users', ...adminWrite, idempotent({ sensitiveResponse: true }), validate({ body: createUserSchema }), createUserHandler);
 
 adminRouter.get('/admin/users/:userId', ...admin, validate({ params: userIdParamSchema }), getUserHandler);
-// Correcting a user's name (MANAGE_USERS): audited with old and new name and the reason.
+// Correcting a user's name and/or email (MANAGE_USERS): audited with old and new values and the reason.
 adminRouter.patch(
   '/admin/users/:userId',
   ...adminWrite,
@@ -98,6 +101,28 @@ adminRouter.patch(
   idempotencyMiddleware,
   validate({ body: updateUserSchema }),
   updateUserHandler,
+);
+// Role and/or branch (MANAGE_USER_SECURITY: SYSTEM_ADMIN + fresh 2FA step-up).
+// Ends the user's sessions; refused on one's own account and while the user
+// still holds open work the change would strand.
+adminRouter.post(
+  '/admin/users/:userId/access',
+  ...adminSecurityWrite,
+  validate({ params: userIdParamSchema }),
+  idempotencyMiddleware,
+  validate({ body: changeUserAccessSchema }),
+  changeUserAccessHandler,
+);
+// Password reset (MANAGE_USER_SECURITY: SYSTEM_ADMIN + fresh 2FA step-up).
+// The response carries the one-time temporary password: cached encrypted,
+// as on create. Never on one's own account; ends every session.
+adminRouter.post(
+  '/admin/users/:userId/password-reset',
+  ...adminSecurityWrite,
+  validate({ params: userIdParamSchema }),
+  idempotent({ sensitiveResponse: true }),
+  validate({ body: adminReasonSchema }),
+  resetPasswordHandler,
 );
 adminRouter.get('/admin/users/:userId/sessions', ...sessionRead, validate({ params: userIdParamSchema }), listSessionsHandler);
 adminRouter.post(

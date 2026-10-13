@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { createActiveFile, post, setupHarness, type Harness } from './support/moneyHarness.js';
+import { createActiveFile, post, setupHarness, type Harness, type PlanInput } from './support/moneyHarness.js';
 
 // GET /dashboard/executive → monthOutlook, the dashboard's three bars:
 // Bu Ay Tahsil Edilen, Bu Ay Geciken, Gelecek Ay Beklenen. Asserted
@@ -17,7 +17,7 @@ const fileIds: Record<'f1' | 'f2' | 'f3' | 'f4' | 'f5' | 'f6', string> = { f1: '
 type Outlook = { month: string; nextMonth: string; collectedThisMonth: string; missedThisMonth: string; expectedNextMonth: string };
 
 const ym = (d: { year: number; month: number }): string => `${d.year}-${String(d.month).padStart(2, '0')}`;
-const one = (dueDate: LocalDate, amount: string) => ({ planType: 'CUSTOM', count: 1, intervalType: 'MONTHLY', firstDueDate: dueDate, customLines: [{ dueDate, amount }] });
+const one = (dueDate: LocalDate, amount: string): PlanInput => ({ planType: 'CUSTOM', count: 1, intervalType: 'MONTHLY', firstDueDate: dueDate, customLines: [{ dueDate, amount }] });
 
 beforeAll(async () => {
   h = await setupHarness('OUTL');

@@ -110,12 +110,15 @@ function UsersScreen() {
                   <th className="px-4 py-3">Durum</th>
                   <th className="px-4 py-3">2FA</th>
                   <th className="px-4 py-3">Son Giriş</th>
+                  <th className="px-4 py-3">
+                    <span className="sr-only">İşlemler</span>
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {users.data.items.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="px-4 py-6 text-center text-slate-500">
+                    <td colSpan={8} className="px-4 py-6 text-center text-slate-500">
                       Filtrelere uyan kullanıcı yok.
                     </td>
                   </tr>
@@ -142,6 +145,16 @@ function UsersScreen() {
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-slate-600">{u.totpEnabled ? 'Kurulu' : 'Yok'}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatDateTime(u.lastLoginAt)}</td>
+                    <td className="px-4 py-3 text-right">
+                      {/* Edits (name/email, role/branch, status, permissions) live on the detail page. */}
+                      <Link
+                        href={`/admin/users/${u.id}`}
+                        aria-label={`${u.fullName} — düzenle`}
+                        className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        Düzenle
+                      </Link>
+                    </td>
                   </tr>
                 ))}
               </tbody>

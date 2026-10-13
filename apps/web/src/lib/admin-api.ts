@@ -1,4 +1,4 @@
-import type { CreateUserInput, GrantPermissionInput, PermissionInput, UpdateUserInput } from '@alacak-takip/shared';
+import type { ChangeUserAccessInput, CreateUserInput, GrantPermissionInput, PermissionInput, UpdateUserInput } from '@alacak-takip/shared';
 
 import type {
   AdminBranch,
@@ -6,7 +6,9 @@ import type {
   AdminUser,
   AdminUserListParams,
   AdminUserListResult,
+  ChangeUserAccessResult,
   CreateUserResult,
+  ResetPasswordResult,
 } from './admin-types';
 import { apiClient } from './api-client';
 import { idempotencyHeaders } from './idempotency';
@@ -36,9 +38,19 @@ export const listBranches = async (): Promise<AdminBranch[]> =>
 export const createUser = async (input: CreateUserInput, idempotencyKey: string): Promise<CreateUserResult> =>
   (await apiClient.post<CreateUserResult>('/admin/users', input, idempotencyHeaders(idempotencyKey))).data;
 
-// PATCH /admin/users/:userId — correct a user's name (MANAGE_USERS, audited).
+// PATCH /admin/users/:userId — correct a user's name and/or email (MANAGE_USERS, audited).
 export const updateUser = async (userId: string, input: UpdateUserInput, idempotencyKey: string): Promise<AdminUser> =>
   (await apiClient.patch<AdminUser>(`/admin/users/${userId}`, input, idempotencyHeaders(idempotencyKey))).data;
+
+// POST /admin/users/:userId/access — role and/or branch (MANAGE_USER_SECURITY:
+// callers wrap it in withStepUp). Ends every session of the user.
+export const changeUserAccess = async (userId: string, input: ChangeUserAccessInput, idempotencyKey: string): Promise<ChangeUserAccessResult> =>
+  (await apiClient.post<ChangeUserAccessResult>(`/admin/users/${userId}/access`, input, idempotencyHeaders(idempotencyKey))).data;
+
+// POST /admin/users/:userId/password-reset (MANAGE_USER_SECURITY: callers wrap
+// it in withStepUp). Ends every session; returns the temporary password once.
+export const resetPassword = async (userId: string, reason: string, idempotencyKey: string): Promise<ResetPasswordResult> =>
+  (await apiClient.post<ResetPasswordResult>(`/admin/users/${userId}/password-reset`, { reason }, idempotencyHeaders(idempotencyKey))).data;
 
 export const listSessions = async (userId: string): Promise<AdminSession[]> =>
   (await apiClient.get<{ items: AdminSession[] }>(`/admin/users/${userId}/sessions`)).data.items;

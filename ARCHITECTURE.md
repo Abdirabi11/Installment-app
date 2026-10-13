@@ -985,11 +985,12 @@ Change due date	✘	PERM	✘	PERM	✘
 Transfer to legal	✘	✘	✘	PERM+2FA	✘
 Close file	✘	PERM	✘	PERM	✘
 Manage users / settings	✘	✘	✘	✘	✔
-Grant/revoke permission, reset another user's 2FA	✘	✘	✘	✘	2FA
+Grant/revoke permission, reset another user's 2FA or password, change role/branch	✘	✘	✘	✘	2FA
 Remote logout (list / terminate a user's sessions)	✘	✘	✘	✔ (not a SYSTEM_ADMIN's)	✔
 View financial audit trail	✘	✘	✘	✔	✔ (customer names withheld)
 Manage branches (Şube Yönetimi: create, rename, delete an empty branch)	✘	✘	✘	✔	✔
 Grant / revoke a branch's access to a customer (§13.1)	✘	✘	✔	✔	✘
+User management (Kullanıcılar, SYSTEM_ADMIN): list, create (one-time temporary password, mustChangePassword), correct name and/or sign-in email (PATCH /admin/users/:userId, MANAGE_USERS; email unique case-insensitively; sessions kept — neither is a credential), deactivate / reactivate (sessions revoked on deactivate), and change role and/or branch (POST /admin/users/:userId/access, MANAGE_USER_SECURITY = 2FA step-up). Password reset for a locked-out user (POST /admin/users/:userId/password-reset, MANAGE_USER_SECURITY): never on one's own account; a new random temporary password (Argon2id, mustChangePassword) returned once — the idempotency replay cache holds it encrypted, as on create; every session ended and sockets cut; the per-account login limiter cleared; user.password_reset audited without the secret; 2FA untouched (a lost phone is the separate TOTP reset). A role/branch change is never on one's own account, is refused (422 USER_HAS_OPEN_ASSIGNMENTS) while an agent or branch manager leaving their branch or becoming non-assignable still holds DRAFT/ACTIVE files, live customers, active branch-access grants or open tasks (reassign first — §13.1 assignment rule), revokes the permissions the new role may not hold, ends every session (an access token carries role and branch for 15 minutes) and writes user.role_change (old/new role and branch) plus a permission.revoke row per dropped grant, all in one transaction.
 PERM+2FA = role eligible, explicit permission granted, and TOTP re-entry within 5 minutes. 2FA = role eligible and TOTP re-entry within 5 minutes (MANAGE_USER_SECURITY) — the actions a hijacked admin session would reach for first. An admin can never target their own account with them, and a permission can only be granted to a role the matrix lets use it. Every user-management action requires a stated reason, recorded in the audit row.
 
 14. Audit system

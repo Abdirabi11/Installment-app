@@ -83,10 +83,40 @@ const reasonSchema = z.string().trim().min(3).max(500);
 export const adminReasonSchema = z.object({ reason: reasonSchema });
 export type AdminReasonInput = z.infer<typeof adminReasonSchema>;
 
-// PATCH /admin/users/:userId — the administrator corrects a user's name.
-// Same name rule as createUserSchema; the reason goes to the audit row.
-export const updateUserSchema = z.object({ fullName: z.string().trim().min(1).max(200), reason: reasonSchema }).strict();
+// PATCH /admin/users/:userId — the administrator corrects a user's name
+// and/or sign-in email (MANAGE_USERS). Same rules as createUserSchema; the
+// reason goes to the audit row. Role and branch are not here: they change
+// what the account may see and do, so they go through
+// changeUserAccessSchema, behind a 2FA step-up.
+export const updateUserSchema = z
+  .object({
+    fullName: z.string().trim().min(1).max(200).optional(),
+    email: z.string().trim().email().max(254).optional(),
+    reason: reasonSchema,
+  })
+  .strict()
+  .refine((v) => v.fullName !== undefined || v.email !== undefined, { message: 'Nothing to update: give fullName and/or email', path: ['fullName'] });
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;
+
+// POST /admin/users/:userId/access — role and/or branch (MANAGE_USER_SECURITY:
+// SYSTEM_ADMIN with a fresh 2FA step-up). The whole target state is given:
+// role, and branchId exactly when the role is branch-scoped (as on create).
+export const changeUserAccessSchema = z
+  .object({
+    role: roleSchema,
+    branchId: z.string().uuid().nullable().optional(),
+    reason: reasonSchema,
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    if (isBranchScopedRole(v.role) && !v.branchId) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['branchId'], message: `${v.role} requires a branchId` });
+    }
+    if (!isBranchScopedRole(v.role) && v.branchId) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['branchId'], message: `${v.role} is not branch-scoped; omit branchId` });
+    }
+  });
+export type ChangeUserAccessInput = z.infer<typeof changeUserAccessSchema>;
 
 export const grantPermissionSchema = z.object({
   permission: permissionSchema,

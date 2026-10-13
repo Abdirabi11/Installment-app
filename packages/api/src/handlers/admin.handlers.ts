@@ -4,6 +4,7 @@ import type {
   FinancialAuditQueryInput,
   UpdateBranchInput,
   UpdateUserInput,
+  ChangeUserAccessInput,
   AdminReasonInput,
   CreateUserInput,
   GrantPermissionInput,
@@ -29,6 +30,8 @@ import {
   revokePermission,
   terminateSessions,
   updateUser,
+  changeUserAccess,
+  resetPassword,
 } from '../services/admin.service.js';
 import { getSecurityAuditLog } from '../services/audit.service.js';
 import { createBranch, deleteBranch, listBranchesWithCounts, updateBranch } from '../services/branch.service.js';
@@ -149,6 +152,19 @@ export const updateUserHandler = async (req: Request, res: Response): Promise<vo
   const auth = requireAuth(req);
   const { userId } = req.params as unknown as UserIdParamInput;
   res.status(200).json(await updateUser(auth, userId, req.body as UpdateUserInput, getTraceContext(), requestMeta(req)));
+};
+
+export const changeUserAccessHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const { userId } = req.params as unknown as UserIdParamInput;
+  res.status(200).json(await changeUserAccess(auth, userId, req.body as ChangeUserAccessInput, new Date(), getTraceContext(), requestMeta(req)));
+};
+
+export const resetPasswordHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const { userId } = req.params as unknown as UserIdParamInput;
+  const { reason } = req.body as AdminReasonInput;
+  res.status(200).json(await resetPassword(auth, userId, reason, new Date(), getTraceContext(), requestMeta(req)));
 };
 
 export const deactivateUserHandler = async (req: Request, res: Response): Promise<void> => {
