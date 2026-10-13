@@ -1,32 +1,24 @@
 {
   "branches": [
-    { "code": "AVC", "name": "Avcılar Şubesi" },
-    { "code": "AGR", "name": "Agora Şubesi" },
-    { "code": "BHC", "name": "Bahçeşehir Şubesi" },
-    { "code": "BYL", "name": "Beylikdüzü Şubesi" },
-    { "code": "BYK", "name": "Beykent Şubesi" },
-    { "code": "SKU", "name": "Skule Şubesi" },
-    { "code": "AMB", "name": "Ambarlı Şubesi" },
-    { "code": "ATS", "name": "Ataşehir Şubesi" },
-    { "code": "SFK", "name": "Sefaköy Şubesi" },
-    { "code": "ISW", "name": "İstwest Şubesi" }
+    { "code": "AMB", "name": "Ambarlı" },
+    { "code": "ATS", "name": "Ataşehir" },
+    { "code": "AVC", "name": "Avcılar" },
+    { "code": "ISW", "name": "Bahçelievler-İstwest" },
+    { "code": "BHC", "name": "Bahçeşehir" },
+    { "code": "BYK", "name": "Beykent" },
+    { "code": "BYL", "name": "Beylikdüzü" },
+    { "code": "AGR", "name": "Esenyurt-Agora" },
+    { "code": "SKU", "name": "Esenyurt-Eskule" },
+    { "code": "SFK", "name": "Sefaköy" }
   ],
   "users": [
     { "email": "it.admin@example.com", "fullName": "Sistem Yöneticisi", "role": "SYSTEM_ADMIN" },
-    { "email": "owner@example.com", "fullName": "Genel Müdür Adı Soyadı", "role": "GENERAL_MANAGER" },
+    { "email": "genel.mudur@example.com", "fullName": "Genel Müdür Adı Soyadı", "role": "GENERAL_MANAGER" },
     { "email": "muhasebe@example.com", "fullName": "Muhasebe Adı Soyadı", "role": "ACCOUNTING" },
+    { "email": "ambarli.mudur@example.com", "fullName": "Ambarlı Şube Müdürü", "role": "BRANCH_MANAGER", "branchCode": "AMB" },
+    { "email": "ambarli.tahsilat1@example.com", "fullName": "Ambarlı Tahsilat Personeli 1", "role": "COLLECTION_AGENT", "branchCode": "AMB" },
+    { "email": "ambarli.tahsilat2@example.com", "fullName": "Ambarlı Tahsilat Personeli 2", "role": "COLLECTION_AGENT", "branchCode": "AMB" },
     { "email": "avcilar.mudur@example.com", "fullName": "Avcılar Şube Müdürü", "role": "BRANCH_MANAGER", "branchCode": "AVC" },
-    { "email": "avcilar.tahsilat1@example.com", "fullName": "Avcılar Tahsilat Personeli", "role": "COLLECTION_AGENT", "branchCode": "AVC" }
-  ],
-  "users": [
-    { "email": "admin@example.com", "fullName": "Sistem Yöneticisi", "role": "SYSTEM_ADMIN", "password": "AgentPassword2026!" },
-    { "email": "owner@example.com", "fullName": "Kemal Öztürk", "role": "GENERAL_MANAGER", "password": "AgentPassword2026!" },
-    { "email": "accounting@example.com", "fullName": "Elif Şahin", "role": "ACCOUNTING", "password": "AgentPassword2026!" },
-    { "email": "accounting.staff1@example.com", "fullName": "Burak Aydın", "role": "ACCOUNTING", "password": "AgentPassword2026!" },
-    { "email": "accounting.staff2@example.com", "fullName": "Selin Koç", "role": "ACCOUNTING", "password": "AgentPassword2026!" },
-    { "email": "hakan.celik@dev.alacak.test", "fullName": "Hakan Çelik", "role": "BRANCH_MANAGER", "branchCode": "KDK", "password": "AgentPassword2026!" },
-    { "email": "ayse.yilmaz@dev.alacak.test", "fullName": "Ayşe Yılmaz", "role": "COLLECTION_AGENT", "branchCode": "KDK", "password": "AgentPassword2026!" },
-    { "email": "mehmet.demir@dev.alacak.test", "fullName": "Mehmet Demir", "role": "COLLECTION_AGENT", "branchCode": "KDK", "password": "AgentPassword2026!" },
-    { "email": "zeynep.arslan@dev.alacak.test", "fullName": "Zeynep Arslan", "role": "COLLECTION_AGENT", "branchCode": "CNK", "password": "AgentPassword2026!" }
+    { "email": "avcilar.tahsilat1@example.com", "fullName": "Avcılar Tahsilat Personeli 1", "role": "COLLECTION_AGENT", "branchCode": "AVC" }
   ]
 }
