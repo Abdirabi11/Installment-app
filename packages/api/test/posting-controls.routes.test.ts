@@ -132,7 +132,7 @@ describe('amounts', () => {
       h.call(h.agent, 'POST', '/files', {
         customerId: h.customer.id,
         branchId: h.branch.id,
-        type: 'TREATMENT',
+        type: 'TEDAVI',
         currency: 'TRY',
         totalAmount,
         ...(downPayment ? { downPayment } : {}),

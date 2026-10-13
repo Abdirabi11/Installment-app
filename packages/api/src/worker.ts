@@ -30,6 +30,7 @@ import { dispatchDueNotifications, processNotification, type NotificationDeps } 
 import { istanbulDate } from './services/localDate.util.js';
 import { evaluatePromises } from './services/promise.service.js';
 import { runNightlyReconciliation } from './services/reconciliation.service.js';
+import { runDailyDueReminder } from './services/staffNotification.service.js';
 import { createWebhookProcessor } from './webhooks/webhook.service.js';
 
 // Separate entrypoint: BullMQ processors register here, never in server.ts —
@@ -155,6 +156,14 @@ const sweepWorker = new Worker<SweepJob>(
           await notificationQueue.add(data.kind, data, { jobId });
         });
         logWithContext('info', 'notification dispatch complete', { jobId: job.id, ...result });
+        return;
+      }
+      case 'daily-due-reminder': {
+        // 10:00 İstanbul — each agent's and branch manager's in-app digest of
+        // what falls due today (effective due date, §8.1), pushed over
+        // Socket.IO. One row per (day, user): a retry notifies nobody twice.
+        const result = await runDailyDueReminder(today);
+        logWithContext('info', 'daily due reminder complete', { jobId: job.id, ...result });
         return;
       }
       case 'idempotency-gc': {

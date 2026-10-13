@@ -10,11 +10,11 @@ import { useForm, type Resolver } from 'react-hook-form';
 import { AssignmentFields } from '../../_components/assignment-fields';
 
 import { CommunicationFields } from '../_components/communication-fields';
+import { CustomerSaveError } from '../_components/customer-conflict-alert';
 import { MaskedPiiInput } from '../_components/masked-pii-input';
 
 import { createCustomer } from '@/lib/customer-api';
 import { blankToUndefined } from '@/lib/form-values';
-import { getApiErrorMessage } from '@/lib/errors';
 import { newIdempotencyKey } from '@/lib/idempotency';
 import { useAuthStore } from '@/store/auth.store';
 
@@ -23,9 +23,11 @@ const CUSTOMER_TYPE_LABELS: Record<'INDIVIDUAL' | 'COMPANY', string> = {
   COMPANY: 'Kurumsal',
 };
 
-// Untouched optional fields (second phone, e-mail, address, ID numbers)
-// submit as "" — fold them to undefined so the shared schema treats them as
-// not given rather than invalid (lib/form-values.ts).
+// Untouched optional fields (second phone, e-mail, passport) submit as "" —
+// fold them to undefined so the shared schema treats them as not given
+// rather than invalid (lib/form-values.ts). A blank required field (phone,
+// address, the TCKN / Vergi No the customer type calls for) then fails the
+// shared schema's required-field rule.
 const resolver: Resolver<CreateCustomerInput> = (values, context, options) =>
   zodResolver(createCustomerSchema)(blankToUndefined(values) as CreateCustomerInput, context, options);
 
@@ -57,6 +59,8 @@ export default function NewCustomerPage() {
 
   // One key for this form: a double-click or retry creates one customer.
   const [idempotencyKey] = useState(newIdempotencyKey);
+
+  const isCompany = watch('type') === 'COMPANY';
 
   const mutation = useMutation({
     mutationFn: (values: CreateCustomerInput) => createCustomer(values, idempotencyKey),
@@ -108,9 +112,11 @@ export default function NewCustomerPage() {
         <div>
           <label htmlFor="fullName" className="block text-sm font-medium text-slate-700">
             Ad Soyad / Unvan
+            <span className="text-red-600"> *</span>
           </label>
           <input
             id="fullName"
+            aria-required
             className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"
             {...register('fullName')}
           />
@@ -121,10 +127,12 @@ export default function NewCustomerPage() {
           <div>
             <label htmlFor="phone" className="block text-sm font-medium text-slate-700">
               Telefon
+              <span className="text-red-600"> *</span>
             </label>
             <input
               id="phone"
               type="tel"
+              aria-required
               className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"
               {...register('phone')}
             />
@@ -159,13 +167,16 @@ export default function NewCustomerPage() {
         <div>
           <label htmlFor="address" className="block text-sm font-medium text-slate-700">
             Adres
+            <span className="text-red-600"> *</span>
           </label>
           <textarea
             id="address"
             rows={2}
+            aria-required
             className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"
             {...register('address')}
           />
+          {errors.address && <p className="mt-1 text-sm text-red-600">{errors.address.message}</p>}
         </div>
 
         <AssignmentFields
@@ -185,6 +196,7 @@ export default function NewCustomerPage() {
             label="TCKN"
             placeholder="11 haneli TCKN"
             maxLength={11}
+            required={!isCompany}
             registration={register('nationalId')}
             error={errors.nationalId?.message}
           />
@@ -199,6 +211,7 @@ export default function NewCustomerPage() {
             label="Vergi No"
             placeholder="10 veya 11 haneli VKN"
             maxLength={11}
+            required={isCompany}
             registration={register('taxNo')}
             error={errors.taxNo?.message}
           />
@@ -222,11 +235,7 @@ export default function NewCustomerPage() {
           />
         </div>
 
-        {mutation.isError && (
-          <p role="alert" className="text-sm text-red-600">
-            {getApiErrorMessage(mutation.error)}
-          </p>
-        )}
+        {mutation.isError && <CustomerSaveError error={mutation.error} />}
 
         <div className="flex justify-end gap-3">
           <button

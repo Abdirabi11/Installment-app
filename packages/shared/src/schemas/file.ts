@@ -1,11 +1,18 @@
 import { z } from 'zod';
 
 import { currencySchema } from '../money/index.js';
-import { DATE_RANGE_ERROR, dateRangeIsOrdered, listFilterFields, paginationSchema } from './common.js';
+import { DATE_RANGE_ERROR, dateRangeIsOrdered, isoDaySchema, listFilterFields, paginationSchema } from './common.js';
 import { EXECUTIVE_OVERDUE_BUCKETS } from './executive.js';
 
-export const receivableTypeSchema = z.enum(['TREATMENT', 'PRODUCT', 'SERVICE', 'CURRENT_ACCOUNT', 'CONTRACT', 'OTHER']);
+// Alacak Türü — the client's two kinds of receivable (2026-10), nothing
+// else: every file is a treatment or an orthodontic treatment.
+export const receivableTypeSchema = z.enum(['TEDAVI', 'ORTODONTI']);
 export type ReceivableTypeInput = z.infer<typeof receivableTypeSchema>;
+
+export const RECEIVABLE_TYPE_LABELS: Readonly<Record<ReceivableTypeInput, string>> = {
+  TEDAVI: 'Tedavi',
+  ORTODONTI: 'Ortodonti',
+};
 
 export const fileStatusSchema = z.enum(['DRAFT', 'ACTIVE', 'COMPLETED', 'WRITTEN_OFF', 'CANCELLED']);
 export type FileStatusInput = z.infer<typeof fileStatusSchema>;
@@ -52,6 +59,12 @@ export type FileHealthInput = z.infer<typeof fileHealthSchema>;
 // agingBucket: files with an overdue installment in that bucket (domain
 // DEFAULT_AGING_BUCKETS, as on the dashboard); implies health=OVERDUE.
 // staffId: the assigned agent.
+// type: the file's Alacak Türü (the dashboard's Tedavi / Ortodonti split).
+// dueDateFrom/dueDateTo: ACTIVE files whose ACTIVE plan still has money owed
+// (amount > paidAmount, not CANCELLED) on an installment whose effective due
+// date (§8.1, COALESCE(carriedDueDate, dueDate)) falls in these whole days —
+// the dashboard's month-outlook definition, so its "Bu Ay Geciken" and
+// "Gelecek Ay Beklenen" bars open exactly the files they sum.
 export const searchFileSchema = paginationSchema
   .extend({
     q: z.string().min(1).max(255).optional(),
@@ -61,9 +74,16 @@ export const searchFileSchema = paginationSchema
     health: fileHealthSchema.optional(),
     agingBucket: z.enum(EXECUTIVE_OVERDUE_BUCKETS).optional(),
     staffId: z.string().uuid().optional(),
+    type: receivableTypeSchema.optional(),
+    dueDateFrom: isoDaySchema.optional(),
+    dueDateTo: isoDaySchema.optional(),
     ...listFilterFields,
   })
   .refine(dateRangeIsOrdered, DATE_RANGE_ERROR)
+  .refine((q) => !q.dueDateFrom || !q.dueDateTo || q.dueDateFrom <= q.dueDateTo, {
+    message: 'dueDateFrom must not be after dueDateTo',
+    path: ['dueDateFrom'],
+  })
   .refine((q) => !(q.agingBucket && q.health === 'ON_TIME'), {
     message: 'agingBucket selects overdue files; it cannot be combined with health=ON_TIME',
     path: ['agingBucket'],

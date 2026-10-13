@@ -8,6 +8,8 @@ import { CreateBucketCommand, GetObjectCommand, ListObjectsV2Command, S3Client }
 import type { PrismaClient } from '@prisma/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { uniqueTestPhone } from './support/identity.js';
+
 // Sprint 2 — §18 secure document upload, through the real app against live
 // Postgres, Redis and S3 (MinIO at S3_ENDPOINT from packages/api/.env).
 // Every rejection is checked at both ends: the HTTP answer, and that neither
@@ -151,10 +153,10 @@ beforeAll(async () => {
   });
   agent = { id: user.id, token: await signAccessToken({ sub: user.id, role: 'COLLECTION_AGENT', branchId: branch.id, sessionId: session.id, mfa: true }) };
   customer = await prisma.customer.create({
-    data: { customerNo: `${TAG}-C`, type: 'INDIVIDUAL', fullName: `${TAG} Customer`, phone: '5550009999', branchId: branch.id, assignedUserId: user.id },
+    data: { customerNo: `${TAG}-C`, type: 'INDIVIDUAL', fullName: `${TAG} Customer`, phone: uniqueTestPhone(), branchId: branch.id, assignedUserId: user.id },
   });
   file = await prisma.receivableFile.create({
-    data: { fileNo: `${TAG}-F`, customerId: customer.id, branchId: branch.id, assignedUserId: user.id, type: 'PRODUCT', currency: 'TRY', totalAmount: '100.00', status: 'ACTIVE' },
+    data: { fileNo: `${TAG}-F`, customerId: customer.id, branchId: branch.id, assignedUserId: user.id, type: 'TEDAVI', currency: 'TRY', totalAmount: '100.00', status: 'ACTIVE' },
   });
 
   closeAll = async () => {

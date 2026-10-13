@@ -1,6 +1,7 @@
 import type { PostCollectionInput, RemainderDispositionInput, SearchCollectionInput } from '@alacak-takip/shared';
 import {
   allocate,
+  carryForward,
   checkCollectionControls,
   checkTransition,
   deriveInstallmentStatus,
@@ -378,7 +379,10 @@ export const recomputeInstallmentsAndFile = async (
   }
 
   const affectedIds = params.deltas.map((d) => d.installmentId);
-  const installments = await tx.installment.findMany({ where: { id: { in: affectedIds } } });
+  // The whole plan, not just the installments paid: a payment on one
+  // installment can move where another's carried remainder lands (§8.1).
+  // The plan row is locked by the caller, so this read is stable.
+  const installments = await tx.installment.findMany({ where: { planId: params.planId } });
 
   // Only allocations belonging to still-valid (non-cancelled), non-reversal
   // rows count toward "first allocation" — a cancelled collection's own
@@ -396,26 +400,49 @@ export const recomputeInstallmentsAndFile = async (
     }
   }
 
-  const byId = new Map(installments.map((i) => [i.id, i]));
+  const deltaById = new Map<string, bigint>();
   for (const d of params.deltas) {
-    const installment = byId.get(d.installmentId);
-    if (!installment) continue;
+    deltaById.set(d.installmentId, (deltaById.get(d.installmentId) ?? 0n) + d.delta);
+  }
 
-    const newPaid = decimalToMinorUnits(installment.paidAmount) + d.delta;
-    const firstAllocDate = firstAllocationDateByInstallment.get(d.installmentId) ?? params.effectiveDate;
+  const live = installments
+    .filter((i) => i.status !== 'CANCELLED')
+    .map((i) => ({ row: i, paid: decimalToMinorUnits(i.paidAmount) + (deltaById.get(i.id) ?? 0n) }));
+  const carry = carryForward(
+    live.map(({ row, paid }) => ({
+      id: row.id,
+      seq: row.seq,
+      dueDate: toLocalDate(row.dueDate),
+      amount: decimalToMinorUnits(row.amount),
+      paidAmount: paid,
+      cancelled: false,
+    })),
+  );
 
+  for (const { row, paid } of live) {
+    const entry = carry.get(row.id);
+    const carriedDueDate = entry?.carriedToId ? localDateToJsDate(entry.effectiveDueDate) : null;
+    const paidChanged = deltaById.has(row.id);
+    const carryChanged = (row.carriedDueDate?.getTime() ?? null) !== (carriedDueDate?.getTime() ?? null);
+    if (!paidChanged && !carryChanged) continue;
+
+    // firstAllocationDate only matters once fully paid (PAID vs PAID_EARLY);
+    // an installment reached here only through a carry change is partly
+    // paid, so it never reads it.
+    const firstAllocDate = firstAllocationDateByInstallment.get(row.id) ?? params.effectiveDate;
     const status = deriveInstallmentStatus({
-      amount: decimalToMinorUnits(installment.amount),
-      paidAmount: newPaid,
-      dueDate: toLocalDate(installment.dueDate),
+      amount: decimalToMinorUnits(row.amount),
+      paidAmount: paid,
+      // §8.1: overdue from the date the remainder is owed on.
+      dueDate: entry?.effectiveDueDate ?? toLocalDate(row.dueDate),
       firstAllocationDate: toLocalDate(firstAllocDate),
       today: params.today,
       cancelled: false,
     });
 
     await tx.installment.update({
-      where: { id: installment.id },
-      data: { paidAmount: minorUnitsToDecimal(newPaid), status },
+      where: { id: row.id },
+      data: { paidAmount: minorUnitsToDecimal(paid), status, carriedDueDate },
     });
   }
 
@@ -482,7 +509,9 @@ export type CollectionListItem = {
   id: string;
   receiptNo: string;
   fileId: string;
+  fileNo: string;
   customerId: string;
+  customerName: string; // Hasta Adı — via the collection's file
   amount: string;
   currency: string;
   paidAt: Date;
@@ -519,6 +548,7 @@ export const searchCollections = async (auth: AuthContext, query: SearchCollecti
       orderBy: { paidAt: 'desc' },
       skip: (query.page - 1) * query.pageSize,
       take: query.pageSize,
+      include: { file: { select: { fileNo: true, customer: { select: { fullName: true } } } } },
     }),
     prisma.collection.count({ where }),
   ]);
@@ -528,7 +558,9 @@ export const searchCollections = async (auth: AuthContext, query: SearchCollecti
       id: c.id,
       receiptNo: c.receiptNo,
       fileId: c.fileId,
+      fileNo: c.file.fileNo,
       customerId: c.customerId,
+      customerName: c.file.customer.fullName,
       amount: decimalToMinorUnits(c.amount).toString(),
       currency: c.currency,
       paidAt: c.paidAt,

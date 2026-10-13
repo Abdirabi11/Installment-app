@@ -5,10 +5,12 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 
+import type { AiFollowUp } from '../../_components/crm/ai-draft';
 import type { PickedCustomer } from '../../_components/crm/customer-picker';
 import { CHANNEL_ICON, FileIcon, PlusIcon } from '../../_components/crm/icons';
 import { InteractionDialog } from '../../_components/crm/interaction-dialog';
 import { PromiseDialog } from '../../_components/crm/promise-dialog';
+import { TaskDialog } from '../../_components/crm/task-dialog';
 import { dateTimeLabel, dayKey, dayLabel, relativeTime, timeLabel } from '../../_components/crm/time';
 import { Avatar, Badge, PrimaryButton } from '../../_components/crm/ui';
 
@@ -39,7 +41,14 @@ const PAGE_SIZE = 20;
 // answered at a glance (summary) and in full (timeline, newest first).
 export function InteractionsTab({ customer }: { customer: PickedCustomer }) {
   const [logging, setLogging] = useState(false);
-  const [promiseFrom, setPromiseFrom] = useState<{ channel: ChannelInput; fileId: string } | null>(null);
+  const [promiseFrom, setPromiseFrom] = useState<{ channel: ChannelInput; fileId: string; ai: AiFollowUp | null } | null>(null);
+  // The AI's suggested follow-up task, offered after the interaction (and
+  // promise) are saved. The agent confirms it in the normal task form.
+  const [taskFrom, setTaskFrom] = useState<{ fileId: string; ai: AiFollowUp & { task: NonNullable<AiFollowUp['task']> } } | null>(null);
+  const offerTask = (fileId: string, ai: AiFollowUp | null, savedMessage: string): void => {
+    if (ai?.task) setTaskFrom({ fileId, ai: { ...ai, task: ai.task } });
+    setFlash(savedMessage);
+  };
   const [flash, setFlash] = useState<string | null>(null);
   useEffect(() => {
     if (!flash) return;
@@ -207,9 +216,9 @@ export function InteractionsTab({ customer }: { customer: PickedCustomer }) {
         <InteractionDialog
           customer={customer}
           onClose={() => setLogging(false)}
-          onSaved={() => {
+          onSaved={({ fileId, ai }) => {
             setLogging(false);
-            setFlash('Görüşme kaydedildi.');
+            offerTask(fileId, ai, 'Görüşme kaydedildi.');
           }}
           onPromiseGiven={(ctx) => {
             // Straight on to the promise — the agent is still on the phone.
@@ -223,13 +232,29 @@ export function InteractionsTab({ customer }: { customer: PickedCustomer }) {
           customer={customer}
           initialChannel={promiseFrom.channel}
           initialFileId={promiseFrom.fileId}
+          {...(promiseFrom.ai?.promise
+            ? { initialAmount: promiseFrom.ai.promise.amount, initialPromisedAt: promiseFrom.ai.promise.promisedAt, aiWarnings: promiseFrom.ai.warnings }
+            : {})}
           onClose={() => {
             setPromiseFrom(null);
-            setFlash('Görüşme kaydedildi (ödeme sözü kaydedilmedi).');
+            offerTask(promiseFrom.fileId, promiseFrom.ai, 'Görüşme kaydedildi (ödeme sözü kaydedilmedi).');
           }}
           onSaved={() => {
             setPromiseFrom(null);
-            setFlash('Görüşme ve ödeme sözü kaydedildi.');
+            offerTask(promiseFrom.fileId, promiseFrom.ai, 'Görüşme ve ödeme sözü kaydedildi.');
+          }}
+        />
+      )}
+      {taskFrom && (
+        <TaskDialog
+          customer={customer}
+          initialFileId={taskFrom.fileId}
+          suggestion={taskFrom.ai.task}
+          aiWarnings={taskFrom.ai.warnings}
+          onClose={() => setTaskFrom(null)}
+          onSaved={() => {
+            setTaskFrom(null);
+            setFlash('Takip görevi oluşturuldu.');
           }}
         />
       )}

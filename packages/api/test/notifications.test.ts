@@ -6,6 +6,7 @@ import type { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { MessageSender, OutboundMessage, SendResult } from '../src/comms/types.js';
+import { uniqueTestPhone } from './support/identity.js';
 
 // §17 notifications against live Postgres, with mock transports (recording
 // senders) standing in for SMTP / Twilio. What must hold: no consent → no
@@ -59,7 +60,7 @@ const makeCustomer = (o: { consent: boolean; language?: 'TR' | 'EN'; channel?: '
       customerNo: `${TAG}-C${++seq}`,
       type: 'INDIVIDUAL',
       fullName: `Test Customer ${seq}`,
-      phone: '+905551112233',
+      phone: uniqueTestPhone(),
       email: o.email === undefined ? `c${seq}@example.com` : o.email,
       branchId: branch.id,
       communicationConsent: o.consent,
@@ -72,7 +73,7 @@ const makeCustomer = (o: { consent: boolean; language?: 'TR' | 'EN'; channel?: '
 // collection on it (for receipts).
 const makeFile = async (customerId: string, installmentStatus: 'DUE_TODAY' | 'OVERDUE' | 'PAID' = 'DUE_TODAY') => {
   const file = await prisma.receivableFile.create({
-    data: { fileNo: `${TAG}-F${++seq}`, customerId, branchId: branch.id, type: 'PRODUCT', currency: 'TRY', totalAmount: '300.00', status: 'ACTIVE' },
+    data: { fileNo: `${TAG}-F${++seq}`, customerId, branchId: branch.id, type: 'TEDAVI', currency: 'TRY', totalAmount: '300.00', status: 'ACTIVE' },
   });
   const plan = await prisma.installmentPlan.create({
     data: { fileId: file.id, version: 1, planType: 'EQUAL', intervalType: 'MONTHLY', installmentCount: 1, status: 'ACTIVE', activatedAt: new Date() },

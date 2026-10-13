@@ -4,6 +4,7 @@ import {
   collectionReportQuerySchema,
   exportJobIdParamSchema,
   financialSummaryQuerySchema,
+  monthlySummaryQuerySchema,
   requestExportSchema,
   staffPerformanceQuerySchema,
 } from '@alacak-takip/shared';
@@ -16,6 +17,7 @@ import {
   getCollectionReportHandler,
   getExportStatusHandler,
   getFinancialSummaryHandler,
+  getMonthlySummaryHandler,
   getStaffPerformanceHandler,
   requestExportHandler,
 } from '../handlers/report.handlers.js';
@@ -81,6 +83,16 @@ reportRouter.get(
   rbacMiddleware('VIEW_REPORTS'),
   validate({ query: staffPerformanceQuerySchema }),
   getStaffPerformanceHandler,
+);
+
+// Aylık Özet: billed / collected / uncollected per calendar month.
+reportRouter.get(
+  '/reports/monthly-summary',
+  authMiddleware,
+  globalApiRateLimiter,
+  rbacMiddleware('VIEW_REPORTS'),
+  validate({ query: monthlySummaryQuerySchema }),
+  getMonthlySummaryHandler,
 );
 
 // §6.4 — "Report generation — 10 per hour per user, queued". Applied only to

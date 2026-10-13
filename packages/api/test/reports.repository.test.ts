@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import type { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { uniqueTestPhone } from './support/identity.js';
+
 // This suite is a real-database integration test, by design — §16's report
 // queries are raw SQL with GROUPING SETS/FILTER aggregates; no ORM mock or
 // pure-function extraction can verify Postgres actually groups and sums the
@@ -64,22 +66,22 @@ beforeAll(async () => {
   });
 
   customerA = await prisma.customer.create({
-    data: { customerNo: `${FIXTURE_TAG}-CA`, type: 'INDIVIDUAL', fullName: 'Customer A', phone: '5550000001', branchId: branchA.id, assignedUserId: userA.id },
+    data: { customerNo: `${FIXTURE_TAG}-CA`, type: 'INDIVIDUAL', fullName: 'Customer A', phone: uniqueTestPhone(), branchId: branchA.id, assignedUserId: userA.id },
   });
   customerB = await prisma.customer.create({
-    data: { customerNo: `${FIXTURE_TAG}-CB`, type: 'INDIVIDUAL', fullName: 'Customer B', phone: '5550000002', branchId: branchB.id, assignedUserId: userB.id },
+    data: { customerNo: `${FIXTURE_TAG}-CB`, type: 'INDIVIDUAL', fullName: 'Customer B', phone: uniqueTestPhone(), branchId: branchB.id, assignedUserId: userB.id },
   });
 
   fileA = await prisma.receivableFile.create({
     data: {
       fileNo: `${FIXTURE_TAG}-FA`, customerId: customerA.id, branchId: branchA.id, assignedUserId: userA.id,
-      type: 'PRODUCT', currency: 'TRY', totalAmount: '2400.00', status: 'ACTIVE',
+      type: 'TEDAVI', currency: 'TRY', totalAmount: '2400.00', status: 'ACTIVE',
     },
   });
   fileB = await prisma.receivableFile.create({
     data: {
       fileNo: `${FIXTURE_TAG}-FB`, customerId: customerB.id, branchId: branchB.id, assignedUserId: userB.id,
-      type: 'PRODUCT', currency: 'TRY', totalAmount: '800.00', status: 'ACTIVE',
+      type: 'TEDAVI', currency: 'TRY', totalAmount: '800.00', status: 'ACTIVE',
     },
   });
 
@@ -210,12 +212,12 @@ describe('reports.repository — getAgingReport / getAgingDrillThrough', () => {
     // Own branch, so the other suites' per-branch totals are untouched.
     const branchC = await prisma.branch.create({ data: { code: `${FIXTURE_TAG}-C`, name: `${FIXTURE_TAG} Branch C` } });
     const customerC = await prisma.customer.create({
-      data: { customerNo: `${FIXTURE_TAG}-CC`, type: 'INDIVIDUAL', fullName: 'Customer C', phone: '5550000003', branchId: branchC.id },
+      data: { customerNo: `${FIXTURE_TAG}-CC`, type: 'INDIVIDUAL', fullName: 'Customer C', phone: uniqueTestPhone(), branchId: branchC.id },
     });
     const fileC = await prisma.receivableFile.create({
       data: {
         fileNo: `${FIXTURE_TAG}-FC`, customerId: customerC.id, branchId: branchC.id,
-        type: 'PRODUCT', currency: 'TRY', totalAmount: '500.00', status: 'ACTIVE',
+        type: 'TEDAVI', currency: 'TRY', totalAmount: '500.00', status: 'ACTIVE',
       },
     });
     const planC = await prisma.installmentPlan.create({

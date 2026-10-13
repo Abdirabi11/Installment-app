@@ -1,5 +1,6 @@
 import type { ActivatePlanInput, CreatePlanInput } from '@alacak-takip/shared';
 import {
+  carryForward,
   checkTransition,
   deriveInstallmentStatus,
   fileTransitions,
@@ -39,7 +40,21 @@ export type PlanDto = {
   installmentCount: number;
   status: string;
   activatedAt: Date | null;
-  installments: Array<{ id: string; seq: number; dueDate: Date; amount: string; paidAmount: string; status: string }>;
+  installments: Array<{
+    id: string;
+    seq: number;
+    dueDate: Date;
+    amount: string;
+    paidAmount: string;
+    status: string;
+    // §8.1 Devreden Bakiye, minor units. carriedOut > 0: this installment's
+    // remainder now falls due with installment carriedToSeq, on
+    // carriedDueDate. carriedIn: earlier remainders owed with this one.
+    carriedToSeq: number | null;
+    carriedDueDate: Date | null;
+    carriedOut: string;
+    carriedIn: string;
+  }>;
 };
 
 const toPlanDto = (
@@ -53,25 +68,46 @@ const toPlanDto = (
       status: string;
     }>;
   },
-): PlanDto => ({
-  id: plan.id,
-  fileId: plan.fileId,
-  version: plan.version,
-  planType: plan.planType,
-  intervalType: plan.intervalType,
-  fixedDueDay: plan.fixedDueDay,
-  installmentCount: plan.installmentCount,
-  status: plan.status,
-  activatedAt: plan.activatedAt,
-  installments: plan.installments.map((i) => ({
-    id: i.id,
-    seq: i.seq,
-    dueDate: i.dueDate,
-    amount: decimalToMinorUnits(i.amount).toString(),
-    paidAmount: decimalToMinorUnits(i.paidAmount).toString(),
-    status: i.status,
-  })),
-});
+): PlanDto => {
+  // Derived from the same figures as the cached carriedDueDate (the carry
+  // is never stored as money), so the screen always matches status/aging.
+  const carry = carryForward(
+    plan.installments.map((i) => ({
+      id: i.id,
+      seq: i.seq,
+      dueDate: toLocalDate(i.dueDate),
+      amount: decimalToMinorUnits(i.amount),
+      paidAmount: decimalToMinorUnits(i.paidAmount),
+      cancelled: i.status === 'CANCELLED',
+    })),
+  );
+  return {
+    id: plan.id,
+    fileId: plan.fileId,
+    version: plan.version,
+    planType: plan.planType,
+    intervalType: plan.intervalType,
+    fixedDueDay: plan.fixedDueDay,
+    installmentCount: plan.installmentCount,
+    status: plan.status,
+    activatedAt: plan.activatedAt,
+    installments: plan.installments.map((i) => {
+      const entry = carry.get(i.id);
+      return {
+        id: i.id,
+        seq: i.seq,
+        dueDate: i.dueDate,
+        amount: decimalToMinorUnits(i.amount).toString(),
+        paidAmount: decimalToMinorUnits(i.paidAmount).toString(),
+        status: i.status,
+        carriedToSeq: entry?.carriedToSeq ?? null,
+        carriedDueDate: entry?.carriedToId ? localDateToJsDate(entry.effectiveDueDate) : null,
+        carriedOut: (entry?.carriedOut ?? 0n).toString(),
+        carriedIn: (entry?.carriedIn ?? 0n).toString(),
+      };
+    }),
+  };
+};
 
 // Generates the schedule (pure, domain layer) and persists it as a new
 // DRAFT plan. INV-1 is deliberately NOT checked here — a draft may not sum

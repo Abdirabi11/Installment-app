@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import type { Permission, PrismaClient, Role } from '@prisma/client';
 import { expect } from 'vitest';
 
+import { uniqueTestPhone } from './identity.js';
+
 // Shared harness for the money-route suites (plans/activation,
 // cancellation/correction, overpayments/refunds). Same pattern as the other
 // *.routes.test.ts suites: the real Express app on an ephemeral port, the
@@ -125,7 +127,7 @@ export const setupHarness = async (tagPrefix: string): Promise<Harness> => {
         customerNo: `${tag}-C${++customerSeq}`,
         type: 'INDIVIDUAL',
         fullName: `${tag} Customer ${customerSeq}`,
-        phone: '5550001111',
+        phone: uniqueTestPhone(),
         branchId: branch.id,
         assignedUserId: agent.id,
       },
@@ -225,7 +227,7 @@ export const createDraftFile = async (h: Harness, totalAmount: string, downPayme
   const res = await h.call(h.agent, 'POST', '/files', {
     customerId: h.customer.id,
     branchId: h.branch.id,
-    type: 'PRODUCT',
+    type: 'TEDAVI',
     currency: 'TRY',
     totalAmount,
     ...(downPayment !== '0' ? { downPayment } : {}),

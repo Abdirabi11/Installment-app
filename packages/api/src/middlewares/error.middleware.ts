@@ -4,11 +4,13 @@ import { ZodError } from 'zod';
 import { loggableRoute, logWithContext } from '../observability/logger.js';
 import { writeSecurityEvent } from '../services/audit.service.js';
 import {
+  ConflictError,
   DomainError,
   ForbiddenError,
   NotFoundError,
   PayloadTooLargeError,
   ScopeDeniedError,
+  ServiceUnavailableError,
   StorageUnavailableError,
   UnauthorizedError,
 } from '../security/errors.js';
@@ -46,6 +48,18 @@ export const errorMiddleware = async (
     logWithContext('error', 'object storage unavailable', { requestId, error: err.message });
     const body: ErrorBody = { error: { code: 'STORAGE_UNAVAILABLE', message: 'Document storage is unavailable; try again' } };
     res.status(503).json(body);
+    return;
+  }
+
+  if (err instanceof ServiceUnavailableError) {
+    const body: ErrorBody = { error: { code: err.code, message: err.message } };
+    res.status(503).json(body);
+    return;
+  }
+
+  if (err instanceof ConflictError) {
+    const body: ErrorBody = { error: { code: err.code, message: err.message, ...(err.details !== undefined ? { details: err.details } : {}) } };
+    res.status(409).json(body);
     return;
   }
 

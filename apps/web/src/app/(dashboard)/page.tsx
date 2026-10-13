@@ -8,6 +8,7 @@ import { useMemo } from 'react';
 
 import { DashboardFiltersBar } from './_components/dashboard-filters';
 import { ExecutiveSummary } from './_components/executive/executive-summary';
+import { FrontDeskPanel } from './_components/front-desk/front-desk-panel';
 import { KpiCard } from './_components/kpi-card';
 import { getDashboard } from '@/lib/dashboard-api';
 import { formatDashboardAmount } from '@/lib/dashboard-money';
@@ -108,9 +109,15 @@ export default function DashboardPage() {
     <div className="flex flex-col gap-6">
       <h1 className="text-xl font-semibold text-slate-900">Gösterge Paneli</h1>
 
+      {/* Banko Ekranı: branch personnel's daily lists — an agent's own
+          patients first thing; a branch manager's whole branch after the
+          summary. Scope is the API's (§13.1), not a filter here. */}
+      {user.role === 'COLLECTION_AGENT' && <FrontDeskPanel scope="own" />}
+
       {isExecutive && (
         <>
           <ExecutiveSummary dateFrom={filters.dateFrom} dateTo={filters.dateTo} />
+          {user.role === 'BRANCH_MANAGER' && <FrontDeskPanel scope="branch" />}
           <h2 className="mt-4 border-t border-slate-200 pt-6 text-lg font-semibold text-slate-900">Detaylı Göstergeler</h2>
         </>
       )}

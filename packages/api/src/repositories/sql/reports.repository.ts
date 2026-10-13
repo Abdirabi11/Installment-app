@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, ReceivableType } from '@prisma/client';
 import { z } from 'zod';
 
 import { prisma } from '../../db.js';
@@ -254,12 +254,19 @@ export const getCollectionReport = async (
 // cast with ::date would pass through the session TimeZone again.
 const sqlDay = (d: Date): string => d.toISOString().slice(0, 10);
 
+// §8.1 Devreden Bakiye: the date an installment's open remainder is owed on
+// — the date of the installment it was carried to, its own otherwise.
+// Everything that measures lateness (aging buckets, days overdue, days
+// until due) reads this; cohort figures ("due in the period", the monthly
+// summary) keep the contractual dueDate.
+const effectiveDueSql = Prisma.sql`COALESCE(i."carriedDueDate", i."dueDate")`;
+
 const agingBucketCaseSql = (asOf: Date) => Prisma.sql`
   CASE
-    WHEN (${sqlDay(asOf)}::date - i."dueDate") BETWEEN 1 AND 7 THEN 'EARLY'
-    WHEN (${sqlDay(asOf)}::date - i."dueDate") BETWEEN 8 AND 30 THEN 'FOLLOW_UP'
-    WHEN (${sqlDay(asOf)}::date - i."dueDate") BETWEEN 31 AND 60 THEN 'SERIOUS'
-    WHEN (${sqlDay(asOf)}::date - i."dueDate") BETWEEN 61 AND 90 THEN 'CRITICAL'
+    WHEN (${sqlDay(asOf)}::date - ${effectiveDueSql}) BETWEEN 1 AND 7 THEN 'EARLY'
+    WHEN (${sqlDay(asOf)}::date - ${effectiveDueSql}) BETWEEN 8 AND 30 THEN 'FOLLOW_UP'
+    WHEN (${sqlDay(asOf)}::date - ${effectiveDueSql}) BETWEEN 31 AND 60 THEN 'SERIOUS'
+    WHEN (${sqlDay(asOf)}::date - ${effectiveDueSql}) BETWEEN 61 AND 90 THEN 'CRITICAL'
     ELSE 'LEGAL_CANDIDATE'
   END
 `;
@@ -374,8 +381,8 @@ export const getAgingDrillThrough = async (
         f.id AS "fileId",
         f."customerId" AS "customerId",
         cu."fullName" AS "customerName",
-        i."dueDate" AS "dueDate",
-        (${sqlDay(asOf)}::date - i."dueDate") AS "daysOverdue",
+        ${effectiveDueSql} AS "dueDate",
+        (${sqlDay(asOf)}::date - ${effectiveDueSql}) AS "daysOverdue",
         (i.amount - i."paidAmount") AS "overdueAmount"
       ${fromWhere}
       ORDER BY "daysOverdue" DESC, i.id
@@ -431,7 +438,7 @@ export const getCashFlowProjection = async (asOf: Date, branchId?: string): Prom
     WITH upcoming AS (
       SELECT
         f."branchId" AS "branchId",
-        (i."dueDate" - ${sqlDay(asOf)}::date) AS "daysUntilDue",
+        (${effectiveDueSql} - ${sqlDay(asOf)}::date) AS "daysUntilDue",
         (i.amount - i."paidAmount") AS "dueAmount"
       FROM "Installment" i
       JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
@@ -707,6 +714,10 @@ export const getDashboardKpis = async (
 //     ACTIVE plans split into not-yet-overdue and overdue (by installment
 //     status, as the dashboard does), overdue further aged by days past due
 //     and not-yet-overdue by days until due;
+//   - the same portfolio by Alacak Türü (TEDAVI / ORTODONTI): active file
+//     count, file total and open balance per type, so the dashboard's type
+//     split comes from this very snapshot and adds up to the totals (the
+//     service checks it: domain splitByReceivableType);
 //   - period: cash collected (non-cancelled collections, any file status —
 //     a file completed this month was still collected this month) and the
 //     installments due in the window with what has been paid on them.
@@ -733,7 +744,15 @@ const executiveRowSchema = z.object({
   collectedInPeriod: decimalLikeSchema,
   dueInPeriod: decimalLikeSchema,
   paidOfDueInPeriod: decimalLikeSchema,
+  tedaviActiveFileCount: countSchema,
+  tedaviTotalDebt: decimalLikeSchema,
+  tedaviOutstanding: decimalLikeSchema,
+  ortodontiActiveFileCount: countSchema,
+  ortodontiTotalDebt: decimalLikeSchema,
+  ortodontiOutstanding: decimalLikeSchema,
 });
+
+export type ExecutiveTypeRow = { type: ReceivableType; activeFileCount: number; totalDebt: bigint; outstanding: bigint };
 
 // Money as bigint minor units; the service derives ratios and ranking.
 export type ExecutiveRow = {
@@ -749,6 +768,8 @@ export type ExecutiveRow = {
   collectedInPeriod: bigint;
   dueInPeriod: bigint;
   paidOfDueInPeriod: bigint;
+  // Tedavi first, then Ortodonti (ReceivableType order).
+  byType: ExecutiveTypeRow[];
 };
 
 // The executive queries' branch scope. undefined = every branch (GM /
@@ -771,7 +792,7 @@ export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf
         i."dueDate",
         (i.amount - i."paidAmount") AS remaining,
         i.status IN ('OVERDUE', 'PARTIAL_OVERDUE') AS "isOverdue",
-        (${asOf}::date - i."dueDate") AS "daysLate"
+        (${asOf}::date - ${effectiveDueSql}) AS "daysLate"
       FROM "Installment" i
     ),
     per_file_inst AS (
@@ -807,6 +828,7 @@ export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf
         f."branchId",
         f.status = 'ACTIVE' AS "isActive",
         f.status NOT IN ('DRAFT', 'CANCELLED') AS "isLive",
+        f.type,
         f."totalAmount",
         pfi.*,
         pfc.collected
@@ -834,7 +856,14 @@ export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf
       COALESCE(SUM(pf."upcoming90Plus") FILTER (WHERE pf."isActive"), 0) AS "upcoming90Plus",
       COALESCE(SUM(pf.collected), 0) AS "collectedInPeriod",
       COALESCE(SUM(pf."dueInPeriod") FILTER (WHERE pf."isLive"), 0) AS "dueInPeriod",
-      COALESCE(SUM(pf."paidOfDueInPeriod") FILTER (WHERE pf."isLive"), 0) AS "paidOfDueInPeriod"
+      COALESCE(SUM(pf."paidOfDueInPeriod") FILTER (WHERE pf."isLive"), 0) AS "paidOfDueInPeriod",
+      -- by Alacak Türü: the same ACTIVE-file sums, split on f.type
+      COUNT(pf.id) FILTER (WHERE pf."isActive" AND pf.type = 'TEDAVI') AS "tedaviActiveFileCount",
+      COALESCE(SUM(pf."totalAmount") FILTER (WHERE pf."isActive" AND pf.type = 'TEDAVI'), 0) AS "tedaviTotalDebt",
+      COALESCE(SUM(COALESCE(pf."notYetDue", 0) + COALESCE(pf.overdue, 0)) FILTER (WHERE pf."isActive" AND pf.type = 'TEDAVI'), 0) AS "tedaviOutstanding",
+      COUNT(pf.id) FILTER (WHERE pf."isActive" AND pf.type = 'ORTODONTI') AS "ortodontiActiveFileCount",
+      COALESCE(SUM(pf."totalAmount") FILTER (WHERE pf."isActive" AND pf.type = 'ORTODONTI'), 0) AS "ortodontiTotalDebt",
+      COALESCE(SUM(COALESCE(pf."notYetDue", 0) + COALESCE(pf.overdue, 0)) FILTER (WHERE pf."isActive" AND pf.type = 'ORTODONTI'), 0) AS "ortodontiOutstanding"
     FROM "Branch" b
     LEFT JOIN per_file pf ON pf."branchId" = b.id
     -- scoped: only that branch's row, and the total row sums only it
@@ -875,6 +904,10 @@ export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf
       collectedInPeriod: m(r.collectedInPeriod),
       dueInPeriod: m(r.dueInPeriod),
       paidOfDueInPeriod: m(r.paidOfDueInPeriod),
+      byType: [
+        { type: ReceivableType.TEDAVI, activeFileCount: Number(r.tedaviActiveFileCount), totalDebt: m(r.tedaviTotalDebt), outstanding: m(r.tedaviOutstanding) },
+        { type: ReceivableType.ORTODONTI, activeFileCount: Number(r.ortodontiActiveFileCount), totalDebt: m(r.ortodontiTotalDebt), outstanding: m(r.ortodontiOutstanding) },
+      ],
     }));
 };
 
@@ -925,6 +958,72 @@ export const getMonthlyTrend = async (fromDate: string, asOf: string, scope: Exe
       dueInMonth: decimalToMinorUnits(r.dueInMonth),
       paidOfDueInMonth: decimalToMinorUnits(r.paidOfDueInMonth),
     }));
+};
+
+const monthOutlookRowSchema = z.object({
+  collectedThisMonth: decimalLikeSchema,
+  missedThisMonth: decimalLikeSchema,
+  expectedNextMonth: decimalLikeSchema,
+});
+
+export type MonthOutlookRow = { collectedThisMonth: bigint; missedThisMonth: bigint; expectedNextMonth: bigint };
+
+// The dashboard's month outlook bars (all dates YYYY-MM-DD, İstanbul):
+//  · collectedThisMonth — cash in from the 1st to today: non-cancelled
+//    collections by "paidAt", the same rule as collectedInPeriod.
+//  · missedThisMonth — still unpaid on open installments whose effective
+//    due date (§8.1: COALESCE(carriedDueDate, dueDate)) fell this month
+//    before today. A carried remainder is owed on the date it moved to, so
+//    it is not "missed" until then — and if it moved into next month it is
+//    next month's expectation instead. Today's dues are not missed yet.
+//  · expectedNextMonth — still unpaid on open installments whose effective
+//    due date falls in next month, carried remainders included.
+// Both installment figures read the plan in force of ACTIVE files only (a
+// completed or written-off file has nothing left to collect) and the
+// remaining amount (amount - paidAmount) per installment, so an early or
+// partial payment is not counted twice and the carry never double-counts.
+export const getMonthOutlook = async (
+  monthStart: string,
+  today: string,
+  nextMonthStart: string,
+  nextMonthEnd: string,
+  scope: ExecutiveScope = {},
+): Promise<MonthOutlookRow> => {
+  const rows = await prisma.$queryRaw`
+    WITH open_inst AS (
+      SELECT (i.amount - i."paidAmount") AS remaining, ${effectiveDueSql} AS "effectiveDue"
+      FROM "Installment" i
+      JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
+      JOIN "ReceivableFile" f ON f.id = p."fileId" AND f.status = 'ACTIVE'
+      WHERE i.status <> 'CANCELLED'
+        AND i.amount > i."paidAmount"
+        AND ${effectiveDueSql} BETWEEN ${monthStart}::date AND ${nextMonthEnd}::date
+        ${fileScopeSql(scope)}
+    )
+    SELECT
+      (
+        SELECT COALESCE(SUM(c.amount), 0)
+        FROM "Collection" c
+        JOIN "ReceivableFile" f ON f.id = c."fileId"
+        WHERE c."cancelledAt" IS NULL AND c."paidAt" BETWEEN ${monthStart}::date AND ${today}::date
+          ${fileScopeSql(scope)}
+      ) AS "collectedThisMonth",
+      (
+        SELECT COALESCE(SUM(remaining), 0) FROM open_inst
+        WHERE "effectiveDue" >= ${monthStart}::date AND "effectiveDue" < ${today}::date
+      ) AS "missedThisMonth",
+      (
+        SELECT COALESCE(SUM(remaining), 0) FROM open_inst
+        WHERE "effectiveDue" BETWEEN ${nextMonthStart}::date AND ${nextMonthEnd}::date
+      ) AS "expectedNextMonth"
+  `;
+  const [row] = z.array(monthOutlookRowSchema).length(1).parse(rows);
+  if (!row) throw new Error('month outlook: no row'); // unreachable: length(1)
+  return {
+    collectedThisMonth: decimalToMinorUnits(row.collectedThisMonth),
+    missedThisMonth: decimalToMinorUnits(row.missedThisMonth),
+    expectedNextMonth: decimalToMinorUnits(row.expectedNextMonth),
+  };
 };
 
 const personnelRowSchema = z.object({
@@ -1000,5 +1099,137 @@ export const getPersonnelPerformance = async (dateFrom: string, dateTo: string, 
       collectedInPeriod: decimalToMinorUnits(r.collectedInPeriod),
       activeFiles: Number(r.activeFiles),
       overdueFiles: Number(r.overdueFiles),
+    }));
+};
+
+// ══════════════════════════════════════════════════════════════════════
+// Vadeye Göre Aylık Özet — the client's five-column layout (their sketch,
+// 2026-10). One row per calendar month in [start, end] (whole months,
+// widened by the caller with the domain's wholeMonthRange), every month
+// present with zeros, plus a total row (month NULL).
+//
+//   newDebtAmount     Toplam Borçlandırma — Σ totalAmount of the files
+//                     activated (sold) that month: the month of the file's
+//                     first plan activation, on the İstanbul calendar;
+//                     openedAt for a file without an activation time.
+//                     DRAFT files (never sold) and CANCELLED files (the sale
+//                     reversed) are left out.
+//   expectedAmount    Alınması Gereken — Σ amount of installments due that
+//                     month.
+//   collectedAmount   Alınan — Σ paidAmount of those same installments,
+//                     whenever it was paid.
+//   uncollectedAmount Alınamayan — expected − collected, exactly.
+//   activeFileCount   Aktif Dosya — distinct files with an installment due
+//                     that month (the files behind "Alınması Gereken"). On
+//                     the total row each file counts once, not once per
+//                     month.
+//
+// Installments: the plans in force (status ACTIVE — plans stay ACTIVE
+// after their file is paid off; a cancelled file's plan and installments
+// are CANCELLED), cancelled installments excluded. paidAmount is kept in
+// the posting transaction and checked nightly by reconciliation; an
+// overpayment goes to an advance, so paidAmount never exceeds amount.
+//
+// The two cohorts (files sold, installments due) are aggregated on their
+// own — each with GROUPING SETS, so the total row's distinct count is a
+// real distinct count — and joined to the month list afterwards.
+// Timezones: due dates are @db.Date (to_char on ::timestamp, never a bare
+// date that Postgres would route through timestamptz and the session
+// TimeZone); activation times are UTC timestamps, converted explicitly
+// with AT TIME ZONE 'UTC' then 'Europe/Istanbul'.
+// ══════════════════════════════════════════════════════════════════════
+const monthlySummaryRowSchema = z.object({
+  month: z.string().regex(/^\d{4}-\d{2}$/).nullable(),
+  newDebtAmount: decimalLikeSchema,
+  expectedAmount: decimalLikeSchema,
+  collectedAmount: decimalLikeSchema,
+  uncollectedAmount: decimalLikeSchema,
+  activeFileCount: countSchema,
+});
+
+export type MonthlySummaryRow = {
+  month: string | null; // "2026-10"; null on the total row
+  newDebtAmount: string;
+  expectedAmount: string;
+  collectedAmount: string;
+  uncollectedAmount: string;
+  activeFileCount: number;
+};
+
+export const getMonthlySummary = async (
+  start: Date,
+  end: Date,
+  filters: { branchId?: string; staffId?: string } = {},
+): Promise<MonthlySummaryRow[]> => {
+  // A staff filter is a portfolio: the files assigned to that person.
+  const staffFilterSql = filters.staffId ? Prisma.sql`AND f."assignedUserId" = ${filters.staffId}::uuid` : Prisma.empty;
+
+  const rows = await prisma.$queryRaw`
+    WITH months AS (
+      SELECT to_char(m, 'YYYY-MM') AS month
+      FROM generate_series(${sqlDay(start)}::timestamp, ${sqlDay(end)}::timestamp, interval '1 month') AS m
+    ),
+    sold AS (
+      SELECT f.id, f."totalAmount", to_char(
+        (COALESCE(
+          (SELECT MIN(p."activatedAt") FROM "InstallmentPlan" p WHERE p."fileId" = f.id),
+          f."openedAt"
+        ) AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Istanbul',
+        'YYYY-MM'
+      ) AS month
+      FROM "ReceivableFile" f
+      WHERE f.status NOT IN ('DRAFT', 'CANCELLED')
+        ${branchFilterSql(filters.branchId)}
+        ${staffFilterSql}
+    ),
+    sold_agg AS (
+      SELECT month, SUM("totalAmount") AS new_debt
+      FROM sold
+      WHERE month >= ${sqlDay(start).slice(0, 7)} AND month <= ${sqlDay(end).slice(0, 7)}
+      GROUP BY GROUPING SETS ((month), ())
+    ),
+    due_agg AS (
+      SELECT
+        to_char(i."dueDate"::timestamp, 'YYYY-MM') AS month,
+        SUM(i.amount) AS expected,
+        SUM(i."paidAmount") AS collected,
+        COUNT(DISTINCT f.id) AS files
+      FROM "Installment" i
+      JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
+      JOIN "ReceivableFile" f ON f.id = p."fileId"
+      WHERE i."dueDate" >= ${sqlDay(start)}::date AND i."dueDate" <= ${sqlDay(end)}::date
+        AND i.status <> 'CANCELLED'
+        ${branchFilterSql(filters.branchId)}
+        ${staffFilterSql}
+      GROUP BY GROUPING SETS ((to_char(i."dueDate"::timestamp, 'YYYY-MM')), ())
+    ),
+    report_rows AS (
+      SELECT month FROM months
+      UNION ALL
+      SELECT NULL
+    )
+    SELECT
+      r.month,
+      COALESCE(s.new_debt, 0) AS "newDebtAmount",
+      COALESCE(d.expected, 0) AS "expectedAmount",
+      COALESCE(d.collected, 0) AS "collectedAmount",
+      COALESCE(d.expected, 0) - COALESCE(d.collected, 0) AS "uncollectedAmount",
+      COALESCE(d.files, 0) AS "activeFileCount"
+    FROM report_rows r
+    LEFT JOIN sold_agg s ON s.month IS NOT DISTINCT FROM r.month
+    LEFT JOIN due_agg d ON d.month IS NOT DISTINCT FROM r.month
+    ORDER BY r.month ASC NULLS LAST
+  `;
+
+  return z
+    .array(monthlySummaryRowSchema)
+    .parse(rows)
+    .map((r) => ({
+      month: r.month,
+      newDebtAmount: minorUnits(r.newDebtAmount),
+      expectedAmount: minorUnits(r.expectedAmount),
+      collectedAmount: minorUnits(r.collectedAmount),
+      uncollectedAmount: minorUnits(r.uncollectedAmount),
+      activeFileCount: Number(r.activeFileCount),
     }));
 };

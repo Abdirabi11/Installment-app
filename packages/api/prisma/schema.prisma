@@ -29,6 +29,7 @@ model Branch {
   isActive Boolean @default(true)
   users    User[]
   files    ReceivableFile[]
+  customerAccess CustomerBranchAccess[]
   createdAt DateTime @default(now())
 }
 
@@ -50,6 +51,7 @@ model User {
   lastLoginAt   DateTime?
   permissions   UserPermission[]
   sessions      Session[]
+  staffNotifications StaffNotification[]
   createdAt     DateTime @default(now())
 }
 
@@ -138,14 +140,51 @@ model Customer {
   promises       PaymentPromise[]
   interactions   Interaction[]
   advances       CustomerAdvance[]
+  branchAccess   CustomerBranchAccess[]
   createdAt      DateTime @default(now())
   deletedAt      DateTime?
 
+  // §13.1 identity uniqueness (client, 2026-10) — enforced in the database by
+  // partial unique indexes Prisma cannot express (migration
+  // 20261012150000_customer_identity_uniqueness), among live rows
+  // (deletedAt IS NULL):
+  //   Customer_nationalIdIdx_live_key  UNIQUE ("nationalIdIdx")  — TCKN
+  //   Customer_taxNoIdx_live_key       UNIQUE ("taxNoIdx")       — VKN
+  //   Customer_phone_key_live_key      UNIQUE (customer_phone_key("phone"))
+  // customer_phone_key() is the SQL twin of domain phoneKey().
   @@index([branchId, assignedUserId])
   @@index([phone])
   @@index([nationalIdIdx])
   @@index([taxNoIdx])
   @@index([riskLevel])
+}
+
+// §13.1 shared customer profile (client, 2026-10). The customer's home branch
+// stays Customer.branchId; a grant lets one more branch see the profile and
+// open its own receivable files for it. Made and revoked only by ACCOUNTING
+// or GENERAL_MANAGER, with a reason, audited in the same transaction.
+// Never deleted: a revoke stamps revokedAt, so who could see this patient,
+// from when to when, stays answerable. At most one active grant per
+// (customer, branch): partial unique index
+// CustomerBranchAccess_one_active_key ... WHERE "revokedAt" IS NULL.
+model CustomerBranchAccess {
+  id             String    @id @default(uuid()) @db.Uuid
+  customerId     String    @db.Uuid
+  customer       Customer  @relation(fields: [customerId], references: [id])
+  branchId       String    @db.Uuid
+  branch         Branch    @relation(fields: [branchId], references: [id])
+  // Who works the customer at the granted branch. A COLLECTION_AGENT sees a
+  // shared customer only through this; the branch manager sees it anyway.
+  assignedUserId String?   @db.Uuid
+  reason         String
+  grantedById    String    @db.Uuid
+  grantedAt      DateTime  @default(now())
+  revokedAt      DateTime?
+  revokedById    String?   @db.Uuid
+  revokeReason   String?
+
+  @@index([customerId])
+  @@index([branchId, assignedUserId])
 }
 
 enum CustomerType {
@@ -190,13 +229,10 @@ model ReceivableFile {
   @@index([legalStatus])
 }
 
+// Alacak Türü — the client's two kinds (2026-10). Labels: Tedavi, Ortodonti.
 enum ReceivableType {
-  TREATMENT
-  PRODUCT
-  SERVICE
-  CURRENT_ACCOUNT
-  CONTRACT
-  OTHER
+  TEDAVI
+  ORTODONTI
 }
 
 enum FileStatus {
@@ -270,6 +306,11 @@ model Installment {
   amount      Decimal @db.Decimal(18, 2)
   paidAmount  Decimal @default(0) @db.Decimal(18, 2)   // cache, reconciled nightly
   status      InstallmentStatus @default(PENDING)      // cache, derived
+  // cache, derived (§8.1 Devreden Bakiye): when a partly paid installment's
+  // remainder is carried forward, the due date it now falls due on (the
+  // installment it moved to). NULL = not carried, due on dueDate. Status and
+  // aging read COALESCE(carriedDueDate, dueDate); dueDate never changes.
+  carriedDueDate DateTime? @db.Date
   allocations CollectionAllocation[]
 
   @@unique([planId, seq])
@@ -782,4 +823,32 @@ model NotificationDeliveryLog {
 
   @@index([customerId, createdAt])
   @@index([status, updatedAt])
+}
+
+// §39 in-app notifications for staff (the header bell) — not §17's customer
+// messages. One row per recipient per logical notification: dedupeKey
+// (e.g. daily-due-2026-10-12-<userId>) is unique, so a retried or re-run job
+// never notifies twice. Bodies carry counts and totals only, never patient
+// names. readAt is the only field that changes after creation; rows are
+// removed with their user (staff are deactivated, not deleted, so in
+// practice never).
+enum StaffNotificationType {
+  DAILY_DUE_REMINDER
+}
+
+model StaffNotification {
+  id        String @id @default(uuid()) @db.Uuid
+  userId    String @db.Uuid
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      StaffNotificationType
+  title     String
+  body      String
+  link      String
+  payload   Json
+  dedupeKey String @unique
+  readAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
 }

@@ -135,6 +135,15 @@ export const deleteBranch = async (
   prisma.$transaction(async (tx) => {
     const branch = await lockBranch(tx, branchId);
     const c = (await countsFor(tx, [branchId]))(branchId);
+    // A branch ever granted access to a customer (§13.1, even if revoked
+    // since) is part of that customer's access history: never deleted.
+    const accessGrants = await tx.customerBranchAccess.count({ where: { branchId } });
+    if (accessGrants > 0) {
+      throw new DomainError(
+        'BRANCH_NOT_EMPTY',
+        `Branch ${branch.code} cannot be deleted: it has been granted access to ${accessGrants} customer(s). Only an empty branch can be deleted.`,
+      );
+    }
     if (c.userCount + c.customerCount + c.fileCount > 0) {
       throw new DomainError(
         'BRANCH_NOT_EMPTY',

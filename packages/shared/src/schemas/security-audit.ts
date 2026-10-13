@@ -13,6 +13,7 @@ export const securityEventTypeSchema = z.enum([
   'SESSION_REVOKED',
   'MFA_ENROLLMENT_FAILED',
   'RECOVERY_CODE_USED',
+  'DUPLICATE_CUSTOMER_BLOCKED',
 ]);
 export type SecurityEventTypeInput = z.infer<typeof securityEventTypeSchema>;
 

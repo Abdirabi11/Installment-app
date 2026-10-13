@@ -1,13 +1,20 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { customerTypeSchema, updateCustomerSchema, type UpdateCustomerInput } from '@alacak-takip/shared';
+import {
+  CUSTOMER_REQUIRED_FIELD_MESSAGES,
+  customerTypeSchema,
+  missingCustomerFields,
+  updateCustomerSchema,
+  type UpdateCustomerInput,
+} from '@alacak-takip/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, useRouter } from 'next/navigation';
-import { useForm, type Resolver } from 'react-hook-form';
+import { useForm, type FieldErrors, type Resolver } from 'react-hook-form';
 
 import { AssignmentFields } from '../../../_components/assignment-fields';
 import { CommunicationFields } from '../../_components/communication-fields';
+import { CustomerSaveError } from '../../_components/customer-conflict-alert';
 import { MaskedPiiInput } from '../../_components/masked-pii-input';
 import { getCustomer, updateCustomer } from '@/lib/customer-api';
 import { getApiErrorMessage } from '@/lib/errors';
@@ -20,11 +27,40 @@ const CUSTOMER_TYPE_LABELS: Record<'INDIVIDUAL' | 'COMPANY', string> = {
   COMPANY: 'Kurumsal',
 };
 
+type RequiredFieldsBaseline = {
+  type: 'INDIVIDUAL' | 'COMPANY';
+  hasNationalId: boolean;
+  hasTaxNo: boolean;
+};
+
 // updateCustomerSchema's fields are all optional (a PATCH — an omitted
 // field leaves the column untouched): blanks fold to undefined, so "I didn't
 // change this" round-trips through the shared schema (lib/form-values.ts).
-const resolver: Resolver<UpdateCustomerInput> = (values, context, options) =>
-  zodResolver(updateCustomerSchema)(blankToUndefined(values) as UpdateCustomerInput, context, options);
+// Then the record the save would leave behind must be complete — the same
+// shared rule the server applies (missingCustomerFields). Name, phone and
+// address are shown pre-filled, so a blank one means it was cleared, not left alone;
+// the identity numbers are never shown, so a blank one falls back to
+// whether the customer already has it.
+const makeResolver =
+  (baseline: RequiredFieldsBaseline): Resolver<UpdateCustomerInput> =>
+  async (values, context, options) => {
+    const result = await zodResolver(updateCustomerSchema)(blankToUndefined(values) as UpdateCustomerInput, context, options);
+    if (Object.keys(result.errors).length > 0) return result;
+    const missing = missingCustomerFields({
+      type: values.type ?? baseline.type,
+      fullName: values.fullName,
+      phone: values.phone,
+      address: values.address,
+      hasNationalId: (values.nationalId ?? '') !== '' || baseline.hasNationalId,
+      hasTaxNo: (values.taxNo ?? '') !== '' || baseline.hasTaxNo,
+    });
+    if (missing.length === 0) return result;
+    const errors: FieldErrors<UpdateCustomerInput> = {};
+    for (const field of missing) {
+      errors[field] = { type: 'required', message: CUSTOMER_REQUIRED_FIELD_MESSAGES[field] };
+    }
+    return { values: {}, errors };
+  };
 
 export default function EditCustomerPage() {
   const router = useRouter();
@@ -70,6 +106,8 @@ type EditCustomerFormProps = {
     phoneAlt: string | null;
     email: string | null;
     address: string | null;
+    hasNationalId: boolean;
+    hasTaxNo: boolean;
     branchId: string;
     assignedUserId: string | null;
     notes: string | null;
@@ -92,7 +130,7 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
     setValue,
     formState: { errors },
   } = useForm<UpdateCustomerInput>({
-    resolver,
+    resolver: makeResolver(initial),
     defaultValues: {
       type: initial.type,
       fullName: initial.fullName,
@@ -108,6 +146,8 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
       channelPreference: initial.channelPreference,
     },
   });
+
+  const isCompany = watch('type') === 'COMPANY';
 
   // New key after each successful save: the next edit is a new action.
   const { key: idempotencyKey, renew: renewIdempotencyKey } = useIdempotencyKey();
@@ -148,9 +188,11 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
       <div>
         <label htmlFor="fullName" className="block text-sm font-medium text-slate-700">
           Ad Soyad / Unvan
+          <span className="text-red-600"> *</span>
         </label>
         <input
           id="fullName"
+          aria-required
           className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"
           {...register('fullName')}
         />
@@ -161,10 +203,12 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
         <div>
           <label htmlFor="phone" className="block text-sm font-medium text-slate-700">
             Telefon
+            <span className="text-red-600"> *</span>
           </label>
           <input
             id="phone"
             type="tel"
+            aria-required
             className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"
             {...register('phone')}
           />
@@ -200,13 +244,16 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
       <div>
         <label htmlFor="address" className="block text-sm font-medium text-slate-700">
           Adres
+          <span className="text-red-600"> *</span>
         </label>
         <textarea
           id="address"
           rows={2}
+          aria-required
           className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"
           {...register('address')}
         />
+        {errors.address && <p className="mt-1 text-sm text-red-600">{errors.address.message}</p>}
       </div>
 
       <AssignmentFields
@@ -225,11 +272,14 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
         <legend className="px-1 text-sm font-medium text-slate-700">Kimlik Bilgileri</legend>
         <p className="col-span-full -mt-1 text-xs text-slate-500">
           Mevcut değerler güvenlik nedeniyle gösterilmez. Değiştirmek istemediğiniz alanları boş bırakın.
+          {!isCompany && !initial.hasNationalId && ' Bu müşterinin TCKN bilgisi eksik; kaydetmek için girin.'}
+          {isCompany && !initial.hasTaxNo && ' Bu müşterinin Vergi No bilgisi eksik; kaydetmek için girin.'}
         </p>
         <MaskedPiiInput
           label="TCKN"
-          placeholder="Değiştirmek için girin"
+          placeholder={initial.hasNationalId ? 'Değiştirmek için girin' : '11 haneli TCKN'}
           maxLength={11}
+          required={!isCompany && !initial.hasNationalId}
           registration={register('nationalId')}
           error={errors.nationalId?.message}
         />
@@ -242,8 +292,9 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
         />
         <MaskedPiiInput
           label="Vergi No"
-          placeholder="Değiştirmek için girin"
+          placeholder={initial.hasTaxNo ? 'Değiştirmek için girin' : '10 veya 11 haneli VKN'}
           maxLength={11}
+          required={isCompany && !initial.hasTaxNo}
           registration={register('taxNo')}
           error={errors.taxNo?.message}
         />
@@ -267,11 +318,7 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
         />
       </div>
 
-      {mutation.isError && (
-        <p role="alert" className="text-sm text-red-600">
-          {getApiErrorMessage(mutation.error)}
-        </p>
-      )}
+      {mutation.isError && <CustomerSaveError error={mutation.error} />}
 
       <div className="flex justify-end gap-3">
         <button

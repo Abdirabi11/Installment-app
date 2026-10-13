@@ -62,7 +62,7 @@ export const sweepQueue = new Queue<SweepJob>('sweep', opts);
 // are plain strings (not Date/bigint) because BullMQ serialises job data as
 // JSON.
 export type ExportJobData = {
-  reportType: 'FINANCIAL_SUMMARY' | 'COLLECTION_REPORT' | 'AGING_REPORT' | 'CASH_FLOW' | 'STAFF_PERFORMANCE';
+  reportType: 'FINANCIAL_SUMMARY' | 'COLLECTION_REPORT' | 'AGING_REPORT' | 'CASH_FLOW' | 'STAFF_PERFORMANCE' | 'MONTHLY_SUMMARY';
   format: 'CSV' | 'EXCEL' | 'PDF';
   requestedById: string;
   filters: {

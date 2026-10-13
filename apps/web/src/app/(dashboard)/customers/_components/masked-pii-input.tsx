@@ -9,6 +9,7 @@ type MaskedPiiInputProps = {
   error?: string | undefined;
   placeholder?: string;
   maxLength?: number;
+  required?: boolean;
 };
 
 // TCKN/Passport/Tax No are §6.2 "encrypted at rest ... searchable via a
@@ -16,13 +17,14 @@ type MaskedPiiInputProps = {
 // left in plaintext on screen (shoulder-surfing, screen-share, session
 // recording), with autoComplete off so the browser never offers to save or
 // autofill it.
-export function MaskedPiiInput({ label, registration, error, placeholder, maxLength }: MaskedPiiInputProps) {
+export function MaskedPiiInput({ label, registration, error, placeholder, maxLength, required = false }: MaskedPiiInputProps) {
   const [visible, setVisible] = useState(false);
 
   return (
     <div>
       <label htmlFor={registration.name} className="block text-sm font-medium text-slate-700">
         {label}
+        {required && <span className="text-red-600"> *</span>}
       </label>
       <div className="mt-1 flex gap-2">
         <input
@@ -32,6 +34,7 @@ export function MaskedPiiInput({ label, registration, error, placeholder, maxLen
           placeholder={placeholder}
           maxLength={maxLength}
           aria-invalid={error ? 'true' : 'false'}
+          aria-required={required}
           className="block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"
           {...registration}
         />

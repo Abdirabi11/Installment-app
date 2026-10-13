@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { setupHarness, type Harness } from './support/moneyHarness.js';
+import { uniqueTestPhone } from './support/identity.js';
 
 // KVKK: identity numbers (T.C. Kimlik, passport, tax) never travel in a URL
 // and never reach the logs. Lookups by them are POST /customers/search with
@@ -18,7 +19,8 @@ beforeAll(async () => {
     customerNo: `${h.tag}-TCKN`,
     type: 'INDIVIDUAL',
     fullName: `${h.tag} Kimlikli Müşteri`,
-    phone: '5550009911',
+    phone: uniqueTestPhone(),
+    address: 'Test Mah. No:1, İstanbul',
     branchId: h.branch.id,
     nationalId: TCKN,
   });
@@ -80,7 +82,7 @@ describe('customer lookup by identity number', () => {
     for (const r of rows) expect(JSON.stringify(r.responseBody ?? null)).not.toContain(TCKN);
     // …and a replay still returns it to its owner.
     const key = `${h.tag}-replay`;
-    const body = { customerNo: `${h.tag}-TCKN2`, type: 'INDIVIDUAL', fullName: `${h.tag} İkinci`, phone: '5550009912', branchId: h.branch.id, nationalId: `8${TCKN.slice(1)}` };
+    const body = { customerNo: `${h.tag}-TCKN2`, type: 'INDIVIDUAL', fullName: `${h.tag} İkinci`, phone: uniqueTestPhone(), address: 'Test Mah. No:2, İstanbul', branchId: h.branch.id, nationalId: `8${TCKN.slice(1)}` };
     const first = await h.call(h.agent, 'POST', '/customers', body, key);
     const replay = await h.call(h.agent, 'POST', '/customers', body, key);
     expect([first.status, replay.status]).toEqual([201, 201]);

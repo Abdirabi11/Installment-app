@@ -57,3 +57,26 @@ export type CustomerSearchParams = ListFilterParams & {
   page?: number;
   pageSize?: number;
 };
+
+// §13.1 shared customer profile — GET /customers/:id/branch-access
+// (customerBranchAccess.service.ts). The home branch owns the customer; each
+// grant lets one more branch see the profile and open its own files.
+// Branch staff receive active grants only; ACCOUNTING / GM the history too.
+export type CustomerBranchAccess = {
+  id: string;
+  branchId: string;
+  branchName: string;
+  assignedUserId: string | null;
+  assignedUserName: string | null;
+  reason: string;
+  grantedAt: string;
+  grantedByName: string | null;
+  revokedAt: string | null;
+  revokedByName: string | null;
+  revokeReason: string | null;
+};
+
+export type CustomerBranchAccessList = {
+  homeBranch: { id: string; name: string };
+  grants: CustomerBranchAccess[];
+};

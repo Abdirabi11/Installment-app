@@ -80,4 +80,15 @@ const COMMON_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   IDEMPOTENCY_REQUEST_IN_PROGRESS: 'Bu işlem zaten işleniyor; birkaç saniye sonra sonucu kontrol edin.',
   IDEMPOTENCY_KEY_REUSED: 'Bu form daha önce farklı bilgilerle gönderildi. Sayfayı yenileyip tekrar deneyin.',
   NOT_FOUND: 'Kayıt bulunamadı.',
+  CUSTOMER_REQUIRED_FIELDS_MISSING: 'Telefon, adres ve kimlik numarası (bireysel müşteri için TCKN, kurumsal müşteri için Vergi No) zorunludur.',
+  // §13.1 customer identity & single-branch rule.
+  CUSTOMER_ALREADY_EXISTS: 'Bu kimlik numarası veya telefon başka bir müşteriye kayıtlı.',
+  CUSTOMER_NO_TAKEN: 'Bu müşteri numarası zaten kullanılıyor.',
+  CUSTOMER_BRANCH_NOT_AUTHORIZED: 'Bu şubenin müşteriye erişimi yok. Dosya açmak için Muhasebe veya Genel Müdür’den şube erişimi isteyin.',
+  SHARED_CUSTOMER_HOME_LOCKED: 'Paylaşılan bir müşterinin şubesini veya sorumlusunu yalnızca ana şube, Muhasebe veya Genel Müdür değiştirebilir.',
+  BRANCH_ACCESS_HOME_BRANCH: 'Bu şube zaten müşterinin ana şubesi.',
+  BRANCH_ACCESS_ALREADY_GRANTED: 'Bu şubenin müşteriye erişimi zaten var.',
+  BRANCH_ACCESS_ALREADY_REVOKED: 'Bu erişim zaten kaldırılmış.',
+  BRANCH_ACCESS_IN_USE: 'Şubenin bu müşteriye ait açık (taslak veya aktif) dosyası var; erişim kaldırılmadan önce dosyalar kapatılmalı veya iptal edilmelidir.',
+  BRANCH_INACTIVE: 'Pasif bir şubeye erişim verilemez.',
 };

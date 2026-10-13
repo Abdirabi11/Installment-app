@@ -102,8 +102,10 @@ describe('TARGETED allocation', () => {
       { installmentId: file.installments[2]?.id, amount: '40000', isReversal: false },
       { installmentId: file.installments[0]?.id, amount: '10000', isReversal: false },
     ]);
+    // #1's 200.00 shortfall is carried to #2, the next untouched installment
+    // (§8.1 Devreden Bakiye): owed in 20 days, so not overdue.
     expect((await readInstallments(h, file.planId)).map((i) => [i.paidAmount, i.status])).toEqual([
-      ['10000', 'PARTIAL_OVERDUE'],
+      ['10000', 'PARTIAL'],
       ['0', 'PENDING'],
       ['40000', 'PAID_EARLY'],
     ]);
@@ -146,8 +148,9 @@ describe('MANUAL allocation', () => {
       { installmentId: i3?.id, amount: '20000', isReversal: false },
       { installmentId: i1?.id, amount: '10000', isReversal: false },
     ]);
+    // #1's shortfall is carried to #2 (§8.1); #3 is the last owed and keeps its date.
     expect((await readInstallments(h, file.planId)).map((i) => [i.paidAmount, i.status])).toEqual([
-      ['10000', 'PARTIAL_OVERDUE'],
+      ['10000', 'PARTIAL'],
       ['0', 'PENDING'],
       ['20000', 'PARTIAL'],
     ]);
@@ -242,7 +245,7 @@ describe('overpayment (INV-7)', () => {
   it('OFFSET to a file that is not an open file of this customer is refused, writing nothing', async () => {
     const source = await standardFile();
     const draftId = (
-      await h.call(h.agent, 'POST', '/files', { customerId: h.customer.id, branchId: h.branch.id, type: 'PRODUCT', currency: 'TRY', totalAmount: '50000' })
+      await h.call(h.agent, 'POST', '/files', { customerId: h.customer.id, branchId: h.branch.id, type: 'TEDAVI', currency: 'TRY', totalAmount: '50000' })
     ).body['id'] as string;
     const res = await post(h, h.agent, source.fileId, { amount: '110000', remainderDisposition: { kind: 'OFFSET', targetFileId: draftId } });
     expect(res.status).toBe(422);

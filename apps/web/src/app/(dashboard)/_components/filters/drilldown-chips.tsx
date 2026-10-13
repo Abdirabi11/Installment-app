@@ -1,7 +1,15 @@
 'use client';
 
+import { RECEIVABLE_TYPE_LABELS } from '@alacak-takip/shared';
+
 import { AGING_LABELS, HEALTH_LABELS, type Drilldown } from '@/lib/drilldown';
 import { useStaffOptions } from '@/lib/lookup-api';
+
+const DAY = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const dayLabel = (ymd: string): string => {
+  const [y = 1970, m = 1, d = 1] = ymd.split('-').map(Number);
+  return DAY.format(Date.UTC(y, m - 1, d));
+};
 
 // The dashboard filters a list was opened with, each removable — so a list
 // reached from a chart never looks unfiltered.
@@ -13,6 +21,10 @@ export function DrilldownChips({ drilldown, onClear }: { drilldown: Drilldown; o
   if (drilldown.staffId) {
     const name = staff.data?.find((s) => s.id === drilldown.staffId)?.fullName;
     chips.push({ key: 'staffId', label: `Personel: ${name ?? '…'}` });
+  }
+  if (drilldown.type) chips.push({ key: 'type', label: `Tür: ${RECEIVABLE_TYPE_LABELS[drilldown.type]}` });
+  if (drilldown.dueDateFrom && drilldown.dueDateTo) {
+    chips.push({ key: 'dueDateFrom', label: `Vadesi ${dayLabel(drilldown.dueDateFrom)} – ${dayLabel(drilldown.dueDateTo)}, ödenmemiş` });
   }
   if (chips.length === 0) return null;
   return (

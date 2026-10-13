@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import type { Prisma, PrismaClient, Role as RoleType } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { uniqueTestPhone } from './support/identity.js';
+
 // Real-database integration test — see reports.repository.test.ts for the
 // full rationale. §22's "prove the invariants hold under extreme
 // concurrency" claim is meaningless against anything but a live Postgres:
@@ -41,7 +43,7 @@ const createFileWithOneInstallment = async (amount: string) => {
       customerId: customer.id,
       branchId: branch.id,
       assignedUserId: agent.id,
-      type: 'PRODUCT',
+      type: 'TEDAVI',
       currency: 'TRY',
       totalAmount: amount,
       status: 'ACTIVE',
@@ -77,7 +79,7 @@ beforeAll(async () => {
     data: { email: `${FIXTURE_TAG.toLowerCase()}@example.com`, passwordHash: 'x', fullName: 'Concurrency Test Agent', role: Role.COLLECTION_AGENT, branchId: branch.id },
   });
   customer = await prisma.customer.create({
-    data: { customerNo: `${FIXTURE_TAG}-C`, type: 'INDIVIDUAL', fullName: 'Concurrency Test Customer', phone: '5559998888', branchId: branch.id, assignedUserId: agent.id },
+    data: { customerNo: `${FIXTURE_TAG}-C`, type: 'INDIVIDUAL', fullName: 'Concurrency Test Customer', phone: uniqueTestPhone(), branchId: branch.id, assignedUserId: agent.id },
   });
 }, 30_000);
 

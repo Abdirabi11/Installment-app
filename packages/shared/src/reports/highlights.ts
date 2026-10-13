@@ -93,6 +93,18 @@ export const reportHighlights = (reportType: ReportTypeInput, rows: readonly Rep
         { label: 'Personel', cell: count(rows.length) },
       ];
     }
+    case 'MONTHLY_SUMMARY': {
+      const total = rows.find((r) => r['month'] === null);
+      const expected = minor(total, 'expectedAmount');
+      const collected = minor(total, 'collectedAmount');
+      const uncollected = minor(total, 'uncollectedAmount');
+      return [
+        { label: 'Toplam Borçlandırma', cell: money(minor(total, 'newDebtAmount')), note: `${formatCount(rows.length - 1)} ay` },
+        { label: 'Alınması Gereken', cell: money(expected), note: `${formatCount(num(total, 'activeFileCount'))} aktif dosya` },
+        { label: 'Alınan', cell: money(collected), ...optionalNote(share(collected, expected, 'Alınması gerekenin')) },
+        { label: 'Alınamayan', cell: money(uncollected), tone: 'negative', ...optionalNote(share(uncollected, expected, 'Alınması gerekenin')) },
+      ];
+    }
   }
 };
 

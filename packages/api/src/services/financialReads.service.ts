@@ -110,7 +110,9 @@ export type CollectionDetailDto = {
   id: string;
   receiptNo: string;
   fileId: string;
+  fileNo: string;
   customerId: string;
+  customerName: string; // Hasta Adı — via the collection's file
   amount: string;
   currency: string;
   paidAt: Date;
@@ -130,7 +132,10 @@ export type CollectionDetailDto = {
 export const getCollectionDetail = async (auth: AuthContext, collectionId: string): Promise<CollectionDetailDto> => {
   const collection = await prisma.collection.findFirst({
     where: { id: collectionId, file: fileScopeFilter(auth) },
-    include: { allocations: { select: { installmentId: true, amount: true } } },
+    include: {
+      allocations: { select: { installmentId: true, amount: true } },
+      file: { select: { fileNo: true, customer: { select: { fullName: true } } } },
+    },
   });
   if (!collection) {
     throw new NotFoundError('Collection not found');
@@ -154,7 +159,9 @@ export const getCollectionDetail = async (auth: AuthContext, collectionId: strin
     id: collection.id,
     receiptNo: collection.receiptNo,
     fileId: collection.fileId,
+    fileNo: collection.file.fileNo,
     customerId: collection.customerId,
+    customerName: collection.file.customer.fullName,
     amount: decimalToMinorUnits(collection.amount).toString(),
     currency: collection.currency,
     paidAt: collection.paidAt,

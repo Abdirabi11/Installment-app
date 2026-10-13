@@ -21,6 +21,7 @@ const LIVE_REPORT_PATHS: Record<ReportTypeInput, string> = {
   AGING_REPORT: '/reports/aging',
   CASH_FLOW: '/reports/cash-flow',
   STAFF_PERFORMANCE: '/reports/staff-performance',
+  MONTHLY_SUMMARY: '/reports/monthly-summary',
 };
 
 export const getReport = async (reportType: ReportTypeInput, filters: ReportFilters): Promise<ReportRow[]> => {

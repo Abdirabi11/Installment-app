@@ -1,21 +1,12 @@
 'use client';
 
-import { receivableTypeSchema, type ReceivableTypeInput } from '@alacak-takip/shared';
+import { RECEIVABLE_TYPE_LABELS, receivableTypeSchema } from '@alacak-takip/shared';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
 import { useBranchOptions, useStaffOptions } from '@/lib/lookup-api';
 import { parseMajorAmountToMinorUnits } from '@/lib/money-input';
-
-const TYPE_LABELS: Record<ReceivableTypeInput, string> = {
-  TREATMENT: 'Tedavi',
-  PRODUCT: 'Ürün',
-  SERVICE: 'Hizmet',
-  CURRENT_ACCOUNT: 'Cari Hesap',
-  CONTRACT: 'Sözleşme',
-  OTHER: 'Diğer',
-};
 
 // Amounts here are major-unit decimal strings ("1500.00"), not
 // minorUnitsSchema's digit-only minor-unit string — that conversion
@@ -85,7 +76,7 @@ export function StepFileDetails({ defaultValues, branchLocked, onNext }: StepFil
           >
             {receivableTypeSchema.options.map((type) => (
               <option key={type} value={type}>
-                {TYPE_LABELS[type]}
+                {RECEIVABLE_TYPE_LABELS[type]}
               </option>
             ))}
           </select>

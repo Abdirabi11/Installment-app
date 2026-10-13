@@ -9,6 +9,7 @@ export const SWEEP_SCHEDULE = [
   { name: 'nightly-reconciliation', pattern: '0 2 * * *' },
   { name: 'idempotency-gc', pattern: '0 3 * * *' },
   { name: 'notification-dispatch', pattern: '0 * * * *' }, // hourly — §12.2
+  { name: 'daily-due-reminder', pattern: '0 10 * * *' }, // 10:00 — staff bell, §39
 ] as const;
 
 export type SweepJobName = (typeof SWEEP_SCHEDULE)[number]['name'];

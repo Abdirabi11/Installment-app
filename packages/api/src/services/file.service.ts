@@ -1,16 +1,17 @@
-import { bucketDueDateRange } from '@alacak-takip/domain';
+import { bucketDueDateRange, isFileBranchAuthorized } from '@alacak-takip/domain';
 import type { CreateFileInput, SearchFileInput } from '@alacak-takip/shared';
 import { Prisma, Role, type ReceivableFile } from '@prisma/client';
 
 import { prisma } from '../db.js';
 import type { TraceContext } from '../middlewares/traceContext.js';
 import type { AuthContext } from '../security/authContext.js';
-import { ForbiddenError, NotFoundError } from '../security/errors.js';
+import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { assertAssignableInBranch } from './assignee.util.js';
 import { writeAuditLog } from './audit.service.js';
+import { customerScopeFilter } from './customer.service.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
 import { generateFileNo } from './sequence.util.js';
-import { instantDayRange, istanbulDate, localDateToJsDate } from './localDate.util.js';
+import { calendarDayRange, instantDayRange, istanbulDate, localDateToJsDate } from './localDate.util.js';
 
 // §13.1 — the exact scopeFilter shape given in the architecture, applied to
 // ReceivableFile instead of the example's generic ctx.
@@ -56,6 +57,9 @@ export type ReceivableFileDto = {
   id: string;
   fileNo: string;
   customerId: string;
+  // The customer's (patient's) name, shown beside the file number on every
+  // file screen so staff never have to open the customer to know whose it is.
+  customerName: string;
   branchId: string;
   assignedUserId: string | null;
   type: string;
@@ -69,10 +73,15 @@ export type ReceivableFileDto = {
   closedAt: Date | null;
 };
 
-const toFileDto = (f: ReceivableFile): ReceivableFileDto => ({
+// Every file read selects the customer's name alongside the file.
+const withCustomerName = { customer: { select: { fullName: true } } } as const satisfies Prisma.ReceivableFileInclude;
+type FileWithCustomerName = ReceivableFile & { customer: { fullName: string } };
+
+const toFileDto = (f: FileWithCustomerName): ReceivableFileDto => ({
   id: f.id,
   fileNo: f.fileNo,
   customerId: f.customerId,
+  customerName: f.customer.fullName,
   branchId: f.branchId,
   assignedUserId: f.assignedUserId,
   type: f.type,
@@ -99,26 +108,31 @@ export const createFile = async (
     await assertAssignableInBranch(prisma, assignedUserId, branchId);
   }
 
-  // The customer must already be visible to this actor's scope — a file
-  // cannot be opened for a customer the caller couldn't otherwise see.
-  const customerScope = ((): Prisma.CustomerWhereInput => {
-    switch (auth.role) {
-      case Role.COLLECTION_AGENT:
-        return { branchId: auth.branchId as string, assignedUserId: auth.userId };
-      case Role.BRANCH_MANAGER:
-        return { branchId: auth.branchId as string };
-      default:
-        return {};
-    }
-  })();
-  const customer = await prisma.customer.findFirst({ where: { id: input.customerId, ...customerScope } });
-  if (!customer) {
-    throw new NotFoundError('Customer not found');
-  }
-
   const downPayment = input.downPayment ?? 0n;
 
   const file = await prisma.$transaction(async (tx) => {
+    // FOR SHARE: a concurrent branch-access revoke (FOR UPDATE on this row)
+    // waits for this file to commit, or has already committed and is seen
+    // below — the branch check holds for the file actually written.
+    await tx.$queryRaw`SELECT id FROM "Customer" WHERE id = ${input.customerId}::uuid FOR SHARE`;
+    // The customer must already be visible to this actor's scope — a file
+    // cannot be opened for a customer the caller couldn't otherwise see.
+    const customer = await tx.customer.findFirst({
+      where: { id: input.customerId, ...customerScopeFilter(auth) },
+      select: { branchId: true, branchAccess: { where: { revokedAt: null }, select: { branchId: true } } },
+    });
+    if (!customer) {
+      throw new NotFoundError('Customer not found');
+    }
+    // §13.1 single-branch rule: only the home branch or a branch granted
+    // access by ACCOUNTING / GM opens files for this customer — whoever asks.
+    if (!isFileBranchAuthorized(branchId, customer.branchId, customer.branchAccess.map((a) => a.branchId))) {
+      throw new DomainError(
+        'CUSTOMER_BRANCH_NOT_AUTHORIZED',
+        "This branch has no access to the customer; ACCOUNTING or GENERAL_MANAGER must grant it before a file can be opened here",
+      );
+    }
+
     const fileNo = await generateFileNo(tx, now);
 
     const created = await tx.receivableFile.create({
@@ -133,6 +147,7 @@ export const createFile = async (
         ...(assignedUserId !== undefined ? { assignedUserId } : {}),
         ...(input.description !== undefined ? { description: input.description } : {}),
       },
+      include: withCustomerName,
     });
 
     await writeAuditLog(tx, trace, {
@@ -162,7 +177,7 @@ export const createFile = async (
 export const getFileById = async (auth: AuthContext, id: string): Promise<ReceivableFileDto> => {
   assertFileAccess(auth);
   const scope = fileScopeFilter(auth);
-  const file = await prisma.receivableFile.findFirst({ where: { id, ...scope } });
+  const file = await prisma.receivableFile.findFirst({ where: { id, ...scope }, include: withCustomerName });
   if (!file) {
     throw new NotFoundError('Receivable file not found');
   }
@@ -172,13 +187,20 @@ export const getFileById = async (auth: AuthContext, id: string): Promise<Receiv
 export type FileSearchResult = { items: ReceivableFileDto[]; total: number; page: number; pageSize: number };
 
 // An active plan holding an overdue (or partly paid and overdue)
-// installment, optionally due within a date range — the same definition
-// the executive summary uses for "Gecikmede" and its aging buckets.
+// installment, optionally owed within a date range — the same definition
+// the executive summary uses for "Gecikmede" and its aging buckets. The
+// range applies to the effective due date (§8.1: a carried remainder is
+// owed on the date it moved to), as the summary's SQL reads it.
 const hasOverdueInstallment = (dueDate?: Prisma.DateTimeFilter): Prisma.ReceivableFileWhereInput => ({
   plans: {
     some: {
       status: 'ACTIVE',
-      installments: { some: { status: { in: ['OVERDUE', 'PARTIAL_OVERDUE'] }, ...(dueDate ? { dueDate } : {}) } },
+      installments: {
+        some: {
+          status: { in: ['OVERDUE', 'PARTIAL_OVERDUE'] },
+          ...(dueDate ? { OR: [{ carriedDueDate: dueDate }, { carriedDueDate: null, dueDate }] } : {}),
+        },
+      },
     },
   },
 });
@@ -198,6 +220,34 @@ const healthFilters = (query: SearchFileInput, now: Date): Prisma.ReceivableFile
   return [];
 };
 
+// dueDateFrom / dueDateTo: the dashboard's month outlook (reportsRepository.
+// getMonthOutlook) as a list. An ACTIVE file whose ACTIVE plan still has
+// money owed — amount > paidAmount on an installment that is not CANCELLED —
+// with an effective due date (§8.1: a carried remainder is owed where it
+// moved to) inside the range. The same predicate the bars sum, so
+// "Bu Ay Geciken" and "Gelecek Ay Beklenen" open exactly the files they count.
+const dueWindowFilters = (query: SearchFileInput): Prisma.ReceivableFileWhereInput[] => {
+  const dueDate = calendarDayRange({ dateFrom: query.dueDateFrom, dateTo: query.dueDateTo });
+  if (!dueDate) return [];
+  return [
+    { status: 'ACTIVE' },
+    {
+      plans: {
+        some: {
+          status: 'ACTIVE',
+          installments: {
+            some: {
+              status: { not: 'CANCELLED' },
+              amount: { gt: prisma.installment.fields.paidAmount },
+              OR: [{ carriedDueDate: dueDate }, { carriedDueDate: null, dueDate }],
+            },
+          },
+        },
+      },
+    },
+  ];
+};
+
 export const searchFiles = async (auth: AuthContext, query: SearchFileInput): Promise<FileSearchResult> => {
   assertFileAccess(auth);
   const scope = fileScopeFilter(auth);
@@ -212,10 +262,19 @@ export const searchFiles = async (auth: AuthContext, query: SearchFileInput): Pr
     ...(query.customerId ? { customerId: query.customerId } : {}),
     ...(query.status ? { status: query.status } : {}),
     ...(query.legalStatus ? { legalStatus: query.legalStatus } : {}),
-    ...(query.q ? { fileNo: { contains: query.q, mode: Prisma.QueryMode.insensitive } } : {}),
+    // q matches the file number or the customer's name.
+    ...(query.q
+      ? {
+          OR: [
+            { fileNo: { contains: query.q, mode: Prisma.QueryMode.insensitive } },
+            { customer: { fullName: { contains: query.q, mode: Prisma.QueryMode.insensitive } } },
+          ],
+        }
+      : {}),
     ...(query.staffId ? { assignedUserId: query.staffId } : {}),
+    ...(query.type ? { type: query.type } : {}),
   };
-  const where: Prisma.ReceivableFileWhereInput = { AND: [scope, filters, ...healthFilters(query, new Date())] };
+  const where: Prisma.ReceivableFileWhereInput = { AND: [scope, filters, ...healthFilters(query, new Date()), ...dueWindowFilters(query)] };
 
   const [items, total] = await prisma.$transaction([
     prisma.receivableFile.findMany({
@@ -223,6 +282,7 @@ export const searchFiles = async (auth: AuthContext, query: SearchFileInput): Pr
       orderBy: { openedAt: 'desc' },
       skip: (query.page - 1) * query.pageSize,
       take: query.pageSize,
+      include: withCustomerName,
     }),
     prisma.receivableFile.count({ where }),
   ]);

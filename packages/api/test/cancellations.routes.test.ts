@@ -187,7 +187,8 @@ describe('correcting a collection (§17: cancel + post-new, one transaction)', (
       ['REVERSAL', '30000', '0'],
       ['COLLECTION', '0', '20000'],
     ]);
-    expect((await readInstallments(h, file.planId))[0]).toMatchObject({ paidAmount: '20000', status: 'PARTIAL_OVERDUE' });
+    // 100,00 short: carried to the next installment (§8.1), so not overdue.
+    expect((await readInstallments(h, file.planId))[0]).toMatchObject({ paidAmount: '20000', status: 'PARTIAL' });
 
     expect(await h.prisma.auditLog.count({ where: { action: 'collection.cancel', entityId: wrongId } })).toBe(1);
     expect(await h.prisma.auditLog.count({ where: { action: 'collection.correct', entityId: replacementId } })).toBe(1);

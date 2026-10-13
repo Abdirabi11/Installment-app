@@ -1,4 +1,4 @@
-import type { LocalDate } from '../schedule/localDate.js';
+import { daysInMonth, type LocalDate } from '../schedule/localDate.js';
 
 // Pure arithmetic behind the owner / general-manager executive summary.
 // Money is bigint minor units throughout; ratios leave as integer basis
@@ -93,6 +93,26 @@ export const trailingMonths = (asOf: LocalDate, count: number): YearMonth[] => {
 
 export const yearMonthKey = ({ year, month }: YearMonth): string => `${year}-${String(month).padStart(2, '0')}`;
 
+// The calendar windows behind the dashboard's month outlook chart, from
+// asOf ("today", İstanbul): this month from its 1st up to today, and the
+// whole of next month. December rolls into January of the next year.
+export type MonthOutlookWindow = {
+  readonly monthStart: LocalDate;
+  readonly today: LocalDate;
+  readonly nextMonthStart: LocalDate;
+  readonly nextMonthEnd: LocalDate;
+};
+
+export const monthOutlookWindow = (asOf: LocalDate): MonthOutlookWindow => {
+  const next = asOf.month === 12 ? { year: asOf.year + 1, month: 1 } : { year: asOf.year, month: asOf.month + 1 };
+  return {
+    monthStart: { year: asOf.year, month: asOf.month, day: 1 },
+    today: asOf,
+    nextMonthStart: { ...next, day: 1 },
+    nextMonthEnd: { ...next, day: daysInMonth(next.year, next.month) },
+  };
+};
+
 export type PersonnelFigures = {
   readonly staffId: string;
   readonly name: string;
@@ -122,3 +142,40 @@ export const rankPersonnel = <T extends PersonnelFigures>(rows: readonly T[]): R
         (a.staffId < b.staffId ? -1 : a.staffId > b.staffId ? 1 : 0),
     )
     .map((row, index) => ({ ...row, rank: index + 1 }));
+
+// ══════════ Portfolio by Alacak Türü (Tedavi / Ortodonti) ══════════
+// The dashboard's type split. Each slice is read in the same SQL pass as
+// the portfolio totals, so the slices must add up to them exactly — a
+// file of a kind the query does not know (a new ReceivableType) would
+// otherwise vanish from the chart while still counting in the totals.
+// Like splitPortfolio, a breach throws rather than being smoothed over.
+export type TypeSliceInput<T extends string> = {
+  readonly type: T;
+  readonly activeFileCount: number;
+  readonly totalDebt: bigint; // Σ totalAmount of ACTIVE files
+  readonly outstanding: bigint; // open balance of their ACTIVE plans
+};
+
+export type TypeSlice<T extends string> = TypeSliceInput<T> & {
+  readonly outstandingShareBps: number | null; // outstanding / Σ outstanding; null when nothing is open
+};
+
+export const splitByReceivableType = <T extends string>(
+  slices: readonly TypeSliceInput<T>[],
+  totals: { readonly activeFileCount: number; readonly totalDebt: bigint; readonly outstanding: bigint },
+): TypeSlice<T>[] => {
+  for (const s of slices) {
+    if (s.activeFileCount < 0 || s.totalDebt < 0n || s.outstanding < 0n) {
+      throw new RangeError(`splitByReceivableType: negative figure for ${s.type}`);
+    }
+  }
+  const files = slices.reduce((acc, s) => acc + s.activeFileCount, 0);
+  const debt = slices.reduce((acc, s) => acc + s.totalDebt, 0n);
+  const open = slices.reduce((acc, s) => acc + s.outstanding, 0n);
+  if (files !== totals.activeFileCount || debt !== totals.totalDebt || open !== totals.outstanding) {
+    throw new RangeError(
+      `splitByReceivableType: slices (${files} files, ${debt} debt, ${open} open) do not add up to the portfolio (${totals.activeFileCount}, ${totals.totalDebt}, ${totals.outstanding})`,
+    );
+  }
+  return slices.map((s) => ({ ...s, outstandingShareBps: ratioBps(s.outstanding, open) }));
+};

@@ -53,7 +53,8 @@ export type SecurityEventType =
   | 'PERMISSION_DENIED'
   | 'SESSION_REVOKED'
   | 'MFA_ENROLLMENT_FAILED'
-  | 'RECOVERY_CODE_USED';
+  | 'RECOVERY_CODE_USED'
+  | 'DUPLICATE_CUSTOMER_BLOCKED';
 
 const SECURITY_EVENT_ACTIONS: Record<SecurityEventType, string> = {
   LOGIN_FAILED: 'auth.login_failed',
@@ -64,6 +65,11 @@ const SECURITY_EVENT_ACTIONS: Record<SecurityEventType, string> = {
   // Not a failure, but always worth a look: a recovery code means the
   // user's authenticator was unavailable — or someone else has the codes.
   RECOVERY_CODE_USED: 'auth.recovery_code_used',
+  // §13.1: a registration refused because the TCKN / VKN / phone already
+  // belongs to a customer. The refusal tells the caller that the person is
+  // a patient of some branch, so each one is recorded: a run of them from
+  // one user is someone probing identity numbers.
+  DUPLICATE_CUSTOMER_BLOCKED: 'customer.duplicate_blocked',
 };
 
 const ACTION_TO_SECURITY_EVENT_TYPE: Record<string, SecurityEventType> = Object.fromEntries(

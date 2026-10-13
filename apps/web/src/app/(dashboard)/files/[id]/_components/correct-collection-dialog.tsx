@@ -120,7 +120,7 @@ export function CorrectCollectionDialog({ collectionId, file, requestStepUp, onC
       wide
       subtitle={
         <>
-          Düzeltilen: <span className="font-mono text-slate-900">{original.receiptNo}</span> — {money(original.amount)},{' '}
+          Düzeltilen: <span className="font-mono text-slate-900">{original.receiptNo}</span> ({original.customerName}) — {money(original.amount)},{' '}
           {new Date(original.paidAt).toLocaleDateString('tr-TR')}, {PAYMENT_METHOD_LABELS[original.method]}. Kaydettiğinizde bu tahsilat ters kayıtla iptal
           edilir ve yerine aşağıdaki kaydedilir. Kimlik doğrulama kodunuz istenecektir.
         </>

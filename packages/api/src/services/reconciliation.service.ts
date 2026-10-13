@@ -1,11 +1,11 @@
-import { deriveInstallmentStatus, type LocalDate } from '@alacak-takip/domain';
+import { carryForward, deriveInstallmentStatus, type LocalDate } from '@alacak-takip/domain';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 
 import { prisma } from '../db.js';
 import { logWithContext } from '../observability/logger.js';
 import { reconciliationLastRunTimestamp, reconciliationMismatchesTotal } from '../observability/metrics.js';
-import { istanbulDate, toLocalDate } from './localDate.util.js';
+import { istanbulDate, localDateToJsDate, toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits } from './money.util.js';
 
 // §12.3 — "the single most important job. Independently recomputes from
@@ -294,42 +294,54 @@ export const checkActivePlanCount = async (): Promise<number> => {
 
 // ══════════ Check 7: Installment.status vs deriveInstallmentStatus ══════════
 // The status column is a cache of a pure function (§8) of amount,
-// paidAmount, dueDate, the first allocation's date and today. Recomputed
-// here for every installment of every ACTIVE plan with exactly the inputs
-// the posting path uses (recomputeInstallmentsAndFile): firstAllocationDate
-// is the earliest paidAt among non-reversal allocations of non-cancelled
-// collections.
+// paidAmount, the effective due date, the first allocation's date and
+// today. Recomputed here for every installment of every ACTIVE plan with
+// exactly the inputs the posting path uses (recomputeInstallmentsAndFile):
+// firstAllocationDate is the earliest paidAt among non-reversal allocations
+// of non-cancelled collections.
+//
+// The effective due date comes from carryForward (§8.1 Devreden Bakiye),
+// which needs the whole plan — so the check walks plans, not installments.
+// carriedDueDate is a cache too: a wrong one is recorded and repaired
+// alongside the status it drives.
 //
 // §12.3: "Statuses are the one exception — those are recomputed, since they
 // legitimately change with the date." So a mismatch is both recorded (it
 // means the 00:05 daily-status-sweep or a posting left a stale status — worth
 // knowing) and repaired. The repair is a compare-and-swap on the exact
-// status and paidAmount read here, so a posting that lands between the read
-// and the write is never overwritten with a status computed from stale data.
+// status, paidAmount and carriedDueDate read here, so a posting that lands
+// between the read and the write is never overwritten with a value computed
+// from stale data.
 //
 // A CANCELLED installment is taken as cancelled — cancellation is an input to
 // the derivation, not something it can infer from amounts.
-const STATUS_BATCH_SIZE = 1_000;
+const STATUS_PLAN_BATCH_SIZE = 200;
+
+const isoDay = (d: Date | null): string => (d === null ? 'none' : d.toISOString().slice(0, 10));
 
 export const checkInstallmentStatus = async (today: LocalDate): Promise<number> => {
   let mismatches = 0;
   let cursor: string | undefined;
 
   for (;;) {
-    const batch = await prisma.installment.findMany({
-      where: { plan: { status: 'ACTIVE' } },
-      select: { id: true, amount: true, paidAmount: true, dueDate: true, status: true },
+    const plans = await prisma.installmentPlan.findMany({
+      where: { status: 'ACTIVE', ...(cursor !== undefined ? { id: { gt: cursor } } : {}) },
+      select: {
+        id: true,
+        installments: { select: { id: true, seq: true, amount: true, paidAmount: true, dueDate: true, carriedDueDate: true, status: true } },
+      },
       orderBy: { id: 'asc' },
-      take: STATUS_BATCH_SIZE,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      take: STATUS_PLAN_BATCH_SIZE,
     });
-    if (batch.length === 0) {
+    const lastPlan = plans.at(-1);
+    if (!lastPlan) {
       return mismatches;
     }
-    cursor = batch[batch.length - 1]?.id;
+    cursor = lastPlan.id;
 
+    const installmentIds = plans.flatMap((p) => p.installments.map((i) => i.id));
     const allocations = await prisma.collectionAllocation.findMany({
-      where: { installmentId: { in: batch.map((i) => i.id) }, isReversal: false, collection: { cancelledAt: null } },
+      where: { installmentId: { in: installmentIds }, isReversal: false, collection: { cancelledAt: null } },
       select: { installmentId: true, collection: { select: { paidAt: true } } },
     });
     const firstPaidAt = new Map<string, Date>();
@@ -340,36 +352,59 @@ export const checkInstallmentStatus = async (today: LocalDate): Promise<number> 
       }
     }
 
-    for (const installment of batch) {
-      const first = firstPaidAt.get(installment.id);
-      const derived = deriveInstallmentStatus({
-        amount: minor(installment.amount),
-        paidAmount: minor(installment.paidAmount),
-        dueDate: toLocalDate(installment.dueDate),
-        firstAllocationDate: first ? toLocalDate(first) : null,
-        today,
-        cancelled: installment.status === 'CANCELLED',
-      });
-      if (derived === installment.status) {
-        continue;
-      }
-
-      mismatches += 1;
-      const repaired = await prisma.installment.updateMany({
-        where: { id: installment.id, status: installment.status, paidAmount: installment.paidAmount },
-        data: { status: derived },
-      });
-      await recordFinding(
-        'INSTALLMENT_STATUS',
-        'Installment',
-        installment.id,
-        derived,
-        installment.status,
-        repaired.count === 1 ? 'status recomputed (§12.3)' : 'not repaired: row changed concurrently',
+    for (const plan of plans) {
+      const carry = carryForward(
+        plan.installments.map((i) => ({
+          id: i.id,
+          seq: i.seq,
+          dueDate: toLocalDate(i.dueDate),
+          amount: minor(i.amount),
+          paidAmount: minor(i.paidAmount),
+          cancelled: i.status === 'CANCELLED',
+        })),
       );
+
+      for (const installment of plan.installments) {
+        const entry = carry.get(installment.id);
+        const carriedDueDate = entry?.carriedToId ? localDateToJsDate(entry.effectiveDueDate) : null;
+        const first = firstPaidAt.get(installment.id);
+        const derived = deriveInstallmentStatus({
+          amount: minor(installment.amount),
+          paidAmount: minor(installment.paidAmount),
+          dueDate: entry?.effectiveDueDate ?? toLocalDate(installment.dueDate),
+          firstAllocationDate: first ? toLocalDate(first) : null,
+          today,
+          cancelled: installment.status === 'CANCELLED',
+        });
+        const statusWrong = derived !== installment.status;
+        const carryWrong = isoDay(carriedDueDate) !== isoDay(installment.carriedDueDate);
+        if (!statusWrong && !carryWrong) {
+          continue;
+        }
+
+        mismatches += 1;
+        const repaired = await prisma.installment.updateMany({
+          where: {
+            id: installment.id,
+            status: installment.status,
+            paidAmount: installment.paidAmount,
+            carriedDueDate: installment.carriedDueDate,
+          },
+          data: { status: derived, carriedDueDate },
+        });
+        const note = repaired.count === 1 ? 'status recomputed (§12.3)' : 'not repaired: row changed concurrently';
+        await recordFinding(
+          'INSTALLMENT_STATUS',
+          'Installment',
+          installment.id,
+          carryWrong ? `${derived} carriedDueDate=${isoDay(carriedDueDate)}` : derived,
+          carryWrong ? `${installment.status} carriedDueDate=${isoDay(installment.carriedDueDate)}` : installment.status,
+          note,
+        );
+      }
     }
 
-    if (batch.length < STATUS_BATCH_SIZE) {
+    if (plans.length < STATUS_PLAN_BATCH_SIZE) {
       return mismatches;
     }
   }

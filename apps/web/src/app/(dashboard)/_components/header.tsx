@@ -8,6 +8,8 @@ import type { AuthUser, Role } from '@/lib/auth-types';
 import { disconnectSocket } from '@/lib/socket';
 import { useAuthStore } from '@/store/auth.store';
 
+import { NotificationBell } from './notification-bell';
+
 const ROLE_LABELS: Record<Role, string> = {
   COLLECTION_AGENT: 'Tahsilat Uzmanı',
   BRANCH_MANAGER: 'Şube Müdürü',
@@ -63,14 +65,17 @@ export function Header({ user, onMenuClick }: HeaderProps) {
         </div>
       </div>
 
-      <button
-        type="button"
-        onClick={() => mutation.mutate()}
-        disabled={mutation.isPending}
-        className="rounded-md px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-60"
-      >
-        {mutation.isPending ? 'Çıkış yapılıyor…' : 'Çıkış Yap'}
-      </button>
+      <div className="flex items-center gap-2">
+        <NotificationBell />
+        <button
+          type="button"
+          onClick={() => mutation.mutate()}
+          disabled={mutation.isPending}
+          className="rounded-md px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-60"
+        >
+          {mutation.isPending ? 'Çıkış yapılıyor…' : 'Çıkış Yap'}
+        </button>
+      </div>
     </header>
   );
 }

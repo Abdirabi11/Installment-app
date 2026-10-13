@@ -1,4 +1,4 @@
-import { formatCount, formatDateTr, formatMinorUnits, formatRatio } from '../format/turkish.js';
+import { formatCount, formatDateTr, formatMinorUnits, formatMonthTr, formatRatio } from '../format/turkish.js';
 import type { ReportTypeInput } from '../schemas/report.js';
 
 // Per-report columns — Turkish headers, names instead of ids — for every
@@ -52,6 +52,7 @@ export const REPORT_TYPE_LABELS: Readonly<Record<ReportTypeInput, string>> = {
   AGING_REPORT: 'Yaşlandırma Raporu',
   CASH_FLOW: '30/60/90 Nakit Akışı',
   STAFF_PERFORMANCE: 'Personel Performansı',
+  MONTHLY_SUMMARY: 'Vadeye Göre Aylık Özet',
 };
 
 export const PAYMENT_METHOD_LABELS: Readonly<Record<string, string>> = {
@@ -239,6 +240,25 @@ const COLUMNS: Readonly<Record<ReportTypeInput, readonly ReportColumn[]>> = {
     money('collectedAmount', 'Tahsil Edilen'),
     { key: 'kpi', header: 'Başarı Oranı', align: 'right', width: 0.9, cell: (row) => ({ kind: 'ratio', value: num(row, 'kpi') }) },
   ],
+  // getMonthlySummary: one row per month ("2026-10"), month null = total.
+  // The client's five columns, in their order and wording.
+  MONTHLY_SUMMARY: [
+    {
+      key: 'month',
+      header: 'Ay',
+      align: 'left',
+      width: 1.2,
+      cell: (row) => {
+        const m = str(row, 'month');
+        return text(m === null ? 'Toplam' : formatMonthTr(m));
+      },
+    },
+    money('newDebtAmount', 'Toplam Borçlandırma'),
+    money('expectedAmount', 'Alınması Gereken'),
+    money('collectedAmount', 'Alınan'),
+    money('uncollectedAmount', 'Alınamayan'),
+    count('activeFileCount', 'Aktif Dosya'),
+  ],
 };
 
 export const reportColumns = (reportType: ReportTypeInput): readonly ReportColumn[] => COLUMNS[reportType];
@@ -254,6 +274,8 @@ export const rowEmphasis = (reportType: ReportTypeInput, row: ReportRow): RowEmp
       return row['dimension'] === 'TOTAL' ? 'total' : 'none';
     case 'STAFF_PERFORMANCE':
       return 'none';
+    case 'MONTHLY_SUMMARY':
+      return row['month'] === null ? 'total' : 'none';
   }
 };
 
@@ -313,6 +335,9 @@ export const orderReportRows = (reportType: ReportTypeInput, rows: readonly Repo
       return sorted.sort((a, b) => nullsLast(a['branchId'], b['branchId']) || byTurkish(branchLabel(a, lookups), branchLabel(b, lookups)));
     case 'STAFF_PERFORMANCE':
       return sorted.sort((a, b) => byTurkish(str(a, 'staffName') ?? '', str(b, 'staffName') ?? ''));
+    case 'MONTHLY_SUMMARY':
+      // "YYYY-MM" sorts chronologically as text; the total row last.
+      return sorted.sort((a, b) => nullsLast(a['month'], b['month']) || (str(a, 'month') ?? '').localeCompare(str(b, 'month') ?? ''));
   }
 };
 

@@ -178,3 +178,22 @@ export const useExportReadyNotifications = (onReady: (payload: ExportReadyPayloa
     };
   }, [accessToken, onReady]);
 };
+
+// §39 — the 10:00 daily due reminder (worker.ts → staffNotification.service)
+// arrives on `user:${id}` as notification:new. Like export:ready there is no
+// room to join (every connection is in its own user room); the bell just
+// refetches its list so the badge and dropdown show the new row at once.
+export const useRealtimeNotifications = (onNew: () => void): void => {
+  const accessToken = useAuthStore((s) => s.accessToken);
+
+  useEffect(() => {
+    if (!accessToken) {
+      return;
+    }
+    const sock = getSocket(accessToken);
+    sock.on('notification:new', onNew);
+    return () => {
+      sock.off('notification:new', onNew);
+    };
+  }, [accessToken, onNew]);
+};

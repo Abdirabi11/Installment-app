@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import type { PrismaClient, Role as RoleType } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { uniqueTestPhone } from './support/identity.js';
+
 // Route-level §13.1 scope tests — §22 "Authorization tests ... including
 // scope leakage attempts". These go through the real Express app (auth,
 // RBAC, idempotency, validation, rate limiting, error middleware) against a
@@ -94,7 +96,7 @@ const makeFile = async (
       customerId,
       branchId,
       assignedUserId,
-      type: 'PRODUCT',
+      type: 'TEDAVI',
       currency: 'TRY',
       totalAmount: '1000.00',
       status,
@@ -172,10 +174,10 @@ beforeAll(async () => {
   });
 
   customerA = await prisma.customer.create({
-    data: { customerNo: `${TAG}-CA`, type: 'INDIVIDUAL', fullName: `${TAG} Customer A`, phone: '5550000001', branchId: branchA.id, assignedUserId: agentA.id },
+    data: { customerNo: `${TAG}-CA`, type: 'INDIVIDUAL', fullName: `${TAG} Customer A`, phone: uniqueTestPhone(), branchId: branchA.id, assignedUserId: agentA.id },
   });
   customerB = await prisma.customer.create({
-    data: { customerNo: `${TAG}-CB`, type: 'INDIVIDUAL', fullName: `${TAG} Customer B`, phone: '5550000002', branchId: branchB.id, assignedUserId: agentB.id },
+    data: { customerNo: `${TAG}-CB`, type: 'INDIVIDUAL', fullName: `${TAG} Customer B`, phone: uniqueTestPhone(), branchId: branchB.id, assignedUserId: agentB.id },
   });
 
   fileA = await makeFile(customerA.id, branchA.id, agentA.id);

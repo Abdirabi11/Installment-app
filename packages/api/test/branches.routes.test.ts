@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { setupHarness, type Actor, type Harness } from './support/moneyHarness.js';
+import { uniqueTestPhone, uniqueTestTckn } from './support/identity.js';
 
 // Şube Yönetimi — /admin/branches, MANAGE_BRANCHES (SYSTEM_ADMIN and
 // GENERAL_MANAGER). The harness branch has users and a customer, so it is
@@ -115,7 +116,9 @@ describe('deleting branches', () => {
       customerNo: `${h.tag}-${randomUUID().slice(0, 6)}`,
       type: 'INDIVIDUAL',
       fullName: `${h.tag} Tek Müşteri`,
-      phone: '5550001212',
+      phone: uniqueTestPhone(),
+      nationalId: uniqueTestTckn(),
+      address: 'Test Mah. No:1, İstanbul',
       branchId: id,
     });
     expect(customer.status, JSON.stringify(customer.body)).toBe(201);
@@ -132,7 +135,9 @@ describe('deleting branches', () => {
       customerNo: `${h.tag}-${randomUUID().slice(0, 6)}`,
       type: 'INDIVIDUAL',
       fullName: `${h.tag} Hayalet`,
-      phone: '5550001313',
+      phone: uniqueTestPhone(),
+      nationalId: uniqueTestTckn(),
+      address: 'Test Mah. No:1, İstanbul',
       branchId: randomUUID(),
     });
     expect(res.status).toBe(422);

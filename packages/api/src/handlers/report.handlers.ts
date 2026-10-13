@@ -4,6 +4,7 @@ import type {
   CollectionReportQueryInput,
   ExportJobIdParamInput,
   FinancialSummaryQueryInput,
+  MonthlySummaryQueryInput,
   RequestExportInput,
   StaffPerformanceQueryInput,
 } from '@alacak-takip/shared';
@@ -17,6 +18,7 @@ import {
   getCashFlowProjectionView,
   getCollectionReportView,
   getFinancialSummaryReport,
+  getMonthlySummaryView,
   getStaffPerformanceView,
 } from '../services/report.service.js';
 
@@ -61,6 +63,12 @@ export const getStaffPerformanceHandler = async (req: Request, res: Response): P
   const auth = requireAuth(req);
   const query = req.query as unknown as StaffPerformanceQueryInput;
   res.status(200).json(await getStaffPerformanceView(auth, query));
+};
+
+export const getMonthlySummaryHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const query = req.query as unknown as MonthlySummaryQueryInput;
+  res.status(200).json(await getMonthlySummaryView(auth, query));
 };
 
 // §16 — "the endpoint returns 202 with a job id".

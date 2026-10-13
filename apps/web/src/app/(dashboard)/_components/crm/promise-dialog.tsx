@@ -1,6 +1,6 @@
 'use client';
 
-import { channelSchema, type ChannelInput } from '@alacak-takip/shared';
+import { channelSchema, type ChannelInput, type InteractionDraftWarning } from '@alacak-takip/shared';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -8,6 +8,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 
 import { DialogShell } from '../dialog-shell';
+import { AI_HINT, AiWarnings, PROMISE_AMOUNT_WARNINGS, PROMISE_DATE_WARNINGS, pickWarnings } from './ai-draft';
 import { CustomerPicker, type PickedCustomer } from './customer-picker';
 import { useActiveFiles } from './customer-files';
 import { applyServerError } from './form-errors';
@@ -48,6 +49,11 @@ type PromiseDialogProps = {
   customer?: PickedCustomer; // fixed (customer card); otherwise picked here
   initialChannel?: ChannelInput;
   initialFileId?: string;
+  // From the Görüşme Asistanı, already in input format ("2500,50",
+  // "YYYY-MM-DD"); empty when the AI found none. Labelled as AI proposals.
+  initialAmount?: string;
+  initialPromisedAt?: string;
+  aiWarnings?: readonly InteractionDraftWarning[];
   onClose: () => void; // cancelled — nothing saved
   onSaved?: () => void; // defaults to onClose
 };
@@ -61,7 +67,16 @@ const QUICK_DATES = [
 
 // §23 — a customer's promise to pay an amount by a date. Its outcome is
 // never chosen here: see PROMISE_AUTO_STATUS_TEXT.
-export function PromiseDialog({ customer: fixed, initialChannel = 'PHONE', initialFileId = '', onClose, onSaved }: PromiseDialogProps) {
+export function PromiseDialog({
+  customer: fixed,
+  initialChannel = 'PHONE',
+  initialFileId = '',
+  initialAmount = '',
+  initialPromisedAt = '',
+  aiWarnings,
+  onClose,
+  onSaved,
+}: PromiseDialogProps) {
   const queryClient = useQueryClient();
   const { key, renew } = useIdempotencyKey();
   const [picked, setPicked] = useState<PickedCustomer | null>(fixed ?? null);
@@ -80,10 +95,13 @@ export function PromiseDialog({ customer: fixed, initialChannel = 'PHONE', initi
     formState: { errors },
   } = useForm<Values, unknown, Parsed>({
     resolver: zodResolver(schema),
-    defaultValues: { fileId: initialFileId, interviewAt: localDateInput(), promisedAt: '', amount: '', channel: initialChannel, note: '' },
+    defaultValues: { fileId: initialFileId, interviewAt: localDateInput(), promisedAt: initialPromisedAt, amount: initialAmount, channel: initialChannel, note: '' },
   });
   const fileId = watch('fileId');
   const promisedAt = watch('promisedAt');
+  const amount = watch('amount');
+  const amountWarnings = pickWarnings(aiWarnings, PROMISE_AMOUNT_WARNINGS);
+  const dateWarnings = pickWarnings(aiWarnings, PROMISE_DATE_WARNINGS);
   const currency = files.data?.items.find((f) => f.id === fileId)?.currency ?? 'TRY';
 
   const mutation = useMutation({
@@ -141,11 +159,12 @@ export function PromiseDialog({ customer: fixed, initialChannel = 'PHONE', initi
         )}
 
         <div className="grid gap-4 sm:grid-cols-[1fr_1fr]">
-          <Field label="Tutar" error={errors.amount?.message}>
+          <Field label="Tutar" error={errors.amount?.message} {...(initialAmount && amount === initialAmount ? { hint: AI_HINT } : {})}>
             <div className="relative">
               <input inputMode="decimal" placeholder="0,00" className={`${inputCls(!!errors.amount)} pr-14 text-lg font-semibold`} {...register('amount')} />
               <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm font-medium text-slate-400">{currency}</span>
             </div>
+            <AiWarnings warnings={amountWarnings} />
           </Field>
           <Field label="Dosya" hint="(isteğe bağlı)">
             <select className={inputCls()} disabled={!customer} {...register('fileId')}>
@@ -159,7 +178,7 @@ export function PromiseDialog({ customer: fixed, initialChannel = 'PHONE', initi
           </Field>
         </div>
 
-        <Field label="Söz tarihi" error={errors.promisedAt?.message}>
+        <Field label="Söz tarihi" error={errors.promisedAt?.message} {...(initialPromisedAt && promisedAt === initialPromisedAt ? { hint: AI_HINT } : {})}>
           <div className="flex flex-wrap items-center gap-2">
             {QUICK_DATES.map((q) => (
               <ChoiceChip key={q.label} selected={promisedAt === q.value()} onClick={() => setValue('promisedAt', q.value(), { shouldValidate: true })}>
@@ -168,6 +187,7 @@ export function PromiseDialog({ customer: fixed, initialChannel = 'PHONE', initi
             ))}
             <input type="date" min={localDateInput()} aria-label="Söz tarihi" className={`${inputCls(!!errors.promisedAt)} !w-44`} {...register('promisedAt')} />
           </div>
+          <AiWarnings warnings={dateWarnings} />
         </Field>
 
         <Controller

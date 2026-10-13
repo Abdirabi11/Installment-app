@@ -6,6 +6,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
+import { MonthOutlookChart } from './month-outlook-chart';
+import { ReceivableTypeChart } from './receivable-type-chart';
 import { CLICKABLE, Card, Donut, ProgressBar, SegmentLegend, StackedBar, shareBps, tl, type Segment } from './visuals';
 import { collectionsHref, filesHref, monthRange } from '@/lib/drilldown';
 import { getApiErrorMessage } from '@/lib/errors';
@@ -59,9 +61,11 @@ export function ExecutiveSummary({ dateFrom, dateTo }: { dateFrom?: string | und
   return (
     <div className="grid gap-6">
       <PortfolioHero s={s} />
+      <MonthOutlookChart s={s} />
       <div className="grid gap-6 lg:grid-cols-2">
         <CashFlowCard s={s} />
         <RiskCard s={s} />
+        <ReceivableTypeChart s={s} />
       </div>
       {/* A branch manager's summary covers one branch: nothing to compare. */}
       {s.scopeBranchId === null && <BranchComparison s={s} />}

@@ -61,6 +61,15 @@ export const formatDecimal = (n: number): string => DECIMAL_1.format(n);
 // nothing to measure (null).
 export const formatBps = (bps: number | null): string => (bps === null ? '—' : PERCENT.format(bps / 10_000));
 
+// A report month "2026-10" as "Ekim 2026". Built from the string, not a
+// Date, so no time zone can move it into the neighbouring month.
+const MONTHS_TR = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'] as const;
+export const formatMonthTr = (yearMonth: string): string => {
+  const match = /^(\d{4})-(\d{2})$/.exec(yearMonth);
+  const name = match ? MONTHS_TR[Number(match[2]) - 1] : undefined;
+  return match && name ? `${name} ${match[1]}` : yearMonth;
+};
+
 // A calendar date as the İstanbul office reads it: 29.09.2026.
 const DATE_TR = new Intl.DateTimeFormat('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Istanbul' });
 export const formatDateTr = (date: Date): string => DATE_TR.format(date);

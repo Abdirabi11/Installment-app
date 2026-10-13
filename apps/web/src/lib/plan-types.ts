@@ -21,6 +21,13 @@ export type PlanInstallment = {
   amount: string;
   paidAmount: string;
   status: InstallmentStatusValue;
+  // §8.1 Devreden Bakiye (minor units): carriedOut > 0 — this installment's
+  // unpaid remainder moved to installment carriedToSeq and falls due on
+  // carriedDueDate; carriedIn — earlier remainders owed with this one.
+  carriedToSeq: number | null;
+  carriedDueDate: string | null;
+  carriedOut: string;
+  carriedIn: string;
 };
 
 export type Plan = {

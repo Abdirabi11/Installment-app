@@ -1,7 +1,9 @@
 import {
+  monthOutlookWindow,
   rankBranches,
   rankPersonnel,
   ratioBps,
+  splitByReceivableType,
   splitPortfolio,
   trailingMonths,
   yearMonthKey,
@@ -13,6 +15,7 @@ import { Role } from '@prisma/client';
 import { redis } from '../redis.js';
 import {
   getExecutiveFigures,
+  getMonthOutlook,
   getMonthlyTrend,
   getPersonnelPerformance,
   type ExecutiveRow,
@@ -48,11 +51,12 @@ const TREND_MONTHS = 6;
 // manager's summary and the all-branches one never share an entry, and
 // invalidateDashboardCache's per-branch and "ALL" patterns clear both on
 // CollectionPosted; same 60s TTL. The version segment changes with the
-// payload shape (v3: scopeBranchId, personnelPerformance) so an entry
-// cached in an older shape is never served to the new client.
+// payload shape (v3: scopeBranchId, personnelPerformance; v4:
+// monthOutlook; v5: receivableTypeSplit) so an entry cached in an older
+// shape is never served to the new client.
 const CACHE_TTL_SECONDS = 60;
 const cacheKey = (scope: ExecutiveScope, asOf: string, dateFrom: string, dateTo: string): string =>
-  `dashboard:v1:${scope.branchId ?? 'ALL'}:executive:v3:${asOf}:${dateFrom}:${dateTo}`;
+  `dashboard:v1:${scope.branchId ?? 'ALL'}:executive:v5:${asOf}:${dateFrom}:${dateTo}`;
 
 const iso = (d: LocalDate): string =>
   `${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
@@ -103,10 +107,13 @@ export const getExecutiveSummary = async (auth: AuthContext, query: ExecutiveSum
   const [firstMonth] = months;
   const trendFrom = iso({ year: firstMonth?.year ?? today.year, month: firstMonth?.month ?? today.month, day: 1 });
 
-  const [rows, monthly, personnel] = await Promise.all([
+  const outlookWindow = monthOutlookWindow(today);
+
+  const [rows, monthly, personnel, outlook] = await Promise.all([
     getExecutiveFigures(dateFrom, dateTo, asOf, scope),
     getMonthlyTrend(trendFrom, asOf, scope),
     getPersonnelPerformance(dateFrom, dateTo, scope),
+    getMonthOutlook(iso(outlookWindow.monthStart), asOf, iso(outlookWindow.nextMonthStart), iso(outlookWindow.nextMonthEnd), scope),
   ]);
 
   const totalRow = rows.find((r) => r.branchId === null);
@@ -158,6 +165,26 @@ export const getExecutiveSummary = async (auth: AuthContext, query: ExecutiveSum
       activeFiles: p.activeFiles,
       overdueFiles: p.overdueFiles,
       overdueRateBps: p.overdueRateBps,
+    })),
+    monthOutlook: {
+      month: yearMonthKey(outlookWindow.monthStart),
+      nextMonth: yearMonthKey(outlookWindow.nextMonthStart),
+      collectedThisMonth: outlook.collectedThisMonth.toString(),
+      missedThisMonth: outlook.missedThisMonth.toString(),
+      expectedNextMonth: outlook.expectedNextMonth.toString(),
+    },
+    // Same snapshot and scope as `total`; throws if the slices do not add
+    // up to it (a ReceivableType the query does not split on).
+    receivableTypeSplit: splitByReceivableType(totalRow.byType, {
+      activeFileCount: totalRow.activeFileCount,
+      totalDebt: totalRow.totalDebt,
+      outstanding: totalRow.notYetDue + totalRow.overdue,
+    }).map((t) => ({
+      type: t.type,
+      activeFileCount: t.activeFileCount,
+      totalDebt: t.totalDebt.toString(),
+      outstanding: t.outstanding.toString(),
+      outstandingShareBps: t.outstandingShareBps,
     })),
   };
 

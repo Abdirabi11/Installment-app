@@ -1,16 +1,29 @@
-import { createCustomerSchema, idParamSchema, searchCustomerQuerySchema, searchCustomerSchema, updateCustomerSchema } from '@alacak-takip/shared';
+import {
+  createCustomerSchema,
+  customerBranchAccessParamSchema,
+  grantCustomerBranchAccessSchema,
+  idParamSchema,
+  revokeCustomerBranchAccessSchema,
+  searchCustomerQuerySchema,
+  searchCustomerSchema,
+  updateCustomerSchema,
+} from '@alacak-takip/shared';
 import { Router, type Router as RouterType } from 'express';
 
 import {
   createCustomerHandler,
   getCustomerHandler,
+  grantCustomerBranchAccessHandler,
+  listCustomerBranchAccessHandler,
+  revokeCustomerBranchAccessHandler,
   searchCustomersByBodyHandler,
   searchCustomersHandler,
   updateCustomerHandler,
 } from '../handlers/customer.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
-import { idempotent } from '../middlewares/idempotency.middleware.js';
+import { idempotencyMiddleware, idempotent } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
+import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
 
 // A customer response carries the decrypted T.C. Kimlik / passport / tax
@@ -62,4 +75,37 @@ customerRouter.patch(
   customerIdempotency,
   validate({ body: updateCustomerSchema }),
   updateCustomerHandler,
+);
+
+// §13.1 shared customer profile. Reading who else works a customer: anyone
+// who can open the profile (the service scopes it). Granting and revoking:
+// ACCOUNTING / GENERAL_MANAGER (MANAGE_CUSTOMER_BRANCH_ACCESS), idempotent,
+// a reason in the body that lands in the audit row.
+customerRouter.get(
+  '/customers/:id/branch-access',
+  authMiddleware,
+  globalApiRateLimiter,
+  rbacMiddleware('VIEW_FILE'),
+  validate({ params: idParamSchema }),
+  listCustomerBranchAccessHandler,
+);
+customerRouter.post(
+  '/customers/:id/branch-access',
+  authMiddleware,
+  globalApiRateLimiter,
+  rbacMiddleware('MANAGE_CUSTOMER_BRANCH_ACCESS'),
+  validate({ params: idParamSchema }),
+  idempotencyMiddleware,
+  validate({ body: grantCustomerBranchAccessSchema }),
+  grantCustomerBranchAccessHandler,
+);
+customerRouter.post(
+  '/customers/:id/branch-access/:accessId/revoke',
+  authMiddleware,
+  globalApiRateLimiter,
+  rbacMiddleware('MANAGE_CUSTOMER_BRANCH_ACCESS'),
+  validate({ params: customerBranchAccessParamSchema }),
+  idempotencyMiddleware,
+  validate({ body: revokeCustomerBranchAccessSchema }),
+  revokeCustomerBranchAccessHandler,
 );

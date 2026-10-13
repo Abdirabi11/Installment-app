@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import type { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { uniqueTestPhone } from './support/identity.js';
+
 // Real-database integration suite — see reports.repository.test.ts for the
 // full rationale (§16). Reconciliation is raw SQL comparing independently
 // computed aggregates; nothing here can be verified against a mock.
@@ -30,7 +32,7 @@ beforeAll(async () => {
 
   branch = await prisma.branch.create({ data: { code: `${FIXTURE_TAG}-B`, name: `${FIXTURE_TAG} Branch` } });
   customer = await prisma.customer.create({
-    data: { customerNo: `${FIXTURE_TAG}-C`, type: 'INDIVIDUAL', fullName: 'Reconciliation Test Customer', phone: '5551110000', branchId: branch.id },
+    data: { customerNo: `${FIXTURE_TAG}-C`, type: 'INDIVIDUAL', fullName: 'Reconciliation Test Customer', phone: uniqueTestPhone(), branchId: branch.id },
   });
 }, 30_000);
 
@@ -49,7 +51,7 @@ const createFile = async (totalAmount: string, downPayment = '0.00') =>
       fileNo: `${FIXTURE_TAG}-F${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       customerId: customer.id,
       branchId: branch.id,
-      type: 'PRODUCT',
+      type: 'TEDAVI',
       currency: 'TRY',
       totalAmount,
       downPayment,
@@ -373,7 +375,7 @@ describe('reconciliation.service — down payments (no false alarms)', () => {
         customerId: customer.id,
         branchId: branch.id,
         assignedUserId: agent.id,
-        type: 'PRODUCT',
+        type: 'TEDAVI',
         currency: 'TRY',
         totalAmount: '1000.00',
         downPayment: '200.00',

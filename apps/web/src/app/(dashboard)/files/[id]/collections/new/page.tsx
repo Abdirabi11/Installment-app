@@ -53,7 +53,9 @@ export default function NewCollectionPage() {
       <Link href={`/files/${fileId}`} className="text-sm text-slate-500 hover:text-slate-900">
         ← {file.fileNo}
       </Link>
-      <h1 className="mt-1 text-xl font-semibold text-slate-900">Tahsilat Al — {file.fileNo}</h1>
+      <h1 className="mt-1 text-xl font-semibold text-slate-900">
+        Tahsilat Al — {file.fileNo} · {file.customerName}
+      </h1>
     </div>
   );
 

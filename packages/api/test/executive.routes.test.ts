@@ -65,8 +65,9 @@ beforeAll(async () => {
 
   // File A: 1.200,00 = 200,00 down payment (collected at activation) + two
   // installments of 500,00 due 40 and 10 days ago. A 300,00 payment then
-  // goes to the oldest: 200,00 left 40 days late (31–60), 500,00 left 10
-  // days late (8–30).
+  // goes to the oldest, leaving 200,00 of it. That remainder is carried to
+  // the second installment (§8.1 Devreden Bakiye), so it is late from that
+  // installment's date: all 700,00 is 10 days late (8–30).
   const a = await createActiveFile(
     h,
     '120000',
@@ -116,7 +117,7 @@ beforeAll(async () => {
   emptyBranch = await h.prisma.branch.create({ data: { code: `${h.tag}-EMPTY`, name: `${h.tag} Empty` } });
   cancelledOnlyBranch = await h.prisma.branch.create({ data: { code: `${h.tag}-CANC`, name: `${h.tag} Cancelled only` } });
   cancelledFile = await h.prisma.receivableFile.create({
-    data: { fileNo: `${h.tag}-CANC-1`, customerId: h.customer.id, branchId: cancelledOnlyBranch.id, type: 'TREATMENT', currency: 'TRY', totalAmount: '5000', status: 'CANCELLED' },
+    data: { fileNo: `${h.tag}-CANC-1`, customerId: h.customer.id, branchId: cancelledOnlyBranch.id, type: 'TEDAVI', currency: 'TRY', totalAmount: '5000', status: 'CANCELLED' },
   });
 
   const { redis } = await import('../src/redis.js');
@@ -155,7 +156,7 @@ describe('GET /dashboard/executive', () => {
       settled: '50000', // 200,00 down payment + 300,00 paid
       notYetDue: '90000',
       overdue: '70000',
-      overdueByBucket: { EARLY: '0', FOLLOW_UP: '50000', SERIOUS: '20000', CRITICAL: '0', LEGAL_CANDIDATE: '0' },
+      overdueByBucket: { EARLY: '0', FOLLOW_UP: '70000', SERIOUS: '0', CRITICAL: '0', LEGAL_CANDIDATE: '0' }, // 200,00 carried to the 10-days-late installment
       collectedInPeriod: '60000', // A's 500,00 + C's 100,00; B's cancelled 100,00 excluded
       dueInPeriod: '110000', // A's two installments + C's
       paidOfDueInPeriod: '40000',

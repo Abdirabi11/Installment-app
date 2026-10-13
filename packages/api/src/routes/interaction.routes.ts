@@ -1,10 +1,15 @@
-import { createInteractionSchema, searchInteractionSchema } from '@alacak-takip/shared';
+import { createInteractionSchema, draftInteractionSchema, searchInteractionSchema } from '@alacak-takip/shared';
 import { Router, type Router as RouterType } from 'express';
 
-import { createInteractionHandler, searchInteractionsHandler } from '../handlers/interaction.handlers.js';
+import {
+  createInteractionHandler,
+  draftAvailabilityHandler,
+  draftInteractionHandler,
+  searchInteractionsHandler,
+} from '../handlers/interaction.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
 import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
-import { globalApiRateLimiter, writeRateLimiter } from '../middlewares/rateLimit.middleware.js';
+import { aiDraftRateLimiter, globalApiRateLimiter, writeRateLimiter } from '../middlewares/rateLimit.middleware.js';
 import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
 
@@ -31,4 +36,27 @@ interactionRouter.post(
   idempotencyMiddleware,
   validate({ body: createInteractionSchema }),
   createInteractionHandler,
+);
+
+// Whether the Görüşme Asistanı is switched on (AI_ASSIST_ENABLED). Same
+// tier as the draft itself: only someone who could use it needs to know.
+interactionRouter.get(
+  '/interactions/draft/availability',
+  authMiddleware,
+  globalApiRateLimiter,
+  rbacMiddleware('ADD_INTERACTION'),
+  draftAvailabilityHandler,
+);
+
+// Görüşme Asistanı: free-text call note -> proposed interaction / promise /
+// task. Same tier as logging the interaction itself. Writes nothing, so no
+// idempotency key; its own per-user limiter because each call is billed.
+interactionRouter.post(
+  '/interactions/draft',
+  authMiddleware,
+  globalApiRateLimiter,
+  aiDraftRateLimiter,
+  rbacMiddleware('ADD_INTERACTION'),
+  validate({ body: draftInteractionSchema }),
+  draftInteractionHandler,
 );

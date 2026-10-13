@@ -8,6 +8,20 @@ export class DomainError extends Error {
   }
 }
 
+// 409 — the request is valid but collides with a record that already
+// exists (e.g. a customer whose TCKN, VKN or phone is already registered).
+// details travel to the client, so they must never carry raw PII.
+export class ConflictError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+    public readonly details?: unknown,
+  ) {
+    super(message);
+    this.name = 'ConflictError';
+  }
+}
+
 export class ForbiddenError extends Error {
   // Defaults to the generic 'FORBIDDEN' code every pre-existing call site
   // relies on; rbac.middleware.ts is the only caller that passes a specific
@@ -52,6 +66,19 @@ export class StorageUnavailableError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'StorageUnavailableError';
+  }
+}
+
+// A dependency the request needs is switched off or not answering (e.g. the
+// AI model provider). Answered 503 with a code the client can branch on —
+// the agent falls back to filling the form by hand.
+export class ServiceUnavailableError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ServiceUnavailableError';
   }
 }
 

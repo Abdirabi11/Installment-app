@@ -9,6 +9,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { BackButton } from '../../_components/back-button';
 import { Tabs } from '../../_components/tabs';
 import { AdvancesTab } from '../_components/advances-tab';
+import { BranchAccessPanel } from '../_components/branch-access-panel';
 import { DocumentsTab } from '../_components/documents-tab';
 import { FilesTab } from '../_components/files-tab';
 import { InteractionsTab } from '../_components/interactions-tab';
@@ -129,6 +130,8 @@ export default function CustomerDetailPage() {
           </div>
         </dl>
       </div>
+
+      <BranchAccessPanel customerId={customer.id} />
 
       <div className="flex flex-col gap-4">
         <Tabs

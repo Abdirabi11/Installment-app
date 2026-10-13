@@ -6,6 +6,8 @@ import type { PrismaClient, Role as RoleType } from '@prisma/client';
 import { Queue } from 'bullmq';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { uniqueTestPhone } from './support/identity.js';
+
 // "Today" is the İstanbul calendar day everywhere (§4.2) — never the UTC
 // day, which is still yesterday from 00:00 to 03:00 İstanbul time. Every
 // instant below is fixed inside that window: 21:30 UTC on 10 March is
@@ -86,12 +88,12 @@ describe('collection posting and cancellation in the 00:00–03:00 İstanbul win
       data: { email: `${TAG.toLowerCase()}@example.com`, passwordHash: 'x', fullName: `${TAG} Agent`, role: Role.COLLECTION_AGENT, branchId },
     })).id;
     customerId = (await prisma.customer.create({
-      data: { customerNo: `${TAG}-C`, type: 'INDIVIDUAL', fullName: `${TAG} Customer`, phone: '5550000010', branchId, assignedUserId: agentId },
+      data: { customerNo: `${TAG}-C`, type: 'INDIVIDUAL', fullName: `${TAG} Customer`, phone: uniqueTestPhone(), branchId, assignedUserId: agentId },
     })).id;
     const file = await prisma.receivableFile.create({
       data: {
         fileNo: `${TAG}-F`, customerId, branchId, assignedUserId: agentId,
-        type: 'PRODUCT', currency: 'TRY', totalAmount: '1000.00', status: 'ACTIVE', openedAt: new Date('2026-03-01T09:00:00.000Z'),
+        type: 'TEDAVI', currency: 'TRY', totalAmount: '1000.00', status: 'ACTIVE', openedAt: new Date('2026-03-01T09:00:00.000Z'),
       },
     });
     fileId = file.id;

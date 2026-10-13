@@ -87,6 +87,20 @@ export const OPERATIONS = {
   MANAGE_USERS: {
     roles: [Role.SYSTEM_ADMIN],
   },
+  // §13.1 shared customer profile (client, 2026-10): granting another branch
+  // access to an existing customer, and revoking it. The accountant's and
+  // owner's override of the single-branch rule; every grant states a reason
+  // and is audited in its transaction. Role-gated like the accountant's
+  // other cross-branch reads — no extra permission or step-up.
+  MANAGE_CUSTOMER_BRANCH_ACCESS: {
+    roles: [Role.ACCOUNTING, Role.GENERAL_MANAGER],
+  },
+  // §39 the header bell: one's own in-app notifications (read, mark read).
+  // Every signed-in role has an inbox; the data scope is the caller's own
+  // rows, enforced in staffNotification.service.
+  VIEW_OWN_NOTIFICATIONS: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER, Role.SYSTEM_ADMIN],
+  },
   // Remote logout: listing a user's sessions and terminating one or all of
   // them. The one slice of user management the clinic owner also holds, so
   // a lost phone or a dismissed employee can be cut off without waiting for

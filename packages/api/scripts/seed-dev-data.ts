@@ -172,6 +172,14 @@ const wipe = async (): Promise<void> => {
   await prisma.installment.deleteMany({});
   await prisma.installmentPlan.deleteMany({});
   await prisma.receivableFile.deleteMany({});
+  // §13.1 branch-access grants are append-only (trigger). This dev wipe is
+  // the one place they go: the trigger is lifted for this transaction only
+  // (ALTER TABLE is transactional), so a failure leaves it in force.
+  await prisma.$transaction([
+    prisma.$executeRaw`ALTER TABLE "CustomerBranchAccess" DISABLE TRIGGER customer_branch_access_no_rewrite`,
+    prisma.customerBranchAccess.deleteMany({}),
+    prisma.$executeRaw`ALTER TABLE "CustomerBranchAccess" ENABLE TRIGGER customer_branch_access_no_rewrite`,
+  ]);
   await prisma.customer.deleteMany({});
   await prisma.idempotencyRecord.deleteMany({ where: { userId: { in: seededUsers } } });
   await prisma.recoveryCode.deleteMany({ where: { userId: { in: seededUsers } } });
@@ -352,7 +360,7 @@ type Payment = { day: number; amount: bigint; method: PaymentMethod; mode?: 'TAR
 type FileSpec = {
   customer: string;
   description: string;
-  type: 'PRODUCT' | 'SERVICE' | 'TREATMENT' | 'CONTRACT' | 'CURRENT_ACCOUNT';
+  type: 'TEDAVI' | 'ORTODONTI';
   total: bigint; // TRY minor units
   downPayment?: bigint;
   openedDay: number; // activation day (negative = past)
@@ -373,39 +381,39 @@ const stoppedAfter = (n: number) => (inst: ReadonlyArray<{ seq: number; due: num
 
 const SCENARIO_FILES: readonly FileSpec[] = [
   // ── Six months in, stopped paying after two: 3–4 months overdue (90+ bucket) ──
-  { customer: 'DEV-C001', description: 'İmplant tedavisi (4 adet)', type: 'TREATMENT', total: TL(36_000), openedDay: -182, plan: { count: 12, firstDue: -165 }, payments: stoppedAfter(2) },
+  { customer: 'DEV-C001', description: 'İmplant tedavisi (4 adet)', type: 'TEDAVI', total: TL(36_000), openedDay: -182, plan: { count: 12, firstDue: -165 }, payments: stoppedAfter(2) },
   // ── Paid late every month, then only half: PARTIAL_OVERDUE ──
   {
-    customer: 'DEV-C002', description: 'Ortodonti Tedavisi', type: 'TREATMENT', total: TL(24_000), openedDay: -175, plan: { count: 8, firstDue: -160 },
+    customer: 'DEV-C002', description: 'Ortodonti Tedavisi', type: 'ORTODONTI', total: TL(24_000), openedDay: -175, plan: { count: 8, firstDue: -160 },
     payments: (inst) => [
       ...inst.filter((i) => i.due <= -40).map((i) => ({ day: i.due + 12 + Math.floor(rand() * 10), amount: i.amount, method: pick(METHODS) })),
       { day: -8, amount: TL(1_500), method: 'CASH' as const, note: 'Taksidin yarısı' },
     ],
   },
   // ── Company, large file, never paid a single installment: everything overdue ──
-  { customer: 'DEV-C003', description: 'Çalışan ağız ve diş sağlığı anlaşması', type: 'CONTRACT', total: TL(185_000), downPayment: TL(25_000), openedDay: -150, plan: { count: 10, firstDue: -120 }, payments: () => [] },
+  { customer: 'DEV-C003', description: 'Çalışan ağız ve diş sağlığı anlaşması', type: 'TEDAVI', total: TL(185_000), downPayment: TL(25_000), openedDay: -150, plan: { count: 10, firstDue: -120 }, payments: () => [] },
   // ── Perfectly on time ──
-  { customer: 'DEV-C004', description: 'Zirkonyum kaplama (8 diş)', type: 'TREATMENT', total: TL(54_000), downPayment: TL(9_000), openedDay: -180, plan: { count: 9, firstDue: -150 }, payments: onTime },
+  { customer: 'DEV-C004', description: 'Zirkonyum kaplama (8 diş)', type: 'TEDAVI', total: TL(54_000), downPayment: TL(9_000), openedDay: -180, plan: { count: 9, firstDue: -150 }, payments: onTime },
   // ── Paid off in full → COMPLETED ──
   {
-    customer: 'DEV-C005', description: 'Diş implantı', type: 'TREATMENT', total: TL(18_000), openedDay: -130, plan: { count: 4, firstDue: -110 },
+    customer: 'DEV-C005', description: 'Diş implantı', type: 'TEDAVI', total: TL(18_000), openedDay: -130, plan: { count: 4, firstDue: -110 },
     payments: (inst) => inst.map((i) => ({ day: Math.min(before(i, 2), -3), amount: i.amount, method: 'CREDIT_CARD' as const })),
   },
   // ── Overpaid the last installment → COMPLETED + an ADVANCE left over (untouched) ──
   {
-    customer: 'DEV-C006', description: 'Kurumsal diş bakım paketi', type: 'CONTRACT', total: TL(60_000), openedDay: -115, plan: { count: 3, firstDue: -90 },
+    customer: 'DEV-C006', description: 'Kurumsal diş bakım paketi', type: 'TEDAVI', total: TL(60_000), openedDay: -115, plan: { count: 3, firstDue: -90 },
     payments: (inst) => inst.map((i, n) => ({ day: before(i, 1), amount: n === inst.length - 1 ? i.amount + TL(2_750) : i.amount, method: 'TRANSFER' as const, ...(n === inst.length - 1 ? { advance: 'ADVANCE' as const } : {}) })),
   },
   // ── Two missed, then a TARGETED payment on the newest (older overdue acknowledged) ──
   {
-    customer: 'DEV-C007', description: 'Tam ağız rehabilitasyonu', type: 'TREATMENT', total: TL(42_000), openedDay: -92, plan: { count: 6, firstDue: -75 },
+    customer: 'DEV-C007', description: 'Tam ağız rehabilitasyonu', type: 'TEDAVI', total: TL(42_000), openedDay: -92, plan: { count: 6, firstDue: -75 },
     payments: (inst) => [{ day: -5, amount: inst[2]?.amount ?? 0n, method: 'EFT' as const, mode: 'TARGET_LAST_OPEN' as const, note: 'Müşteri 3. taksidi ödemek istedi' }],
   },
   // ── Recent, on time so far ──
-  { customer: 'DEV-C008', description: 'Şeffaf plak ortodonti', type: 'TREATMENT', total: TL(30_000), openedDay: -58, plan: { count: 6, firstDue: -30 }, payments: onTime },
+  { customer: 'DEV-C008', description: 'Şeffaf plak ortodonti', type: 'ORTODONTI', total: TL(30_000), openedDay: -58, plan: { count: 6, firstDue: -30 }, payments: onTime },
   // ── Overdue since ~3 months, a MANUAL split once ──
   {
-    customer: 'DEV-C009', description: 'Üst çene protez', type: 'TREATMENT', total: TL(21_000), openedDay: -190, plan: { count: 7, firstDue: -170 },
+    customer: 'DEV-C009', description: 'Üst çene protez', type: 'TEDAVI', total: TL(21_000), openedDay: -190, plan: { count: 7, firstDue: -170 },
     payments: (inst) => [
       ...onTime(inst).slice(0, 3),
       { day: (inst[3]?.due ?? -80) + 20, amount: (inst[3]?.amount ?? 0n) / 2n + (inst[4]?.amount ?? 0n) / 2n, method: 'CASH' as const, mode: 'MANUAL_TWO' as const, note: 'İki taksite bölerek ödedi' },
@@ -415,18 +423,18 @@ const SCENARIO_FILES: readonly FileSpec[] = [
   },
   // ── Company, on time; its overpayment later applied to a second file ──
   {
-    customer: 'DEV-C010', description: 'Personel implant programı #1', type: 'CONTRACT', total: TL(96_000), downPayment: TL(16_000), openedDay: -178, plan: { count: 4, firstDue: -150 },
+    customer: 'DEV-C010', description: 'Personel implant programı #1', type: 'TEDAVI', total: TL(96_000), downPayment: TL(16_000), openedDay: -178, plan: { count: 4, firstDue: -150 },
     payments: (inst) => inst.map((i, n) => ({ day: before(i, 2), amount: n === inst.length - 1 ? i.amount + TL(5_000) : i.amount, method: 'TRANSFER' as const, ...(n === inst.length - 1 ? { advance: 'ADVANCE' as const } : {}) })),
   },
-  { customer: 'DEV-C010', description: 'Personel implant programı #2', type: 'CONTRACT', total: TL(48_000), openedDay: -40, plan: { count: 6, firstDue: -10 }, payments: () => [] },
+  { customer: 'DEV-C010', description: 'Personel implant programı #2', type: 'TEDAVI', total: TL(48_000), openedDay: -40, plan: { count: 6, firstDue: -10 }, payments: () => [] },
   // ── 30-ish days overdue ──
-  { customer: 'DEV-C011', description: 'Diş beyazlatma + dolgu', type: 'TREATMENT', total: TL(9_600), openedDay: -148, plan: { count: 6, firstDue: -125 }, payments: stoppedAfter(4) },
+  { customer: 'DEV-C011', description: 'Diş beyazlatma + dolgu', type: 'TEDAVI', total: TL(9_600), openedDay: -148, plan: { count: 6, firstDue: -125 }, payments: stoppedAfter(4) },
   // ── On time, weekly plan ──
-  { customer: 'DEV-C012', description: 'Periodontal tedavi seansları', type: 'TREATMENT', total: TL(8_400), openedDay: -100, plan: { count: 12, firstDue: -84, interval: 'WEEKLY' }, payments: onTime },
+  { customer: 'DEV-C012', description: 'Periodontal tedavi seansları', type: 'TEDAVI', total: TL(8_400), openedDay: -100, plan: { count: 12, firstDue: -84, interval: 'WEEKLY' }, payments: onTime },
   // ── Company, 60-ish days overdue ──
-  { customer: 'DEV-C013', description: 'Kurumsal check-up anlaşması', type: 'CONTRACT', total: TL(72_000), openedDay: -68, plan: { count: 4, firstDue: -60 }, payments: stoppedAfter(1) },
+  { customer: 'DEV-C013', description: 'Kurumsal check-up anlaşması', type: 'TEDAVI', total: TL(72_000), openedDay: -68, plan: { count: 4, firstDue: -60 }, payments: stoppedAfter(1) },
   // ── Brand new, first due next month ──
-  { customer: 'DEV-C014', description: 'Gülüş tasarımı (lamina)', type: 'TREATMENT', total: TL(27_000), downPayment: TL(3_000), openedDay: -6, plan: { count: 8, firstDue: 24 }, payments: () => [] },
+  { customer: 'DEV-C014', description: 'Gülüş tasarımı (lamina)', type: 'TEDAVI', total: TL(27_000), downPayment: TL(3_000), openedDay: -6, plan: { count: 8, firstDue: 24 }, payments: () => [] },
 ];
 
 
@@ -526,7 +534,7 @@ const GENERATED_FILES: FileSpec[] = [];
       GENERATED_FILES.push({
         customer: no,
         description: treatment.name,
-        type: 'TREATMENT',
+        type: /ortodonti/i.test(treatment.name) ? 'ORTODONTI' : 'TEDAVI',
         total: TL(total),
         ...(down > 0 ? { downPayment: TL(down) } : {}),
         openedDay,

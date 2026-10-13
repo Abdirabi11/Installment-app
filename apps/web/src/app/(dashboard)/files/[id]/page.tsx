@@ -1,12 +1,13 @@
 'use client';
 
-import type { FileStatusInput, LegalStatusInput, ReceivableTypeInput } from '@alacak-takip/shared';
+import type { FileStatusInput, LegalStatusInput } from '@alacak-takip/shared';
 import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 
 import { BackButton } from '../../_components/back-button';
+import { ReceivableTypeBadge } from '../../_components/receivable-type-badge';
 import { ApplyAdvanceButton } from './_components/apply-advance-button';
 import { CancelFileButton } from './_components/cancel-file-button';
 import { InstallmentPlanTable } from './_components/installment-plan-table';
@@ -21,15 +22,6 @@ import { useRealtimeFile } from '@/lib/socket';
 import { getStatement } from '@/lib/statement-api';
 import { canSeeCancelFile, canSeeIssueRefund } from '@/lib/permissions';
 import { useAuthStore } from '@/store/auth.store';
-
-const TYPE_LABELS: Record<ReceivableTypeInput, string> = {
-  TREATMENT: 'Tedavi',
-  PRODUCT: 'Ürün',
-  SERVICE: 'Hizmet',
-  CURRENT_ACCOUNT: 'Cari Hesap',
-  CONTRACT: 'Sözleşme',
-  OTHER: 'Diğer',
-};
 
 const STATUS_LABELS: Record<FileStatusInput, string> = {
   DRAFT: 'Taslak',
@@ -108,9 +100,18 @@ export default function FileDetailPage() {
       <div className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 className="text-xl font-semibold text-slate-900">{file.fileNo}</h1>
-            <p className="mt-1 text-sm text-slate-500">
-              {TYPE_LABELS[file.type]} · {file.description ?? 'Açıklama yok'}
+            <h1 className="text-xl font-semibold text-slate-900">
+              {file.fileNo}
+              <span className="mx-2 font-normal text-slate-300" aria-hidden="true">
+                ·
+              </span>
+              <Link href={`/customers/${file.customerId}`} className="underline-offset-2 hover:underline">
+                {file.customerName}
+              </Link>
+            </h1>
+            <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-500">
+              <ReceivableTypeBadge type={file.type} />
+              <span>{file.description ?? 'Açıklama yok'}</span>
             </p>
           </div>
           <div className="flex flex-wrap gap-2">

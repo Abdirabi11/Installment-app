@@ -9,6 +9,7 @@ export type ReceivableFileItem = {
   id: string;
   fileNo: string;
   customerId: string;
+  customerName: string; // Hasta Adı
   branchId: string;
   assignedUserId: string | null;
   type: ReceivableTypeInput;

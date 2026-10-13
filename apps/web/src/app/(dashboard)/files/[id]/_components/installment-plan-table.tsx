@@ -39,18 +39,53 @@ export function InstallmentPlanTable({ plan, currency }: { plan: Plan; currency:
         </thead>
         <tbody className="divide-y divide-slate-100">
           {plan.installments.map((installment) => {
-            const remaining = (BigInt(installment.amount) - BigInt(installment.paidAmount)).toString();
+            // §8.1 Devreden Bakiye: an underpaid installment's remainder is
+            // owed with a later one. The ledger is unchanged — this only
+            // shows where each lira is now owed, so the Kalan column still
+            // sums to the file's open balance.
+            const carriedOut = BigInt(installment.carriedOut);
+            const carriedIn = BigInt(installment.carriedIn);
+            const isCarried = carriedOut > 0n;
+            const owed = BigInt(installment.amount) + carriedIn;
+            const remaining = BigInt(installment.amount) - BigInt(installment.paidAmount) + carriedIn - carriedOut;
             return (
               <tr key={installment.id}>
                 <td className="px-4 py-2 text-slate-500">{installment.seq}</td>
                 <td className="px-4 py-2 text-slate-700">{new Date(installment.dueDate).toLocaleDateString('tr-TR')}</td>
-                <td className="px-4 py-2 text-slate-900">{formatMinorUnits(installment.amount, currency)}</td>
+                <td className="px-4 py-2 text-slate-900">
+                  {formatMinorUnits(owed.toString(), currency)}
+                  {carriedIn > 0n && (
+                    <span className="block text-xs text-violet-700">
+                      {formatMinorUnits(installment.amount, currency)} + {formatMinorUnits(installment.carriedIn, currency)} devreden
+                    </span>
+                  )}
+                </td>
                 <td className="px-4 py-2 text-slate-500">{formatMinorUnits(installment.paidAmount, currency)}</td>
-                <td className="px-4 py-2 text-slate-500">{formatMinorUnits(remaining, currency)}</td>
+                <td className="px-4 py-2 text-slate-500">
+                  {formatMinorUnits(remaining.toString(), currency)}
+                  {isCarried && (
+                    <span className="block text-xs text-violet-700">
+                      {formatMinorUnits(installment.carriedOut, currency)} → {installment.carriedToSeq}. taksite devredildi
+                    </span>
+                  )}
+                </td>
                 <td className="px-4 py-2">
-                  <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_STYLES[installment.status]}`}>
-                    {STATUS_LABELS[installment.status]}
-                  </span>
+                  {isCarried ? (
+                    <span
+                      className="rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-medium text-violet-800"
+                      title={
+                        installment.carriedDueDate
+                          ? `Kalan tutar ${new Date(installment.carriedDueDate).toLocaleDateString('tr-TR')} vadeli ${installment.carriedToSeq}. taksitle birlikte tahsil edilecek.`
+                          : undefined
+                      }
+                    >
+                      Devredildi
+                    </span>
+                  ) : (
+                    <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_STYLES[installment.status]}`}>
+                      {STATUS_LABELS[installment.status]}
+                    </span>
+                  )}
                 </td>
               </tr>
             );

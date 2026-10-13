@@ -1,6 +1,13 @@
 'use client';
 
-import { EXECUTIVE_OVERDUE_BUCKETS, fileHealthSchema, type ExecutiveOverdueBucket, type FileHealthInput } from '@alacak-takip/shared';
+import {
+  EXECUTIVE_OVERDUE_BUCKETS,
+  fileHealthSchema,
+  receivableTypeSchema,
+  type ExecutiveOverdueBucket,
+  type FileHealthInput,
+  type ReceivableTypeInput,
+} from '@alacak-takip/shared';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMemo } from 'react';
 
@@ -18,9 +25,18 @@ export const AGING_LABELS: Record<ExecutiveOverdueBucket, string> = {
 };
 export const HEALTH_LABELS: Record<FileHealthInput, string> = { ON_TIME: 'Zamanında', OVERDUE: 'Gecikmede' };
 
-export type Drilldown = { health?: FileHealthInput; agingBucket?: ExecutiveOverdueBucket; staffId?: string };
+// dueDateFrom/dueDateTo travel together: one window, one chip.
+export type Drilldown = {
+  health?: FileHealthInput;
+  agingBucket?: ExecutiveOverdueBucket;
+  staffId?: string;
+  type?: ReceivableTypeInput; // Alacak Türü
+  dueDateFrom?: string;
+  dueDateTo?: string;
+};
 type DrilldownKey = keyof Drilldown;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 const query = (params: Record<string, string | undefined>): string => {
   const q = new URLSearchParams();
@@ -38,6 +54,37 @@ export const filesHref = (p: { health?: FileHealthInput; agingBucket?: Executive
 export const collectionsHref = (p: { dateFrom?: string; dateTo?: string; branchId?: string; staffId?: string }): string =>
   `/collections?${query({ cancelled: 'false', dateFrom: p.dateFrom, dateTo: p.dateTo, branchId: p.branchId, staffId: p.staffId })}`;
 
+// Active files still owing on an installment whose effective due date
+// (§8.1) falls in [dueDateFrom, dueDateTo] — the month outlook's definition
+// (file.service dueWindowFilters), so a bar opens exactly what it sums.
+export const filesDueHref = (p: { dueDateFrom: string; dueDateTo: string }): string =>
+  `/files?${query({ status: 'ACTIVE', dueDateFrom: p.dueDateFrom, dueDateTo: p.dueDateTo })}`;
+
+// Active files of one Alacak Türü — exactly the files a slice of the
+// dashboard's Tedavi / Ortodonti split counts (its activeFileCount).
+export const filesByTypeHref = (type: ReceivableTypeInput): string => `/files?${query({ status: 'ACTIVE', type })}`;
+
+// "2026-10-12" → "2026-10-11" (calendar arithmetic in UTC, no time zone).
+const dayBefore = (ymd: string): string => {
+  const [y = 1970, m = 1, d = 1] = ymd.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
+};
+
+// "Bu Ay Geciken": owed on a day of this month before asOf (today's dues are
+// not late yet). On the 1st there is no such day — no link.
+export const monthOutlookMissedHref = (month: string, asOf: string): string | undefined => {
+  const dueDateFrom = `${month}-01`;
+  const dueDateTo = dayBefore(asOf);
+  return dueDateTo < dueDateFrom ? undefined : filesDueHref({ dueDateFrom, dueDateTo });
+};
+
+// "Gelecek Ay Beklenen": owed on any day of next month (domain
+// monthOutlookWindow: nextMonthStart … nextMonthEnd).
+export const monthOutlookExpectedHref = (nextMonth: string): string => {
+  const { dateFrom, dateTo } = monthRange(nextMonth);
+  return filesDueHref({ dueDateFrom: dateFrom, dueDateTo: dateTo });
+};
+
 // "2026-09" → the first and last day of that month.
 export const monthRange = (yearMonth: string): { dateFrom: string; dateTo: string } => {
   const [y = 1970, m = 1] = yearMonth.split('-').map(Number);
@@ -45,7 +92,7 @@ export const monthRange = (yearMonth: string): { dateFrom: string; dateTo: strin
   return { dateFrom: `${yearMonth}-01`, dateTo: `${yearMonth}-${String(last).padStart(2, '0')}` };
 };
 
-// The list pages' side: health / agingBucket / staffId from the URL
+// The list pages' side: health / agingBucket / staffId / type / due window from the URL
 // (malformed values are ignored), and a way to drop one.
 export const useDrilldown = () => {
   const router = useRouter();
@@ -58,6 +105,15 @@ export const useDrilldown = () => {
     if (health && (fileHealthSchema.options as readonly string[]).includes(health)) out.health = health as FileHealthInput;
     if (bucket && (EXECUTIVE_OVERDUE_BUCKETS as readonly string[]).includes(bucket)) out.agingBucket = bucket as ExecutiveOverdueBucket;
     if (staffId && UUID.test(staffId)) out.staffId = staffId;
+    const type = receivableTypeSchema.safeParse(searchParams.get('type'));
+    if (type.success) out.type = type.data;
+    // The window only as a pair; the API refuses a malformed or reversed one.
+    const dueDateFrom = searchParams.get('dueDateFrom');
+    const dueDateTo = searchParams.get('dueDateTo');
+    if (dueDateFrom && dueDateTo && ISO_DAY.test(dueDateFrom) && ISO_DAY.test(dueDateTo) && dueDateFrom <= dueDateTo) {
+      out.dueDateFrom = dueDateFrom;
+      out.dueDateTo = dueDateTo;
+    }
     return out;
   }, [searchParams]);
 
@@ -65,6 +121,10 @@ export const useDrilldown = () => {
     const params = new URLSearchParams(searchParams.toString());
     params.delete(key);
     if (key === 'health') params.delete('agingBucket'); // a bucket only exists within "overdue"
+    if (key === 'dueDateFrom' || key === 'dueDateTo') {
+      params.delete('dueDateFrom');
+      params.delete('dueDateTo');
+    }
     router.replace(params.size > 0 ? `?${params.toString()}` : '?', { scroll: false });
   };
   return { drilldown, clear };

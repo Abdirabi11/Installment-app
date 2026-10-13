@@ -10,6 +10,8 @@ import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { uniqueTestPhone } from './support/identity.js';
+
 // Sprint 7 — report exports end to end: POST /reports/exports (202 + jobId)
 // → the real report-export job body (processExportJob) on a real BullMQ
 // worker → file in MinIO → export:ready over Socket.IO to user:{id}.
@@ -165,10 +167,10 @@ beforeAll(async () => {
   // Report data: an overdue installment on the agent's file, so the aging
   // report has something to say for this branch.
   const customer = await prisma.customer.create({
-    data: { customerNo: `${TAG}-C`, type: 'INDIVIDUAL', fullName: '=HYPERLINK("http://evil")', phone: '5550000000', branchId: branch.id, assignedUserId: agent.id },
+    data: { customerNo: `${TAG}-C`, type: 'INDIVIDUAL', fullName: '=HYPERLINK("http://evil")', phone: uniqueTestPhone(), branchId: branch.id, assignedUserId: agent.id },
   });
   const file = await prisma.receivableFile.create({
-    data: { fileNo: `${TAG}-F`, customerId: customer.id, branchId: branch.id, assignedUserId: agent.id, type: 'PRODUCT', currency: 'TRY', totalAmount: '500.00', status: 'ACTIVE' },
+    data: { fileNo: `${TAG}-F`, customerId: customer.id, branchId: branch.id, assignedUserId: agent.id, type: 'TEDAVI', currency: 'TRY', totalAmount: '500.00', status: 'ACTIVE' },
   });
   const plan = await prisma.installmentPlan.create({
     data: { fileId: file.id, version: 1, planType: 'EQUAL', intervalType: 'MONTHLY', installmentCount: 1, status: 'ACTIVE', activatedAt: new Date() },

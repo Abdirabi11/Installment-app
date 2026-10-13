@@ -1,6 +1,6 @@
 'use client';
 
-import { taskPrioritySchema, taskTypeSchema } from '@alacak-takip/shared';
+import { taskPrioritySchema, taskTypeSchema, type InteractionDraftWarning, type TaskPriorityInput, type TaskTypeInput } from '@alacak-takip/shared';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -8,6 +8,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 
 import { DialogShell } from '../dialog-shell';
+import { AI_HINT, AiWarnings, TASK_WARNINGS, pickWarnings } from './ai-draft';
 import { CustomerPicker, type PickedCustomer } from './customer-picker';
 import { useActiveFiles } from './customer-files';
 import { applyServerError } from './form-errors';
@@ -41,12 +42,20 @@ const QUICK_DUE = [
   { label: '1 hafta', offset: 7 },
 ] as const;
 
-type TaskDialogProps = { customer?: PickedCustomer; onClose: () => void };
+type TaskDialogProps = {
+  customer?: PickedCustomer;
+  onClose: () => void; // cancelled — or saved, when onSaved is not given
+  onSaved?: () => void;
+  // A follow-up proposed by the Görüşme Asistanı; labelled as such.
+  initialFileId?: string;
+  suggestion?: { type: TaskTypeInput; dueDate: string; priority: TaskPriorityInput };
+  aiWarnings?: readonly InteractionDraftWarning[];
+};
 
 // A manual follow-up on one of the customer's files. Owner: the user, or the
 // file's own agent — the server accepts only an active staff member who can
 // see the file (TASK_OWNER_INVALID).
-export function TaskDialog({ customer: fixed, onClose }: TaskDialogProps) {
+export function TaskDialog({ customer: fixed, onClose, onSaved, initialFileId = '', suggestion, aiWarnings }: TaskDialogProps) {
   const queryClient = useQueryClient();
   const me = useAuthStore((s) => s.user);
   const { key, renew } = useIdempotencyKey();
@@ -66,10 +75,19 @@ export function TaskDialog({ customer: fixed, onClose }: TaskDialogProps) {
     formState: { errors },
   } = useForm<Values, unknown, Parsed>({
     resolver: zodResolver(schema),
-    defaultValues: { fileId: '', type: 'OVERDUE_CALL', dueDate: localDateInput(), priority: 'NORMAL', owner: 'me' },
+    defaultValues: {
+      fileId: initialFileId,
+      type: suggestion?.type ?? 'OVERDUE_CALL',
+      dueDate: suggestion?.dueDate || localDateInput(),
+      priority: suggestion?.priority ?? 'NORMAL',
+      owner: 'me',
+    },
   });
   const fileId = watch('fileId');
   const dueDate = watch('dueDate');
+  const type = watch('type');
+  const priority = watch('priority');
+  const aiHint = (proposed: string | undefined, current: string) => (proposed && proposed === current ? { hint: AI_HINT } : {});
   const file = files.data?.items.find((f) => f.id === fileId);
   const fileAgentId = file?.assignedUserId && file.assignedUserId !== me?.id ? file.assignedUserId : null;
 
@@ -89,7 +107,7 @@ export function TaskDialog({ customer: fixed, onClose }: TaskDialogProps) {
     onSuccess: () => {
       renew();
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
-      onClose();
+      (onSaved ?? onClose)();
     },
     onError: (error) => setFormError(applyServerError(error, setError, ['fileId', 'type', 'dueDate', 'priority'])),
   });
@@ -137,7 +155,7 @@ export function TaskDialog({ customer: fixed, onClose }: TaskDialogProps) {
           control={control}
           name="type"
           render={({ field }) => (
-            <Field label="Ne yapılacak?">
+            <Field label="Ne yapılacak?" {...aiHint(suggestion?.type, type)}>
               <div className="flex flex-wrap gap-2">
                 {taskTypeSchema.options.map((t) => {
                   const Icon = TASK_TYPE_ICON[t];
@@ -152,7 +170,7 @@ export function TaskDialog({ customer: fixed, onClose }: TaskDialogProps) {
           )}
         />
 
-        <Field label="Ne zaman?" error={errors.dueDate?.message}>
+        <Field label="Ne zaman?" error={errors.dueDate?.message} {...aiHint(suggestion?.dueDate, dueDate)}>
           <div className="flex flex-wrap items-center gap-2">
             {QUICK_DUE.map((q) => {
               const v = localDateInput(q.offset);
@@ -164,13 +182,14 @@ export function TaskDialog({ customer: fixed, onClose }: TaskDialogProps) {
             })}
             <input type="date" min={localDateInput()} aria-label="Görev tarihi" className={`${inputCls(!!errors.dueDate)} !w-44`} {...register('dueDate')} />
           </div>
+          <AiWarnings warnings={pickWarnings(aiWarnings, TASK_WARNINGS)} />
         </Field>
 
         <Controller
           control={control}
           name="priority"
           render={({ field }) => (
-            <Field label="Öncelik">
+            <Field label="Öncelik" {...aiHint(suggestion?.priority, priority)}>
               <div className="flex flex-wrap gap-2">
                 {taskPrioritySchema.options.map((p) => (
                   <ChoiceChip key={p} selected={field.value === p} tone={PRIORITY_TONE[p]} onClick={() => field.onChange(p)}>

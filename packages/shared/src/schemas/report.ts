@@ -29,6 +29,19 @@ export const dashboardFilterSchema = z.object({
 });
 export type DashboardFilterInput = z.infer<typeof dashboardFilterSchema>;
 
+// Banko Ekranı — the front-desk lists on a branch user's dashboard. Scope
+// comes from the token only (§13.1): an agent sees their own portfolio, a
+// branch manager their branch. TODAY / WEEK: the next 7 days (expected) or
+// the last 7 days (collected), today included. The overdue list has no
+// window: everything still unpaid past its due date.
+export const frontDeskWindowSchema = z.enum(['TODAY', 'WEEK']);
+export type FrontDeskWindowInput = z.infer<typeof frontDeskWindowSchema>;
+
+export const frontDeskListQuerySchema = paginationSchema.extend({
+  window: frontDeskWindowSchema.default('WEEK'),
+});
+export type FrontDeskListQueryInput = z.infer<typeof frontDeskListQuerySchema>;
+
 export const collectionReportGroupBySchema = z.enum(['DAY', 'WEEK', 'MONTH']);
 export type CollectionReportGroupByInput = z.infer<typeof collectionReportGroupBySchema>;
 
@@ -66,12 +79,24 @@ export const staffPerformanceQuerySchema = reportDateRangeSchema.extend({
 });
 export type StaffPerformanceQueryInput = z.infer<typeof staffPerformanceQuerySchema>;
 
+// Vadeye Göre Aylık Özet — per installment due month: what fell due, what
+// has been paid of those installments, and the difference. The range is
+// widened to whole months server-side (wholeMonthRange in the domain), and
+// capped so one request can't ask for decades.
+export const MONTHLY_SUMMARY_MAX_MONTHS = 36;
+export const monthlySummaryQuerySchema = reportDateRangeSchema.extend({
+  branchId: z.string().uuid().optional(),
+  staffId: z.string().uuid().optional(),
+});
+export type MonthlySummaryQueryInput = z.infer<typeof monthlySummaryQuerySchema>;
+
 export const reportTypeSchema = z.enum([
   'FINANCIAL_SUMMARY',
   'COLLECTION_REPORT',
   'AGING_REPORT',
   'CASH_FLOW',
   'STAFF_PERFORMANCE',
+  'MONTHLY_SUMMARY',
 ]);
 export type ReportTypeInput = z.infer<typeof reportTypeSchema>;
 

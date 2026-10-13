@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { uniqueTestPhone } from './support/identity.js';
+
 // The DEBT backfill migration (20260928170000_backfill_debt_ledger), run
 // against files shaped like pre-fix data: live files with ledger activity
 // but no DEBT line. Executes the migration's own SQL file — the same bytes
@@ -30,7 +32,7 @@ const file = async (status: 'DRAFT' | 'ACTIVE' | 'COMPLETED' | 'WRITTEN_OFF' | '
       fileNo: `${TAG}-${status}-${fileIds.length}`,
       customerId: customer.id,
       branchId: branch.id,
-      type: 'PRODUCT',
+      type: 'TEDAVI',
       currency: 'TRY',
       totalAmount: total,
       status,
@@ -61,7 +63,7 @@ beforeAll(async () => {
   ({ prisma } = await import('../src/db.js'));
   branch = await prisma.branch.create({ data: { code: `${TAG}-B`, name: `${TAG} Branch` } });
   customer = await prisma.customer.create({
-    data: { customerNo: `${TAG}-C`, type: 'INDIVIDUAL', fullName: `${TAG} Customer`, phone: '5550009999', branchId: branch.id },
+    data: { customerNo: `${TAG}-C`, type: 'INDIVIDUAL', fullName: `${TAG} Customer`, phone: uniqueTestPhone(), branchId: branch.id },
   });
 });
 

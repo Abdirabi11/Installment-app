@@ -186,3 +186,16 @@ export const reportRateLimiter: RateLimitHandler = rateLimit({
   keyGenerator: userOrIpKey,
   store: storeFor('report'),
 });
+
+// AI-assisted drafts cost money per call and are a human typing speed
+// feature: 30 per 10 minutes per user is far above one agent's call rate
+// and caps what a stuck "AI Fill" button or a script can spend.
+export const AI_DRAFTS_PER_10_MIN = 30;
+export const aiDraftRateLimiter: RateLimitHandler = rateLimit({
+  windowMs: 10 * MINUTE_MS,
+  limit: AI_DRAFTS_PER_10_MIN,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: userOrIpKey,
+  store: storeFor('ai-draft'),
+});

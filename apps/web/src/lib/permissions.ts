@@ -21,3 +21,8 @@ const CANCEL_DRAFT_FILE_ROLES: readonly Role[] = ['COLLECTION_AGENT', 'BRANCH_MA
 const CLOSE_ACTIVE_FILE_ROLES: readonly Role[] = ['BRANCH_MANAGER', 'GENERAL_MANAGER'];
 export const canSeeCancelFile = (role: Role | undefined, status: string): boolean =>
   !!role && (status === 'DRAFT' ? CANCEL_DRAFT_FILE_ROLES.includes(role) : status === 'ACTIVE' && CLOSE_ACTIVE_FILE_ROLES.includes(role));
+
+// §13.1 shared customer profile: granting / revoking another branch's
+// access to a customer (MANAGE_CUSTOMER_BRANCH_ACCESS).
+const CUSTOMER_BRANCH_ACCESS_ROLES: readonly Role[] = ['ACCOUNTING', 'GENERAL_MANAGER'];
+export const canManageCustomerBranchAccess = (role: Role | undefined): boolean => !!role && CUSTOMER_BRANCH_ACCESS_ROLES.includes(role);

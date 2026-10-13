@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import type { ReceivableTypeInput } from './file.js';
+
 // GET /dashboard/executive — the owner / general-manager summary. Optional
 // window for the period figures (collected, due-in-period); defaults to
 // month-to-date server-side, like the dashboard.
@@ -64,6 +66,29 @@ export type ExecutiveSummary = {
   monthlyCollections: ExecutiveMonth[];
   // Most cash collected first (rankPersonnel in @alacak-takip/domain).
   personnelPerformance: ExecutivePersonnel[];
+  // The month outlook bar chart. Always the calendar month of asOf and the
+  // one after it — the dateFrom/dateTo filter does not move it.
+  monthOutlook: ExecutiveMonthOutlook;
+  // The active portfolio split by Alacak Türü, one entry per type (Tedavi
+  // first), over the same scope and snapshot as `total`: the slices add up
+  // to total.activeFileCount, total.totalDebt and notYetDue + overdue.
+  receivableTypeSplit: ExecutiveTypeSlice[];
+};
+
+export type ExecutiveTypeSlice = {
+  type: ReceivableTypeInput;
+  activeFileCount: number; // ACTIVE files of this type
+  totalDebt: string; // Σ their totalAmount (kuruş)
+  outstanding: string; // open balance of their ACTIVE plans (kuruş)
+  outstandingShareBps: number | null; // outstanding / Σ outstanding; null when nothing is open
+};
+
+export type ExecutiveMonthOutlook = {
+  month: string; // YYYY-MM, asOf's month
+  nextMonth: string; // YYYY-MM
+  collectedThisMonth: string; // Bu Ay Tahsil Edilen: cash in from the 1st to asOf (non-cancelled, by paidAt)
+  missedThisMonth: string; // Bu Ay Geciken: still unpaid, effective due date this month before asOf (§8.1)
+  expectedNextMonth: string; // Gelecek Ay Beklenen: still unpaid, effective due date next month (§8.1)
 };
 
 export type ExecutivePersonnel = {

@@ -10,6 +10,7 @@ import {
   getCashFlowProjection,
   getCollectionReport,
   getFinancialSummary,
+  getMonthlySummary,
   getStaffPerformance,
 } from '../repositories/sql/reports.repository.js';
 import type { AuthContext } from '../security/authContext.js';
@@ -17,6 +18,7 @@ import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.j
 import { resolveBranchStaffScope } from '../security/scope.js';
 import { emitToUser } from '../realtime/emitter.js';
 import { istanbulDbDate } from '../services/localDate.util.js';
+import { monthlySummaryRange } from '../services/report.service.js';
 import { buildCsv, buildExcelWorkbook, buildPdfReport, type ReportDocument, type ReportRow } from './renderers.js';
 
 // Reports that read a historical window need one; aging/cash-flow are
@@ -26,6 +28,7 @@ const REPORTS_REQUIRING_DATE_RANGE: ReadonlySet<ExportJobData['reportType']> = n
   'FINANCIAL_SUMMARY',
   'COLLECTION_REPORT',
   'STAFF_PERFORMANCE',
+  'MONTHLY_SUMMARY',
 ]);
 
 const EXTENSION_FOR_FORMAT: Record<ExportJobData['format'], string> = { CSV: 'csv', EXCEL: 'xlsx', PDF: 'pdf' };
@@ -43,6 +46,11 @@ export type RequestExportResult = { jobId: string };
 export const requestExport = async (auth: AuthContext, input: RequestExportInput): Promise<RequestExportResult> => {
   if (REPORTS_REQUIRING_DATE_RANGE.has(input.reportType) && (!input.dateFrom || !input.dateTo)) {
     throw new DomainError('DATE_RANGE_REQUIRED', `${input.reportType} requires both dateFrom and dateTo`);
+  }
+
+  // Refuse an unusable month range now, not in the worker after the 202.
+  if (input.reportType === 'MONTHLY_SUMMARY' && input.dateFrom && input.dateTo) {
+    monthlySummaryRange(input.dateFrom, input.dateTo);
   }
 
   const scope = resolveBranchStaffScope(auth, input);
@@ -109,6 +117,13 @@ const fetchReportRows = async (data: ExportJobData): Promise<ReportRow[]> => {
       return getCashFlowProjection(istanbulDbDate(new Date()), filters.branchId);
     case 'STAFF_PERFORMANCE':
       return getStaffPerformance(new Date(filters.dateFrom as string), new Date(filters.dateTo as string), filters.branchId);
+    case 'MONTHLY_SUMMARY': {
+      const { start, end } = monthlySummaryRange(new Date(filters.dateFrom as string), new Date(filters.dateTo as string));
+      return getMonthlySummary(start, end, {
+        ...(filters.branchId !== undefined ? { branchId: filters.branchId } : {}),
+        ...(filters.staffId !== undefined ? { staffId: filters.staffId } : {}),
+      });
+    }
   }
 };
 

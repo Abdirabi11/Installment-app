@@ -91,6 +91,7 @@ export default function CollectionsPage() {
             <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="px-4 py-3">Makbuz No</th>
+                <th className="px-4 py-3">Hasta Adı</th>
                 <th className="px-4 py-3">Tarih</th>
                 <th className="px-4 py-3">Tutar</th>
                 <th className="px-4 py-3">Yöntem</th>
@@ -101,7 +102,7 @@ export default function CollectionsPage() {
             <tbody className="divide-y divide-slate-100">
               {query.data.items.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                  <td colSpan={7} className="px-4 py-6 text-center text-slate-500">
                     Kayıt bulunamadı.
                   </td>
                 </tr>
@@ -109,6 +110,11 @@ export default function CollectionsPage() {
                 query.data.items.map((collection) => (
                   <tr key={collection.id} className="hover:bg-slate-50">
                     <td className="px-4 py-3 font-medium text-slate-900">{collection.receiptNo}</td>
+                    <td className="px-4 py-3 font-medium text-slate-800">
+                      <Link href={`/customers/${collection.customerId}`} className="underline-offset-2 hover:underline">
+                        {collection.customerName}
+                      </Link>
+                    </td>
                     <td className="px-4 py-3 text-slate-500">{new Date(collection.paidAt).toLocaleDateString('tr-TR')}</td>
                     <td className="px-4 py-3 text-slate-700">{formatMinorUnits(collection.amount, collection.currency)}</td>
                     <td className="px-4 py-3 text-slate-500">
@@ -123,8 +129,8 @@ export default function CollectionsPage() {
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      <Link href={`/files/${collection.fileId}`} className="text-slate-600 underline-offset-2 hover:underline">
-                        Dosyayı Aç
+                      <Link href={`/files/${collection.fileId}`} className="font-mono text-slate-600 underline-offset-2 hover:underline">
+                        {collection.fileNo}
                       </Link>
                     </td>
                   </tr>

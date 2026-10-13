@@ -76,7 +76,7 @@ export default function NewReceivableFilePage() {
           <StepFileDetails
             defaultValues={
               fileValues ?? {
-                type: 'TREATMENT',
+                type: 'TEDAVI',
                 description: '',
                 currency: 'TRY',
                 totalAmount: '',

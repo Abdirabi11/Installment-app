@@ -47,6 +47,11 @@ x-api-env: &api-env
   # escape hatch WEBHOOK_ALLOW_LOCAL_TARGETS is deliberately not passed
   # through here (and is refused when NODE_ENV=production).
   WEBHOOK_TIMEOUT_MS: ${WEBHOOK_TIMEOUT_MS:-10000}
+  # Görüşme Asistanı — KVKK gate (open question Q9): keep false until the
+  # client has a DPA with the model provider and a written answer.
+  AI_ASSIST_ENABLED: ${AI_ASSIST_ENABLED:-false}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  AI_ASSIST_MODEL: ${AI_ASSIST_MODEL:-claude-opus-5-5}
 
 x-api-depends-on: &api-depends-on
   postgres:

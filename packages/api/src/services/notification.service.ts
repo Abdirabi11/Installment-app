@@ -102,7 +102,8 @@ const loadContext = async (job: NotificationJob, today: LocalDate): Promise<Cont
         vars: {
           amountMinor: decimalToMinorUnits(i.amount) - decimalToMinorUnits(i.paidAmount),
           currency: i.plan.file.currency,
-          date: toLocalDate(i.dueDate),
+          // §8.1: a carried remainder is owed on the date it moved to.
+          date: toLocalDate(i.carriedDueDate ?? i.dueDate),
           fileNo: i.plan.file.fileNo,
         },
       };

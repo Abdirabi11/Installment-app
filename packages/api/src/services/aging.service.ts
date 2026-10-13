@@ -67,6 +67,7 @@ export const dailyStatusSweep = async (
         amount: true,
         paidAmount: true,
         dueDate: true,
+        carriedDueDate: true,
         status: true,
         plan: { select: { fileId: true } },
       },
@@ -85,7 +86,10 @@ export const dailyStatusSweep = async (
       const newStatus = deriveInstallmentStatus({
         amount: decimalToMinorUnits(installment.amount),
         paidAmount: decimalToMinorUnits(installment.paidAmount),
-        dueDate: toLocalDate(installment.dueDate),
+        // §8.1: a carried remainder is overdue from the date it moved to.
+        // carriedDueDate only changes when money moves (posting,
+        // cancellation — both recompute it), never from the date alone.
+        dueDate: toLocalDate(installment.carriedDueDate ?? installment.dueDate),
         firstAllocationDate: null,
         today,
         cancelled: false,
@@ -184,6 +188,7 @@ export const agingTaskGenerator = async (
       select: {
         id: true,
         dueDate: true,
+        carriedDueDate: true,
         plan: { select: { file: { select: { id: true, customerId: true, assignedUserId: true } } } },
       },
       orderBy: { id: 'asc' },
@@ -195,7 +200,8 @@ export const agingTaskGenerator = async (
 
     const tasks: Prisma.CollectionTaskCreateManyInput[] = [];
     for (const installment of chunk) {
-      const days = overdueDays(toLocalDate(installment.dueDate), today);
+      // §8.1: days late counted from the date the remainder is owed on.
+      const days = overdueDays(toLocalDate(installment.carriedDueDate ?? installment.dueDate), today);
       const bucket = bucketFor(days, buckets);
       // OVERDUE/PARTIAL_OVERDUE rows are by definition overdue, so this
       // shouldn't happen — kept as a defensive guard against a `today` that

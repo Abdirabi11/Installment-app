@@ -8,6 +8,8 @@ import type { PrismaClient, Role as RoleType } from '@prisma/client';
 import type { Express } from 'express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { uniqueTestPhone, uniqueTestTckn } from './support/identity.js';
+
 // INV-13 — "every write endpoint is idempotent under retry" — through the
 // real app against live Postgres and Redis. The scenario that matters: a
 // double-click on a bad connection sends the same request twice, at once.
@@ -110,7 +112,7 @@ beforeAll(async () => {
   otherAgent = await makeActor(Role.COLLECTION_AGENT, 'other', true);
   admin = await makeActor(Role.SYSTEM_ADMIN, 'admin', false);
   customer = await prisma.customer.create({
-    data: { customerNo: `${TAG}-C0`, type: 'INDIVIDUAL', fullName: `${TAG} Customer`, phone: '5551112233', branchId: branch.id, assignedUserId: agent.id },
+    data: { customerNo: `${TAG}-C0`, type: 'INDIVIDUAL', fullName: `${TAG} Customer`, phone: uniqueTestPhone(), branchId: branch.id, assignedUserId: agent.id },
   });
   file = await prisma.receivableFile.create({
     data: {
@@ -118,7 +120,7 @@ beforeAll(async () => {
       customerId: customer.id,
       branchId: branch.id,
       assignedUserId: agent.id,
-      type: 'PRODUCT',
+      type: 'TEDAVI',
       currency: 'TRY',
       totalAmount: '1000.00',
       status: 'ACTIVE',
@@ -163,6 +165,7 @@ const EXEMPT: Record<string, string> = {
   'POST /auth/totp/enroll/verify': 'compare-and-swap on the pending secret; response holds recovery codes',
   'POST /auth/password': 'request hash would cover two passwords; a resend fails CURRENT_PASSWORD_INCORRECT harmlessly',
   'POST /customers/search': 'a read: POST only so identity numbers stay out of URLs (KVKK); writes nothing',
+  'POST /interactions/draft': 'writes nothing: an AI proposal for a form; saving goes through the idempotent create routes',
 };
 
 type RouteInfo = { method: string; path: string; idempotent: boolean };
@@ -201,8 +204,8 @@ describe('every write route enforces Idempotency-Key', () => {
 const createRequests = () => {
   const suffix = randomUUID().slice(0, 8);
   return {
-    customer: { path: '/customers', body: { customerNo: `${TAG}-C-${suffix}`, type: 'INDIVIDUAL', fullName: 'Double Click', phone: '5550001122', branchId: branch.id } },
-    file: { path: '/files', body: { customerId: customer.id, branchId: branch.id, type: 'PRODUCT', currency: 'TRY', totalAmount: '250000' } },
+    customer: { path: '/customers', body: { customerNo: `${TAG}-C-${suffix}`, type: 'INDIVIDUAL', fullName: 'Double Click', phone: uniqueTestPhone(), nationalId: uniqueTestTckn(), address: 'Test Mah. No:1, İstanbul', branchId: branch.id } },
+    file: { path: '/files', body: { customerId: customer.id, branchId: branch.id, type: 'TEDAVI', currency: 'TRY', totalAmount: '250000' } },
     task: { path: '/tasks', body: { customerId: customer.id, fileId: file.id, type: 'OVERDUE_CALL', dueDate: today, ownerId: agent.id } },
     promise: {
       path: '/promises',

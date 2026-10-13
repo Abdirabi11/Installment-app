@@ -1,23 +1,15 @@
 'use client';
 
-import type { FileStatusInput, ReceivableTypeInput } from '@alacak-takip/shared';
+import type { FileStatusInput } from '@alacak-takip/shared';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useState } from 'react';
 
 import { Pagination } from '../../_components/pagination';
+import { ReceivableTypeBadge } from '../../_components/receivable-type-badge';
 import { searchFiles } from '@/lib/file-api';
 import { getApiErrorMessage } from '@/lib/errors';
 import { formatMinorUnits } from '@/lib/money-format';
-
-const TYPE_LABELS: Record<ReceivableTypeInput, string> = {
-  TREATMENT: 'Tedavi',
-  PRODUCT: 'Ürün',
-  SERVICE: 'Hizmet',
-  CURRENT_ACCOUNT: 'Cari Hesap',
-  CONTRACT: 'Sözleşme',
-  OTHER: 'Diğer',
-};
 
 const STATUS_LABELS: Record<FileStatusInput, string> = {
   DRAFT: 'Taslak',
@@ -82,7 +74,9 @@ export function FilesTab({ customerId }: { customerId: string }) {
                         {file.fileNo}
                       </Link>
                     </td>
-                    <td className="px-4 py-3 text-slate-700">{TYPE_LABELS[file.type]}</td>
+                    <td className="px-4 py-3">
+                      <ReceivableTypeBadge type={file.type} />
+                    </td>
                     <td className="px-4 py-3 text-slate-700">{formatMinorUnits(file.totalAmount, file.currency)}</td>
                     <td className="px-4 py-3 text-slate-700">{formatMinorUnits(file.downPayment, file.currency)}</td>
                     <td className="px-4 py-3 text-slate-500">{STATUS_LABELS[file.status]}</td>

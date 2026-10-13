@@ -1,7 +1,17 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
-import { rankBranches, rankPersonnel, ratioBps, splitPortfolio, trailingMonths, yearMonthKey, type BranchPerformance } from '../src/executive/executive.js';
+import {
+  monthOutlookWindow,
+  rankBranches,
+  rankPersonnel,
+  ratioBps,
+  splitByReceivableType,
+  splitPortfolio,
+  trailingMonths,
+  yearMonthKey,
+  type BranchPerformance,
+} from '../src/executive/executive.js';
 
 describe('ratioBps', () => {
   it('floors to whole basis points', () => {
@@ -189,5 +199,105 @@ describe('rankPersonnel', () => {
 
   it('refuses more overdue files than active ones', () => {
     expect(() => rankPersonnel([p('a', 'A', 0n, 1, 2)])).toThrow(RangeError);
+  });
+});
+
+describe('monthOutlookWindow', () => {
+  it('this month from the 1st to today, and the whole of next month', () => {
+    expect(monthOutlookWindow({ year: 2026, month: 10, day: 12 })).toEqual({
+      monthStart: { year: 2026, month: 10, day: 1 },
+      today: { year: 2026, month: 10, day: 12 },
+      nextMonthStart: { year: 2026, month: 11, day: 1 },
+      nextMonthEnd: { year: 2026, month: 11, day: 30 },
+    });
+  });
+
+  it('December rolls into January of the next year', () => {
+    const w = monthOutlookWindow({ year: 2026, month: 12, day: 31 });
+    expect(w.nextMonthStart).toEqual({ year: 2027, month: 1, day: 1 });
+    expect(w.nextMonthEnd).toEqual({ year: 2027, month: 1, day: 31 });
+  });
+
+  it('next month ends on its real last day, leap Februaries included', () => {
+    expect(monthOutlookWindow({ year: 2028, month: 1, day: 31 }).nextMonthEnd).toEqual({ year: 2028, month: 2, day: 29 });
+    expect(monthOutlookWindow({ year: 2027, month: 1, day: 31 }).nextMonthEnd).toEqual({ year: 2027, month: 2, day: 28 });
+  });
+
+  it('on the 1st, this month is just today', () => {
+    const w = monthOutlookWindow({ year: 2026, month: 3, day: 1 });
+    expect(w.monthStart).toEqual(w.today);
+  });
+
+  it('property: next month always starts the day after this month ends, and the windows never overlap', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 2000, max: 2100 }), fc.integer({ min: 1, max: 12 }), fc.integer({ min: 1, max: 28 }), (year, month, day) => {
+        const w = monthOutlookWindow({ year, month, day });
+        const lastOfThis = Date.UTC(year, month, 0);
+        expect(Date.UTC(w.nextMonthStart.year, w.nextMonthStart.month - 1, 1) - lastOfThis).toBe(86_400_000);
+        expect(Date.UTC(w.nextMonthEnd.year, w.nextMonthEnd.month, 0)).toBe(Date.UTC(w.nextMonthEnd.year, w.nextMonthEnd.month - 1, w.nextMonthEnd.day));
+      }),
+    );
+  });
+});
+
+describe('splitByReceivableType', () => {
+  const totals = { activeFileCount: 5, totalDebt: 1_000_000n, outstanding: 600_000n };
+
+  it('keeps each slice and adds its share of the open balance', () => {
+    const out = splitByReceivableType(
+      [
+        { type: 'TEDAVI', activeFileCount: 3, totalDebt: 400_000n, outstanding: 150_000n },
+        { type: 'ORTODONTI', activeFileCount: 2, totalDebt: 600_000n, outstanding: 450_000n },
+      ],
+      totals,
+    );
+    expect(out.map((s) => [s.type, s.outstandingShareBps])).toEqual([
+      ['TEDAVI', 2500],
+      ['ORTODONTI', 7500],
+    ]);
+    expect(out[1]).toMatchObject({ activeFileCount: 2, totalDebt: 600_000n, outstanding: 450_000n });
+  });
+
+  it('nothing open: shares are null, not a fake 0% / 100%', () => {
+    const out = splitByReceivableType(
+      [
+        { type: 'TEDAVI', activeFileCount: 0, totalDebt: 0n, outstanding: 0n },
+        { type: 'ORTODONTI', activeFileCount: 0, totalDebt: 0n, outstanding: 0n },
+      ],
+      { activeFileCount: 0, totalDebt: 0n, outstanding: 0n },
+    );
+    expect(out.map((s) => s.outstandingShareBps)).toEqual([null, null]);
+  });
+
+  it('slices that do not add up to the portfolio throw (a type the query missed)', () => {
+    const slices = [
+      { type: 'TEDAVI', activeFileCount: 3, totalDebt: 400_000n, outstanding: 150_000n },
+      { type: 'ORTODONTI', activeFileCount: 1, totalDebt: 500_000n, outstanding: 400_000n },
+    ];
+    expect(() => splitByReceivableType(slices, totals)).toThrow(RangeError);
+    expect(() => splitByReceivableType([{ type: 'TEDAVI', activeFileCount: 5, totalDebt: 1_000_000n, outstanding: 600_001n }], totals)).toThrow(/do not add up/);
+  });
+
+  it('a negative figure throws', () => {
+    expect(() =>
+      splitByReceivableType([{ type: 'TEDAVI', activeFileCount: 5, totalDebt: 1_000_000n, outstanding: -1n }], totals),
+    ).toThrow(/negative/);
+  });
+
+  it('property: shares never exceed 100% in total, and slices always add up', () => {
+    fc.assert(
+      fc.property(fc.bigInt({ min: 0n, max: 10n ** 12n }), fc.bigInt({ min: 0n, max: 10n ** 12n }), (a, b) => {
+        const out = splitByReceivableType(
+          [
+            { type: 'TEDAVI', activeFileCount: 1, totalDebt: a, outstanding: a },
+            { type: 'ORTODONTI', activeFileCount: 1, totalDebt: b, outstanding: b },
+          ],
+          { activeFileCount: 2, totalDebt: a + b, outstanding: a + b },
+        );
+        const sum = out.reduce((acc, s) => acc + (s.outstandingShareBps ?? 0), 0);
+        expect(sum).toBeLessThanOrEqual(10_000);
+        if (a + b > 0n) expect(sum).toBeGreaterThanOrEqual(9_999);
+      }),
+    );
   });
 });

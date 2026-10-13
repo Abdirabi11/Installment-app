@@ -28,13 +28,26 @@ import { useAuthStore } from '@/store/auth.store';
 // reports.repository.ts's own query comments: aging/cash-flow are
 // point-in-time snapshots and never take a date range; the other three do
 // (export.service.ts's requestExport rejects them without one).
-const REPORTS_NEEDING_DATE_RANGE: ReadonlySet<ReportTypeInput> = new Set(['FINANCIAL_SUMMARY', 'COLLECTION_REPORT', 'STAFF_PERFORMANCE']);
+const REPORTS_NEEDING_DATE_RANGE: ReadonlySet<ReportTypeInput> = new Set(['FINANCIAL_SUMMARY', 'COLLECTION_REPORT', 'STAFF_PERFORMANCE', 'MONTHLY_SUMMARY']);
+// Reports that can be narrowed to one person (an agent is always narrowed
+// to themselves server-side).
+const REPORTS_WITH_STAFF_FILTER: ReadonlySet<ReportTypeInput> = new Set(['COLLECTION_REPORT', 'MONTHLY_SUMMARY']);
 const EXPORT_FORMAT_LABELS: Record<ExportFormatInput, string> = { CSV: 'CSV', EXCEL: 'Excel', PDF: 'PDF' };
 
 // İstanbul calendar days, not UTC: between 00:00 and 03:00 the UTC day (and
 // on the 1st, the UTC month) is still the previous one.
 const todayInputValue = (): string => istanbulIsoDay(new Date());
 const startOfMonthInputValue = (): string => `${todayInputValue().slice(0, 8)}01`;
+
+// Aylık Özet picks months ("YYYY-MM"): by default the last six, this one
+// included. The server widens any range to whole months, so the first day
+// of each picked month is all it needs.
+const thisMonthInputValue = (): string => todayInputValue().slice(0, 7);
+const monthsBackInputValue = (n: number): string => {
+  const [y = 0, m = 1] = thisMonthInputValue().split('-').map(Number);
+  const index = y * 12 + (m - 1) - n;
+  return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`;
+};
 
 export default function ReportsPage() {
   const role = useAuthStore((s) => s.user?.role);
@@ -44,6 +57,8 @@ export default function ReportsPage() {
   const [reportType, setReportType] = useState<ReportTypeInput>('FINANCIAL_SUMMARY');
   const [dateFrom, setDateFrom] = useState(startOfMonthInputValue());
   const [dateTo, setDateTo] = useState(todayInputValue());
+  const [monthFrom, setMonthFrom] = useState(monthsBackInputValue(5));
+  const [monthTo, setMonthTo] = useState(thisMonthInputValue());
   const [branchId, setBranchId] = useState('');
   const [staffId, setStaffId] = useState('');
   const [method, setMethod] = useState<PaymentMethodInput | ''>('');
@@ -51,18 +66,27 @@ export default function ReportsPage() {
   const [agingCell, setAgingCell] = useState<AgingCell | null>(null);
 
   const needsDateRange = REPORTS_NEEDING_DATE_RANGE.has(reportType);
+  const isMonthly = reportType === 'MONTHLY_SUMMARY';
+  const hasStaffFilter = REPORTS_WITH_STAFF_FILTER.has(reportType);
 
+  const range = isMonthly
+    ? monthFrom && monthTo
+      ? { dateFrom: `${monthFrom}-01`, dateTo: `${monthTo}-01` }
+      : null
+    : dateFrom && dateTo
+      ? { dateFrom, dateTo }
+      : null;
   const filters: ReportFilters = {
-    ...(needsDateRange ? { dateFrom, dateTo } : {}),
+    ...(needsDateRange && range ? range : {}),
     ...(branchId ? { branchId } : {}),
-    ...(reportType === 'COLLECTION_REPORT' && staffId ? { staffId } : {}),
+    ...(hasStaffFilter && staffId ? { staffId } : {}),
     ...(reportType === 'COLLECTION_REPORT' && method ? { method } : {}),
   };
 
   const reportQuery = useQuery({
     queryKey: ['report', reportType, filters],
     queryFn: () => getReport(reportType, filters),
-    enabled: !needsDateRange || (!!dateFrom && !!dateTo),
+    enabled: !needsDateRange || range !== null,
   });
 
   // Aging rows with a bucket (not the branch subtotals) open their
@@ -140,7 +164,32 @@ export default function ReportsPage() {
           </select>
         </label>
 
-        {needsDateRange && (
+        {isMonthly && (
+          <>
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="text-slate-600">Başlangıç Ayı</span>
+              <input
+                type="month"
+                value={monthFrom}
+                max={monthTo || undefined}
+                onChange={(e) => setMonthFrom(e.target.value)}
+                className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="text-slate-600">Bitiş Ayı</span>
+              <input
+                type="month"
+                value={monthTo}
+                min={monthFrom || undefined}
+                onChange={(e) => setMonthTo(e.target.value)}
+                className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+              />
+            </label>
+          </>
+        )}
+
+        {needsDateRange && !isMonthly && (
           <>
             <label className="flex flex-col gap-1 text-sm">
               <span className="text-slate-600">Başlangıç Tarihi</span>
@@ -177,7 +226,7 @@ export default function ReportsPage() {
           </label>
         )}
 
-        {reportType === 'COLLECTION_REPORT' && canFilterByStaff && (
+        {hasStaffFilter && canFilterByStaff && (
           <label className="flex flex-col gap-1 text-sm">
             <span className="text-slate-600">Personel</span>
             <StaffSelect value={staffId} onChange={setStaffId} branchId={branchId || undefined} />
@@ -240,6 +289,16 @@ export default function ReportsPage() {
       {reportQuery.isError && (
         <p role="alert" className="text-sm text-red-600">
           {getApiErrorMessage(reportQuery.error, 'Rapor yüklenemedi.')}
+        </p>
+      )}
+      {isMonthly && reportQuery.isSuccess && reportQuery.data.length > 0 && (
+        <p className="text-xs leading-relaxed text-slate-500">
+          <strong className="font-medium text-slate-700">Toplam Borçlandırma:</strong> o ay satışı yapılan (aktifleştirilen) dosyaların toplam tutarı.{' '}
+          <strong className="font-medium text-slate-700">Alınması Gereken:</strong> vadesi o ayda olan taksitler.{' '}
+          <strong className="font-medium text-slate-700">Alınan:</strong> aynı taksitlere bugüne kadar yapılan ödemeler (ödeme hangi ay yapılmış olursa olsun).{' '}
+          <strong className="font-medium text-slate-700">Alınamayan:</strong> aradaki fark; içinde bulunulan ve gelecek aylarda vadesi henüz gelmemiş
+          taksitleri de içerir. <strong className="font-medium text-slate-700">Aktif Dosya:</strong> o ay vadesi gelen taksiti olan dosya sayısı (toplam
+          satırında her dosya bir kez sayılır).
         </p>
       )}
       {reportQuery.isSuccess && (

@@ -19,6 +19,7 @@ const EVENT_TYPE_LABELS: Record<SecurityEventTypeInput, string> = {
   SESSION_REVOKED: 'Oturum İptali',
   MFA_ENROLLMENT_FAILED: 'Başarısız 2FA Kaydı',
   RECOVERY_CODE_USED: 'Kurtarma Kodu Kullanıldı',
+  DUPLICATE_CUSTOMER_BLOCKED: 'Mükerrer Müşteri Engellendi',
 };
 
 const EVENT_TYPE_STYLES: Record<SecurityEventTypeInput, string> = {
@@ -28,6 +29,7 @@ const EVENT_TYPE_STYLES: Record<SecurityEventTypeInput, string> = {
   SESSION_REVOKED: 'bg-slate-100 text-slate-700',
   MFA_ENROLLMENT_FAILED: 'bg-orange-100 text-orange-800',
   RECOVERY_CODE_USED: 'bg-purple-100 text-purple-800',
+  DUPLICATE_CUSTOMER_BLOCKED: 'bg-sky-100 text-sky-800',
 };
 
 export default function AuditLogsPage() {

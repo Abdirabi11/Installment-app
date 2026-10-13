@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { setupHarness, type Harness } from './support/moneyHarness.js';
+import { uniqueTestPhone, uniqueTestTckn } from './support/identity.js';
 
 // Customers and files may only be assigned to an active collection agent or
 // branch manager of their own branch (assignee.util.ts). Before, any user id
@@ -44,7 +45,7 @@ const newFile = (actor: Harness['agent'], assignedUserId?: string) =>
     customerId: h.customer.id,
     branchId: h.branch.id,
     ...(assignedUserId ? { assignedUserId } : {}),
-    type: 'TREATMENT',
+    type: 'TEDAVI',
     currency: 'TRY',
     totalAmount: '100000',
   });
@@ -81,7 +82,9 @@ describe('customer assignment', () => {
       customerNo: `${h.tag}-${suffix}`,
       type: 'INDIVIDUAL',
       fullName: `${h.tag} ${suffix}`,
-      phone: '5550001122',
+      phone: uniqueTestPhone(),
+      nationalId: uniqueTestTckn(),
+      address: 'Test Mah. No:1, İstanbul',
       branchId: h.branch.id,
       assignedUserId,
     });
@@ -99,7 +102,7 @@ describe('customer assignment', () => {
     const ok = await newCustomer(colleague, 'C-LEGACY');
     const id = ok.body['id'] as string;
     await h.prisma.customer.update({ where: { id }, data: { assignedUserId: foreignAgent } }); // legacy data
-    const res = await h.call(h.manager, 'PATCH', `/customers/${id}`, { phone: '5550003344' });
+    const res = await h.call(h.manager, 'PATCH', `/customers/${id}`, { phone: uniqueTestPhone() });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
   });
 });

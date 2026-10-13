@@ -1,6 +1,6 @@
 'use client';
 
-import type { FileStatusInput, ReceivableTypeInput } from '@alacak-takip/shared';
+import type { FileStatusInput } from '@alacak-takip/shared';
 import { fileStatusSchema } from '@alacak-takip/shared';
 import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
@@ -11,20 +11,12 @@ import { useState, type FormEvent } from 'react';
 import { DrilldownChips } from '../_components/filters/drilldown-chips';
 import { DateRangeError, ListFilterFields } from '../_components/filters/list-filter-fields';
 import { Pagination } from '../_components/pagination';
+import { ReceivableTypeBadge } from '../_components/receivable-type-badge';
 import { searchFiles } from '@/lib/file-api';
 import { getApiErrorMessage } from '@/lib/errors';
 import { useDrilldown } from '@/lib/drilldown';
 import { useListFilters } from '@/lib/list-filters';
 import { formatMinorUnits } from '@/lib/money-format';
-
-const TYPE_LABELS: Record<ReceivableTypeInput, string> = {
-  TREATMENT: 'Tedavi',
-  PRODUCT: 'Ürün',
-  SERVICE: 'Hizmet',
-  CURRENT_ACCOUNT: 'Cari Hesap',
-  CONTRACT: 'Sözleşme',
-  OTHER: 'Diğer',
-};
 
 const STATUS_LABELS: Record<FileStatusInput, string> = {
   DRAFT: 'Taslak',
@@ -68,13 +60,13 @@ export default function FilesPage() {
 
       <form onSubmit={handleSearch} className="flex flex-wrap items-end gap-4 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
         <label className="flex flex-col gap-1 text-sm">
-          <span className="text-slate-600">Dosya No</span>
+          <span className="text-slate-600">Dosya No / Hasta Adı</span>
           <input
             type="text"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Ara…"
-            className="w-48 rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+            className="w-56 rounded-md border border-slate-300 px-2 py-1.5 text-sm"
           />
         </label>
         <label className="flex flex-col gap-1 text-sm">
@@ -117,6 +109,7 @@ export default function FilesPage() {
             <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="px-4 py-3">Dosya No</th>
+                <th className="px-4 py-3">Hasta Adı</th>
                 <th className="px-4 py-3">Tür</th>
                 <th className="px-4 py-3">Toplam Tutar</th>
                 <th className="px-4 py-3">Durum</th>
@@ -126,7 +119,7 @@ export default function FilesPage() {
             <tbody className="divide-y divide-slate-100">
               {query.data.items.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                  <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
                     Kayıt bulunamadı.
                   </td>
                 </tr>
@@ -138,7 +131,14 @@ export default function FilesPage() {
                         {file.fileNo}
                       </Link>
                     </td>
-                    <td className="px-4 py-3 text-slate-700">{TYPE_LABELS[file.type]}</td>
+                    <td className="px-4 py-3 font-medium text-slate-800">
+                      <Link href={`/customers/${file.customerId}`} className="underline-offset-2 hover:underline">
+                        {file.customerName}
+                      </Link>
+                    </td>
+                    <td className="px-4 py-3">
+                      <ReceivableTypeBadge type={file.type} />
+                    </td>
                     <td className="px-4 py-3 text-slate-700">{formatMinorUnits(file.totalAmount, file.currency)}</td>
                     <td className="px-4 py-3 text-slate-500">{STATUS_LABELS[file.status]}</td>
                     <td className="px-4 py-3 text-slate-500">{new Date(file.openedAt).toLocaleDateString('tr-TR')}</td>

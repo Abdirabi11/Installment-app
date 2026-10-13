@@ -74,10 +74,27 @@ const envSchema = z
     // local receiver and the test suite only; refused in production.
     WEBHOOK_ALLOW_LOCAL_TARGETS: booleanFlag(false),
     WEBHOOK_TIMEOUT_MS: z.coerce.number().int().positive().max(30_000).default(10_000),
+
+    // ── Görüşme Asistanı (AI-assisted interaction drafts) ─────────────────
+    // Off by default: the agent's call note leaves our infrastructure for a
+    // third-party model provider, which is personal-data processing under
+    // KVKK (open question Q9 — DPA with the provider, entry in the client's
+    // processing inventory). Switch on only with that answer in writing.
+    // Identifiers in the note are redacted before egress either way.
+    AI_ASSIST_ENABLED: booleanFlag(false),
+    ANTHROPIC_API_KEY: z.string().optional(),
+    AI_ASSIST_MODEL: z.string().min(1).default('claude-opus-5-5'),
+    AI_ASSIST_TIMEOUT_MS: z.coerce.number().int().positive().max(60_000).default(20_000),
+    // A promise further out than this is dropped from a draft (the agent can
+    // still record one by hand).
+    AI_PROMISE_MAX_DAYS: z.coerce.number().int().min(1).max(365).default(90),
   })
   .superRefine((v, ctx) => {
     if (v.NODE_ENV === 'production' && v.WEBHOOK_ALLOW_LOCAL_TARGETS) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['WEBHOOK_ALLOW_LOCAL_TARGETS'], message: 'must be false in production' });
+    }
+    if (v.AI_ASSIST_ENABLED && !v.ANTHROPIC_API_KEY) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['ANTHROPIC_API_KEY'], message: 'ANTHROPIC_API_KEY is required when AI_ASSIST_ENABLED=true' });
     }
     if (v.COMMS_MODE !== 'live') return;
     for (const key of ['SMTP_HOST', 'SMTP_FROM', 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM'] as const) {

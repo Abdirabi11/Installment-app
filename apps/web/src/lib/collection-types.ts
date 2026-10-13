@@ -50,7 +50,9 @@ export type CollectionListItem = {
   id: string;
   receiptNo: string;
   fileId: string;
+  fileNo: string;
   customerId: string;
+  customerName: string; // Hasta Adı
   amount: string;
   currency: string;
   paidAt: string;

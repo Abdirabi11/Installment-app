@@ -5,6 +5,8 @@ import type { LocalDate } from '@alacak-takip/domain';
 import type { InstallmentStatus, PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { uniqueTestPhone } from './support/identity.js';
+
 // §12.2's nightly jobs against live Postgres, with a chunk size of 2 so a
 // handful of fixture rows crosses several chunk boundaries. Both jobs scan
 // the whole table, so every assertion looks only at this file's own rows —
@@ -40,7 +42,7 @@ const makeFile = async (
   const file = await prisma.receivableFile.create({
     data: {
       fileNo: `${TAG}-${name}`, customerId, branchId, ...(assigned ? { assignedUserId: userId } : {}),
-      type: 'PRODUCT', currency: 'TRY', totalAmount: '1000.00', status: 'ACTIVE',
+      type: 'TEDAVI', currency: 'TRY', totalAmount: '1000.00', status: 'ACTIVE',
     },
   });
   fileIds.push(file.id);
@@ -73,7 +75,7 @@ beforeAll(async () => {
     data: { email: `${TAG.toLowerCase()}@example.com`, passwordHash: 'x', fullName: `${TAG} Agent`, role: 'COLLECTION_AGENT', branchId },
   })).id;
   customerId = (await prisma.customer.create({
-    data: { customerNo: `${TAG}-C`, type: 'INDIVIDUAL', fullName: `${TAG} Customer`, phone: '5550000009', branchId, assignedUserId: userId },
+    data: { customerNo: `${TAG}-C`, type: 'INDIVIDUAL', fullName: `${TAG} Customer`, phone: uniqueTestPhone(), branchId, assignedUserId: userId },
   })).id;
 }, 30_000);
 
