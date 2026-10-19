@@ -1,4 +1,5 @@
 import { carryForward, deriveInstallmentStatus, type LocalDate } from '@alacak-takip/domain';
+import { RECONCILIATION_CHECK_NAMES, type ReconciliationCheckName } from '@alacak-takip/shared';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 
@@ -22,24 +23,9 @@ const decimalLikeSchema = z
   )
   .transform((val) => new Prisma.Decimal(String(val)));
 
-export type CheckName =
-  | 'INSTALLMENT_PAID_AMOUNT'
-  | 'COLLECTION_ALLOCATION_SUM'
-  | 'FILE_LEDGER_BALANCE'
-  | 'PLAN_INV1'
-  | 'ADVANCE_USED_AMOUNT'
-  | 'ACTIVE_PLAN_COUNT'
-  | 'INSTALLMENT_STATUS';
-
-const CHECK_NAMES: readonly CheckName[] = [
-  'INSTALLMENT_PAID_AMOUNT',
-  'COLLECTION_ALLOCATION_SUM',
-  'FILE_LEDGER_BALANCE',
-  'PLAN_INV1',
-  'ADVANCE_USED_AMOUNT',
-  'ACTIVE_PLAN_COUNT',
-  'INSTALLMENT_STATUS',
-];
+// The vocabulary is shared: Adli Muhasebe (§12.4) parses findings by it.
+export type CheckName = ReconciliationCheckName;
+const CHECK_NAMES: readonly CheckName[] = RECONCILIATION_CHECK_NAMES;
 
 const minor = (d: Prisma.Decimal): bigint => decimalToMinorUnits(d);
 

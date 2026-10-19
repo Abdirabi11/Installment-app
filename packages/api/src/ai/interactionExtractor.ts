@@ -106,7 +106,7 @@ const renderContext = (c: ExtractionContext): string => {
 
 // Server-side refusal fallback ("default" routing) is available on these
 // models only; for any other configured model the request goes without it.
-const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5', 'claude-fable-5-1']);
+export const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5', 'claude-fable-5-1']);
 
 const UNAVAILABLE = 'AI_UNAVAILABLE';
 const UNAVAILABLE_MESSAGE = 'The AI draft could not be produced; fill in the form manually';

@@ -52,6 +52,9 @@ x-api-env: &api-env
   AI_ASSIST_ENABLED: ${AI_ASSIST_ENABLED:-false}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   AI_ASSIST_MODEL: ${AI_ASSIST_MODEL:-claude-opus-5-5}
+  # Adli Muhasebe AI narrative (§12.4) — same KVKK gate, separate switch.
+  AI_FORENSICS_ENABLED: ${AI_FORENSICS_ENABLED:-false}
+  AI_FORENSICS_MODEL: ${AI_FORENSICS_MODEL:-claude-opus-5-5}
 
 x-api-depends-on: &api-depends-on
   postgres:

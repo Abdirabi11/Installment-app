@@ -16,6 +16,7 @@ import { dashboardRouter } from './routes/dashboard.routes.js';
 import { documentRouter } from './routes/document.routes.js';
 import { fileRouter } from './routes/file.routes.js';
 import { financialRouter } from './routes/financial.routes.js';
+import { forensicRouter } from './routes/forensic.routes.js';
 import { healthRouter } from './routes/health.routes.js';
 import { interactionRouter } from './routes/interaction.routes.js';
 import { lookupRouter } from './routes/lookup.routes.js';
@@ -52,6 +53,7 @@ export const createApp = (): Express => {
   app.use(collectionRouter);
   app.use(financialRouter);
   app.use(statementRouter);
+  app.use(forensicRouter);
   app.use(promiseRouter);
   app.use(taskRouter);
   app.use(interactionRouter);

@@ -160,6 +160,12 @@ export const OPERATIONS = {
   EXPORT_REPORT: {
     roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
   },
+  // §12.4 Adli Muhasebe: the forensic report on a reconciliation finding.
+  // Those who resolve findings — accounting and the owner; both see every
+  // branch, so there is no data-scope question.
+  VIEW_FORENSIC_REPORT: {
+    roles: [Role.ACCOUNTING, Role.GENERAL_MANAGER],
+  },
 } as const satisfies Record<string, OperationRule>;
 
 export type OperationKey = keyof typeof OPERATIONS;

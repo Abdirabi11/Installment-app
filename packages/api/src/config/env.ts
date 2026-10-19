@@ -88,6 +88,21 @@ const envSchema = z
     // A promise further out than this is dropped from a draft (the agent can
     // still record one by hand).
     AI_PROMISE_MAX_DAYS: z.coerce.number().int().min(1).max(365).default(90),
+
+    // ── Adli Muhasebe (forensic follow-up of reconciliation findings) — §12.4
+    // The deterministic rules always run. The AI narrative sends allowlisted
+    // ledger data (ids, amounts, dates; never names or free text) to the
+    // model provider — still processing under KVKK (Q9), so it has its own
+    // flag, off by default, independent of the Görüşme Asistanı's.
+    AI_FORENSICS_ENABLED: booleanFlag(false),
+    AI_FORENSICS_MODEL: z.string().min(1).default('claude-opus-5-5'),
+    AI_FORENSICS_TIMEOUT_MS: z.coerce.number().int().positive().max(600_000).default(120_000),
+    // Per finding: model calls, and input + output tokens across them.
+    AI_FORENSICS_MAX_STEPS: z.coerce.number().int().min(1).max(50).default(12),
+    AI_FORENSICS_MAX_TOKENS: z.coerce.number().int().min(10_000).max(2_000_000).default(250_000),
+    // CANCEL_REPOST_SAME_USER: a re-post this close to a cancellation, by
+    // the same user, outside the correction flow.
+    FORENSIC_REPOST_WINDOW_MINUTES: z.coerce.number().int().min(0).max(24 * 60).default(30),
   })
   .superRefine((v, ctx) => {
     if (v.NODE_ENV === 'production' && v.WEBHOOK_ALLOW_LOCAL_TARGETS) {
@@ -95,6 +110,9 @@ const envSchema = z
     }
     if (v.AI_ASSIST_ENABLED && !v.ANTHROPIC_API_KEY) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['ANTHROPIC_API_KEY'], message: 'ANTHROPIC_API_KEY is required when AI_ASSIST_ENABLED=true' });
+    }
+    if (v.AI_FORENSICS_ENABLED && !v.ANTHROPIC_API_KEY) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['ANTHROPIC_API_KEY'], message: 'ANTHROPIC_API_KEY is required when AI_FORENSICS_ENABLED=true' });
     }
     if (v.COMMS_MODE !== 'live') return;
     for (const key of ['SMTP_HOST', 'SMTP_FROM', 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM'] as const) {

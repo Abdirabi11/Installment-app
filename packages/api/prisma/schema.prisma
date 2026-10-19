@@ -23,36 +23,36 @@ datasource db {
 // ══════════ Organisation ══════════
 
 model Branch {
-  id       String @id @default(uuid()) @db.Uuid
-  code     String @unique
-  name     String
-  isActive Boolean @default(true)
-  users    User[]
-  files    ReceivableFile[]
+  id             String                 @id @default(uuid()) @db.Uuid
+  code           String                 @unique
+  name           String
+  isActive       Boolean                @default(true)
+  users          User[]
+  files          ReceivableFile[]
   customerAccess CustomerBranchAccess[]
-  createdAt DateTime @default(now())
+  createdAt      DateTime               @default(now())
 }
 
 model User {
-  id            String @id @default(uuid()) @db.Uuid
-  email         String @unique
-  passwordHash  String
-  fullName      String
-  role          Role
-  branchId      String? @db.Uuid
-  branch        Branch? @relation(fields: [branchId], references: [id])
-  totpSecret    String?            // encrypted; pending (not yet usable) until totpEnabled
-  totpEnabled   Boolean @default(false)
-  totpLastStep  Int?               // last accepted TOTP time step — rejects code replay
-  mustChangePassword Boolean @default(false) // admin-issued temporary password not yet replaced
+  id                 String              @id @default(uuid()) @db.Uuid
+  email              String              @unique
+  passwordHash       String
+  fullName           String
+  role               Role
+  branchId           String?             @db.Uuid
+  branch             Branch?             @relation(fields: [branchId], references: [id])
+  totpSecret         String? // encrypted; pending (not yet usable) until totpEnabled
+  totpEnabled        Boolean             @default(false)
+  totpLastStep       Int? // last accepted TOTP time step — rejects code replay
+  mustChangePassword Boolean             @default(false) // admin-issued temporary password not yet replaced
   passwordChangedAt  DateTime?
-  recoveryCodes RecoveryCode[]
-  isActive      Boolean @default(true)
-  lastLoginAt   DateTime?
-  permissions   UserPermission[]
-  sessions      Session[]
+  recoveryCodes      RecoveryCode[]
+  isActive           Boolean             @default(true)
+  lastLoginAt        DateTime?
+  permissions        UserPermission[]
+  sessions           Session[]
   staffNotifications StaffNotification[]
-  createdAt     DateTime @default(now())
+  createdAt          DateTime            @default(now())
 }
 
 enum Role {
@@ -64,35 +64,37 @@ enum Role {
 }
 
 model Session {
-  id               String @id @default(uuid()) @db.Uuid
-  userId           String @db.Uuid
-  user             User @relation(fields: [userId], references: [id])
-  refreshTokenHash String @unique
-  familyId         String @db.Uuid     // rotation family — reuse detection
-  ip               String?
-  userAgent        String?
-  stepUpAt         DateTime?           // last TOTP re-entry
-  mfaAt            DateTime?           // when this session passed 2FA (TOTP / recovery code / enrollment); carried across rotation
-  expiresAt        DateTime
-  revokedAt        DateTime?
+  id                 String    @id @default(uuid()) @db.Uuid
+  userId             String    @db.Uuid
+  user               User      @relation(fields: [userId], references: [id])
+  refreshTokenHash   String    @unique
+  familyId           String    @db.Uuid // rotation family — reuse detection
+  ip                 String?
+  userAgent          String?
+  stepUpAt           DateTime? // last TOTP re-entry
+  mfaAt              DateTime? // when this session passed 2FA (TOTP / recovery code / enrollment); carried across rotation
+  expiresAt          DateTime
+  revokedAt          DateTime?
   // Set only when the row was consumed by refresh rotation (never by
   // logout, admin termination or reuse detection), with the rotating
   // request's client — the §6.1 rotation grace window keys off these.
   rotatedAt          DateTime?
   rotatedByIp        String?
   rotatedByUserAgent String?
-  createdAt        DateTime @default(now())
+  createdAt          DateTime  @default(now())
+
   @@index([userId, revokedAt])
   @@index([familyId, revokedAt]) // per-request liveness check (session.service assertSessionAlive)
 }
 
 model UserPermission {
-  userId     String @db.Uuid
+  userId     String     @db.Uuid
   permission Permission
-  grantedBy  String @db.Uuid
-  grantedAt  DateTime @default(now())
+  grantedBy  String     @db.Uuid
+  grantedAt  DateTime   @default(now())
   expiresAt  DateTime?
-  user       User @relation(fields: [userId], references: [id])
+  user       User       @relation(fields: [userId], references: [id])
+
   @@id([userId, permission])
 }
 
@@ -110,39 +112,39 @@ enum Permission {
 // ══════════ Customer ══════════
 
 model Customer {
-  id             String @id @default(uuid()) @db.Uuid
-  customerNo     String @unique
-  type           CustomerType
-  fullName       String
-  nationalIdEnc  String?            // AES-256-GCM
-  nationalIdIdx  String?            // HMAC blind index for search
-  passportEnc    String?
-  passportIdx    String?
-  taxNoEnc       String?
-  taxNoIdx       String?            // HMAC blind index for search
-  phone          String
-  phoneAlt       String?
-  email          String?
-  address        String?
-  branchId       String @db.Uuid
-  assignedUserId String? @db.Uuid
-  riskLevel      RiskLevel @default(LOW)
-  riskScore      Int @default(0)
-  riskComputedAt DateTime?
-  notes          String?
+  id                   String                 @id @default(uuid()) @db.Uuid
+  customerNo           String                 @unique
+  type                 CustomerType
+  fullName             String
+  nationalIdEnc        String? // AES-256-GCM
+  nationalIdIdx        String? // HMAC blind index for search
+  passportEnc          String?
+  passportIdx          String?
+  taxNoEnc             String?
+  taxNoIdx             String? // HMAC blind index for search
+  phone                String
+  phoneAlt             String?
+  email                String?
+  address              String?
+  branchId             String                 @db.Uuid
+  assignedUserId       String?                @db.Uuid
+  riskLevel            RiskLevel              @default(LOW)
+  riskScore            Int                    @default(0)
+  riskComputedAt       DateTime?
+  notes                String?
   // §17 / KVKK: messaging preferences. Consent is explicit opt-in — false
   // until the customer gives it — and every automated message checks it.
-  preferredLanguage    Language @default(TR)
-  communicationConsent Boolean @default(false)
+  preferredLanguage    Language               @default(TR)
+  communicationConsent Boolean                @default(false)
   consentUpdatedAt     DateTime?
-  channelPreference    ChannelPreference @default(SMS)
-  files          ReceivableFile[]
-  promises       PaymentPromise[]
-  interactions   Interaction[]
-  advances       CustomerAdvance[]
-  branchAccess   CustomerBranchAccess[]
-  createdAt      DateTime @default(now())
-  deletedAt      DateTime?
+  channelPreference    ChannelPreference      @default(SMS)
+  files                ReceivableFile[]
+  promises             PaymentPromise[]
+  interactions         Interaction[]
+  advances             CustomerAdvance[]
+  branchAccess         CustomerBranchAccess[]
+  createdAt            DateTime               @default(now())
+  deletedAt            DateTime?
 
   // §13.1 identity uniqueness (client, 2026-10) — enforced in the database by
   // partial unique indexes Prisma cannot express (migration
@@ -202,21 +204,21 @@ enum RiskLevel {
 // ══════════ Receivable file ══════════
 
 model ReceivableFile {
-  id             String @id @default(uuid()) @db.Uuid
-  fileNo         String @unique                  // ALC-2026-000154
-  customerId     String @db.Uuid
-  customer       Customer @relation(fields: [customerId], references: [id])
-  branchId       String @db.Uuid
-  branch         Branch @relation(fields: [branchId], references: [id])
-  assignedUserId String? @db.Uuid
+  id             String            @id @default(uuid()) @db.Uuid
+  fileNo         String            @unique // ALC-2026-000154
+  customerId     String            @db.Uuid
+  customer       Customer          @relation(fields: [customerId], references: [id])
+  branchId       String            @db.Uuid
+  branch         Branch            @relation(fields: [branchId], references: [id])
+  assignedUserId String?           @db.Uuid
   type           ReceivableType
   description    String?
-  currency       String @db.Char(3)
-  totalAmount    Decimal @db.Decimal(18, 2)
-  downPayment    Decimal @default(0) @db.Decimal(18, 2)
-  status         FileStatus @default(DRAFT)
-  legalStatus    LegalStatus @default(NONE)      // INV-12
-  openedAt       DateTime @default(now())
+  currency       String            @db.Char(3)
+  totalAmount    Decimal           @db.Decimal(18, 2)
+  downPayment    Decimal           @default(0) @db.Decimal(18, 2)
+  status         FileStatus        @default(DRAFT)
+  legalStatus    LegalStatus       @default(NONE) // INV-12
+  openedAt       DateTime          @default(now())
   closedAt       DateTime?
   plans          InstallmentPlan[]
   collections    Collection[]
@@ -254,24 +256,24 @@ enum LegalStatus {
 // ══════════ Plan & installments ══════════
 
 model InstallmentPlan {
-  id               String @id @default(uuid()) @db.Uuid
-  fileId           String @db.Uuid
+  id               String         @id @default(uuid()) @db.Uuid
+  fileId           String         @db.Uuid
   file             ReceivableFile @relation(fields: [fileId], references: [id])
   version          Int
   planType         PlanType
   intervalType     IntervalType
   fixedDueDay      Int?
   installmentCount Int
-  status           PlanStatus @default(DRAFT)
-  supersedesId     String? @db.Uuid @unique       // INV-6
-  restructureId    String? @db.Uuid
+  status           PlanStatus     @default(DRAFT)
+  supersedesId     String?        @unique @db.Uuid // INV-6
+  restructureId    String?        @db.Uuid
   activatedAt      DateTime?
-  activatedById    String? @db.Uuid
+  activatedById    String?        @db.Uuid
   installments     Installment[]
-
-  @@unique([fileId, version])
   // INV-5: CREATE UNIQUE INDEX one_active_plan
   //        ON installment_plans(file_id) WHERE status = 'ACTIVE';
+
+  @@unique([fileId, version])
 }
 
 enum PlanType {
@@ -298,20 +300,20 @@ enum PlanStatus {
 }
 
 model Installment {
-  id          String @id @default(uuid()) @db.Uuid
-  planId      String @db.Uuid
-  plan        InstallmentPlan @relation(fields: [planId], references: [id])
-  seq         Int
-  dueDate     DateTime @db.Date
-  amount      Decimal @db.Decimal(18, 2)
-  paidAmount  Decimal @default(0) @db.Decimal(18, 2)   // cache, reconciled nightly
-  status      InstallmentStatus @default(PENDING)      // cache, derived
+  id             String                 @id @default(uuid()) @db.Uuid
+  planId         String                 @db.Uuid
+  plan           InstallmentPlan        @relation(fields: [planId], references: [id])
+  seq            Int
+  dueDate        DateTime               @db.Date
+  amount         Decimal                @db.Decimal(18, 2)
+  paidAmount     Decimal                @default(0) @db.Decimal(18, 2) // cache, reconciled nightly
+  status         InstallmentStatus      @default(PENDING) // cache, derived
   // cache, derived (§8.1 Devreden Bakiye): when a partly paid installment's
   // remainder is carried forward, the due date it now falls due on (the
   // installment it moved to). NULL = not carried, due on dueDate. Status and
   // aging read COALESCE(carriedDueDate, dueDate); dueDate never changes.
-  carriedDueDate DateTime? @db.Date
-  allocations CollectionAllocation[]
+  carriedDueDate DateTime?              @db.Date
+  allocations    CollectionAllocation[]
 
   @@unique([planId, seq])
   @@index([dueDate, status])
@@ -331,32 +333,32 @@ enum InstallmentStatus {
 // ══════════ Collections ══════════
 
 model Collection {
-  id             String @id @default(uuid()) @db.Uuid
-  receiptNo      String @unique
-  fileId         String @db.Uuid
+  id             String         @id @default(uuid()) @db.Uuid
+  receiptNo      String         @unique
+  fileId         String         @db.Uuid
   file           ReceivableFile @relation(fields: [fileId], references: [id])
-  customerId     String @db.Uuid
-  amount         Decimal @db.Decimal(18, 2)
-  currency       String @db.Char(3)
-  paidAt         DateTime @db.Date
+  customerId     String         @db.Uuid
+  amount         Decimal        @db.Decimal(18, 2)
+  currency       String         @db.Char(3)
+  paidAt         DateTime       @db.Date
   method         PaymentMethod
-  accountId      String? @db.Uuid
-  isDownPayment  Boolean @default(false)
+  accountId      String?        @db.Uuid
+  isDownPayment  Boolean        @default(false)
   description    String?
-  documentId     String? @db.Uuid
-  createdById    String @db.Uuid
-  createdAt      DateTime @default(now())
-  idempotencyKey String? @unique                 // INV-13
+  documentId     String?        @db.Uuid
+  createdById    String         @db.Uuid
+  createdAt      DateTime       @default(now())
+  idempotencyKey String?        @unique // INV-13
 
-  cancelledAt      DateTime?                     // only fields written post-posting
-  cancelledById    String? @db.Uuid
-  cancellationNote String?
-  replacesId       String? @db.Uuid              // correction chain §17
+  cancelledAt       DateTime? // only fields written post-posting
+  cancelledById     String?          @db.Uuid
+  cancellationNote  String?
+  replacesId        String?          @db.Uuid // correction chain §17
   // Set when this collection moves money out of a customer advance (applying
   // an advance, or an OFFSET) rather than bringing in new cash. Such a
   // collection cannot be cancelled: that would have to return the money to
   // the advance — see §9 ledger conventions.
-  fundedByAdvanceId String? @db.Uuid
+  fundedByAdvanceId String?          @db.Uuid
   fundedByAdvance   CustomerAdvance? @relation(fields: [fundedByAdvanceId], references: [id], onDelete: Restrict)
 
   allocations CollectionAllocation[]
@@ -377,14 +379,14 @@ enum PaymentMethod {
 }
 
 model CollectionAllocation {
-  id            String @id @default(uuid()) @db.Uuid
-  collectionId  String @db.Uuid
-  collection    Collection @relation(fields: [collectionId], references: [id])
-  installmentId String @db.Uuid
+  id            String      @id @default(uuid()) @db.Uuid
+  collectionId  String      @db.Uuid
+  collection    Collection  @relation(fields: [collectionId], references: [id])
+  installmentId String      @db.Uuid
   installment   Installment @relation(fields: [installmentId], references: [id])
-  amount        Decimal @db.Decimal(18, 2)
-  isReversal    Boolean @default(false)
-  createdAt     DateTime @default(now())
+  amount        Decimal     @db.Decimal(18, 2)
+  isReversal    Boolean     @default(false)
+  createdAt     DateTime    @default(now())
 
   @@index([installmentId])
 }
@@ -392,20 +394,20 @@ model CollectionAllocation {
 // ══════════ Ledger ══════════
 
 model LedgerEntry {
-  id          String @id @default(uuid()) @db.Uuid
-  customerId  String @db.Uuid
-  fileId      String? @db.Uuid
+  id          String          @id @default(uuid()) @db.Uuid
+  customerId  String          @db.Uuid
+  fileId      String?         @db.Uuid
   file        ReceivableFile? @relation(fields: [fileId], references: [id])
-  entryDate   DateTime @db.Date
+  entryDate   DateTime        @db.Date
   entryType   LedgerEntryType
-  debit       Decimal @default(0) @db.Decimal(18, 2)
-  credit      Decimal @default(0) @db.Decimal(18, 2)
-  currency    String @db.Char(3)
+  debit       Decimal         @default(0) @db.Decimal(18, 2)
+  credit      Decimal         @default(0) @db.Decimal(18, 2)
+  currency    String          @db.Char(3)
   description String
   sourceType  String
-  sourceId    String @db.Uuid
-  reversesId  String? @db.Uuid
-  createdAt   DateTime @default(now())
+  sourceId    String          @db.Uuid
+  reversesId  String?         @db.Uuid
+  createdAt   DateTime        @default(now())
 
   @@index([customerId, entryDate])
   @@index([fileId, entryDate])
@@ -425,18 +427,18 @@ enum LedgerEntryType {
 // ══════════ Advance & refund ══════════
 
 model CustomerAdvance {
-  id                 String @id @default(uuid()) @db.Uuid
-  customerId         String @db.Uuid
-  customer           Customer @relation(fields: [customerId], references: [id])
-  amount             Decimal @db.Decimal(18, 2)
-  usedAmount         Decimal @default(0) @db.Decimal(18, 2)
-  currency           String @db.Char(3)
-  sourceCollectionId String? @db.Uuid            // the overpayment it was banked from, if any
+  id                 String       @id @default(uuid()) @db.Uuid
+  customerId         String       @db.Uuid
+  customer           Customer     @relation(fields: [customerId], references: [id])
+  amount             Decimal      @db.Decimal(18, 2)
+  usedAmount         Decimal      @default(0) @db.Decimal(18, 2)
+  currency           String       @db.Char(3)
+  sourceCollectionId String?      @db.Uuid // the overpayment it was banked from, if any
   // Set when the collection it was banked from is cancelled (§9): a voided
   // advance can no longer be refunded or applied. Only an untouched advance
   // (usedAmount = 0) can be voided.
   voidedAt           DateTime?
-  createdAt          DateTime @default(now())
+  createdAt          DateTime     @default(now())
   fundedCollections  Collection[]
 
   @@index([customerId, voidedAt])
@@ -444,37 +446,37 @@ model CustomerAdvance {
 }
 
 model Refund {
-  id           String @id @default(uuid()) @db.Uuid
-  fileId       String @db.Uuid
+  id           String         @id @default(uuid()) @db.Uuid
+  fileId       String         @db.Uuid
   file         ReceivableFile @relation(fields: [fileId], references: [id])
-  customerId   String @db.Uuid
-  amount       Decimal @db.Decimal(18, 2)
-  currency     String @db.Char(3)
-  refundedAt   DateTime @db.Date
+  customerId   String         @db.Uuid
+  amount       Decimal        @db.Decimal(18, 2)
+  currency     String         @db.Char(3)
+  refundedAt   DateTime       @db.Date
   reason       String
   method       PaymentMethod
-  accountId    String? @db.Uuid
-  approvedById String @db.Uuid
-  documentId   String? @db.Uuid
-  createdById  String @db.Uuid
-  createdAt    DateTime @default(now())
+  accountId    String?        @db.Uuid
+  approvedById String         @db.Uuid
+  documentId   String?        @db.Uuid
+  createdById  String         @db.Uuid
+  createdAt    DateTime       @default(now())
 }
 
 // ══════════ Workflow ══════════
 
 model PaymentPromise {
-  id          String @id @default(uuid()) @db.Uuid
-  customerId  String @db.Uuid
-  customer    Customer @relation(fields: [customerId], references: [id])
-  fileId      String? @db.Uuid
-  promisedAt  DateTime @db.Date
-  amount      Decimal @db.Decimal(18, 2)
-  currency    String @db.Char(3)
-  interviewAt DateTime @db.Date
+  id          String        @id @default(uuid()) @db.Uuid
+  customerId  String        @db.Uuid
+  customer    Customer      @relation(fields: [customerId], references: [id])
+  fileId      String?       @db.Uuid
+  promisedAt  DateTime      @db.Date
+  amount      Decimal       @db.Decimal(18, 2)
+  currency    String        @db.Char(3)
+  interviewAt DateTime      @db.Date
   channel     Channel
-  ownerId     String @db.Uuid
+  ownerId     String        @db.Uuid
   status      PromiseStatus @default(PENDING)
-  keptAmount  Decimal @default(0) @db.Decimal(18, 2)
+  keptAmount  Decimal       @default(0) @db.Decimal(18, 2)
   evaluatedAt DateTime?
   note        String?
 
@@ -499,16 +501,16 @@ enum Channel {
 }
 
 model Interaction {
-  id         String @id @default(uuid()) @db.Uuid
-  customerId String @db.Uuid
-  customer   Customer @relation(fields: [customerId], references: [id])
-  fileId     String? @db.Uuid
-  taskId     String? @db.Uuid
+  id         String             @id @default(uuid()) @db.Uuid
+  customerId String             @db.Uuid
+  customer   Customer           @relation(fields: [customerId], references: [id])
+  fileId     String?            @db.Uuid
+  taskId     String?            @db.Uuid
   outcome    InteractionOutcome
   channel    Channel
   note       String?
-  userId     String @db.Uuid
-  occurredAt DateTime @default(now())
+  userId     String             @db.Uuid
+  occurredAt DateTime           @default(now())
 
   @@index([customerId, occurredAt])
 }
@@ -527,16 +529,16 @@ enum InteractionOutcome {
 }
 
 model CollectionTask {
-  id          String @id @default(uuid()) @db.Uuid
-  customerId  String @db.Uuid
-  fileId      String @db.Uuid
+  id          String     @id @default(uuid()) @db.Uuid
+  customerId  String     @db.Uuid
+  fileId      String     @db.Uuid
   type        TaskType
-  dueDate     DateTime @db.Date
-  ownerId     String @db.Uuid
-  priority    Priority @default(NORMAL)
+  dueDate     DateTime   @db.Date
+  ownerId     String     @db.Uuid
+  priority    Priority   @default(NORMAL)
   status      TaskStatus @default(OPEN)
-  autoCreated Boolean @default(false)
-  sourceKey   String? @unique          // idempotent job output
+  autoCreated Boolean    @default(false)
+  sourceKey   String?    @unique // idempotent job output
   closedAt    DateTime?
 
   @@index([ownerId, status, dueDate])
@@ -567,21 +569,21 @@ enum TaskStatus {
 // ══════════ Restructure, legal, documents ══════════
 
 model RestructureRequest {
-  id             String @id @default(uuid()) @db.Uuid
-  fileId         String @db.Uuid
-  currentBalance Decimal @db.Decimal(18, 2)
-  overdueBalance Decimal @db.Decimal(18, 2)
+  id             String         @id @default(uuid()) @db.Uuid
+  fileId         String         @db.Uuid
+  currentBalance Decimal        @db.Decimal(18, 2)
+  overdueBalance Decimal        @db.Decimal(18, 2)
   proposedCount  Int
-  proposedAmount Decimal @db.Decimal(18, 2)
-  firstDueDate   DateTime @db.Date
+  proposedAmount Decimal        @db.Decimal(18, 2)
+  firstDueDate   DateTime       @db.Date
   reason         String
   status         ApprovalStatus @default(PENDING)
-  requestedById  String @db.Uuid
-  decidedById    String? @db.Uuid
+  requestedById  String         @db.Uuid
+  decidedById    String?        @db.Uuid
   decisionNote   String?
   decidedAt      DateTime?
-  newPlanId      String? @db.Uuid
-  createdAt      DateTime @default(now())
+  newPlanId      String?        @db.Uuid
+  createdAt      DateTime       @default(now())
 }
 
 enum ApprovalStatus {
@@ -591,41 +593,42 @@ enum ApprovalStatus {
 }
 
 model LegalCase {
-  id              String @id @default(uuid()) @db.Uuid
-  fileId          String @db.Uuid @unique
-  transferredAt   DateTime @db.Date
-  debtAmount      Decimal @db.Decimal(18, 2)      // snapshot §26
-  overdueAmount   Decimal @db.Decimal(18, 2)
-  lastPaymentAt   DateTime? @db.Date
-  lastContactAt   DateTime? @db.Date
-  transferredById String @db.Uuid
+  id              String      @id @default(uuid()) @db.Uuid
+  fileId          String      @unique @db.Uuid
+  transferredAt   DateTime    @db.Date
+  debtAmount      Decimal     @db.Decimal(18, 2) // snapshot §26
+  overdueAmount   Decimal     @db.Decimal(18, 2)
+  lastPaymentAt   DateTime?   @db.Date
+  lastContactAt   DateTime?   @db.Date
+  transferredById String      @db.Uuid
   note            String?
   status          LegalStatus @default(TRANSFERRED)
 }
 
 model Document {
-  id           String @id @default(uuid()) @db.Uuid
-  fileId       String? @db.Uuid
-  file         ReceivableFile? @relation(fields: [fileId], references: [id])
-  customerId   String? @db.Uuid
+  id           String           @id @default(uuid()) @db.Uuid
+  fileId       String?          @db.Uuid
+  file         ReceivableFile?  @relation(fields: [fileId], references: [id])
+  customerId   String?          @db.Uuid
   type         DocumentType
   fileName     String
-  storageKey   String                            // private bucket key
+  storageKey   String // private bucket key
   sizeBytes    Int
   mimeType     String
   sha256       String
-  uploadedById String @db.Uuid
-  uploadedAt   DateTime @default(now())
+  uploadedById String           @db.Uuid
+  uploadedAt   DateTime         @default(now())
   accessLogs   DocumentAccess[]
 }
 
 model DocumentAccess {
-  id         BigInt @id @default(autoincrement())
-  documentId String @db.Uuid
+  id         BigInt   @id @default(autoincrement())
+  documentId String   @db.Uuid
   document   Document @relation(fields: [documentId], references: [id])
-  userId     String @db.Uuid
+  userId     String   @db.Uuid
   ip         String?
   accessedAt DateTime @default(now())
+
   @@index([documentId, accessedAt])
 }
 
@@ -645,9 +648,9 @@ enum DocumentType {
 // ══════════ Audit, events, webhooks, settings ══════════
 
 model AuditLog {
-  id         BigInt @id @default(autoincrement())
+  id         BigInt   @id @default(autoincrement())
   occurredAt DateTime @default(now())
-  userId     String? @db.Uuid
+  userId     String?  @db.Uuid
   action     String
   entityType String
   entityId   String
@@ -666,12 +669,13 @@ model AuditLog {
 }
 
 model DomainEventLog {
-  id          BigInt @id @default(autoincrement())
+  id          BigInt   @id @default(autoincrement())
   eventType   String
   aggregateId String
   payload     Json
   requestId   String?
   emittedAt   DateTime @default(now())
+
   @@index([eventType, emittedAt])
   @@index([aggregateId])
 }
@@ -682,27 +686,62 @@ model DomainEventLog {
 // so an investigated finding can be marked closed without deleting the
 // evidence that it happened.
 model ReconciliationFinding {
-  id         String @id @default(uuid()) @db.Uuid
-  checkName  String
-  entityType String
-  entityId   String
-  expected   String
-  actual     String
-  detectedAt DateTime @default(now())
-  resolvedAt DateTime?
-  note       String?
+  id             String          @id @default(uuid()) @db.Uuid
+  checkName      String
+  entityType     String
+  entityId       String
+  expected       String
+  actual         String
+  detectedAt     DateTime        @default(now())
+  resolvedAt     DateTime?
+  note           String?
+  forensicReport ForensicReport?
 
   @@index([checkName, detectedAt])
   @@index([entityType, entityId])
 }
 
+// §12.4 Adli Muhasebe — one forensic report per finding. Append-only like
+// audit_logs: trigger forensic_report_no_change raises on UPDATE/DELETE and
+// UPDATE/DELETE are revoked from app_user (migration
+// 20261019120000_forensic_report). The finding it explains cannot be
+// deleted while it exists (ON DELETE RESTRICT).
+enum ForensicAiStatus {
+  DISABLED // AI_FORENSICS_ENABLED=false: deterministic rules only
+  SKIPPED // a check the AI step does not run for (INSTALLMENT_STATUS)
+  COMPLETED // the model submitted a report
+  NO_REPORT // the model stopped without submitting one
+  BUDGET_EXHAUSTED // step or token budget reached first
+  FAILED // provider error on the last attempt, refusal, or output cut off
+}
+
+model ForensicReport {
+  id                   String                @id @default(uuid()) @db.Uuid
+  findingId            String                @unique @db.Uuid
+  finding              ReconciliationFinding @relation(fields: [findingId], references: [id], onDelete: Restrict)
+  rulesVersion         String
+  ruleFlags            Json // shared forensicRuleFlagsSchema
+  aiStatus             ForensicAiStatus
+  narrative            String? // the model's summary — it only ever saw allowlisted fields
+  rootCause            String?
+  confidence           String?
+  correlatedRequestIds String[]
+  evidence             Json?
+  modelId              String?
+  promptVersion        String?
+  inputTokens          Int                   @default(0)
+  outputTokens         Int                   @default(0)
+  steps                Int                   @default(0)
+  createdAt            DateTime              @default(now())
+}
+
 model WebhookSubscription {
-  id         String @id @default(uuid()) @db.Uuid
+  id         String            @id @default(uuid()) @db.Uuid
   url        String
   events     String[]
-  secret     String                     // HMAC signing key, encrypted
-  isActive   Boolean @default(true)
-  createdAt  DateTime @default(now())
+  secret     String // HMAC signing key, encrypted
+  isActive   Boolean           @default(true)
+  createdAt  DateTime          @default(now())
   deliveries WebhookDelivery[]
 }
 
@@ -713,17 +752,18 @@ model WebhookSubscription {
 // statusCode is null when no HTTP response arrived (refused, timeout,
 // blocked target); deliveredAt is set only on a 2xx.
 model WebhookDelivery {
-  id             BigInt @id @default(autoincrement())
-  subscriptionId String @db.Uuid
+  id             BigInt              @id @default(autoincrement())
+  subscriptionId String              @db.Uuid
   subscription   WebhookSubscription @relation(fields: [subscriptionId], references: [id])
   eventId        String
   eventType      String
   payload        Json
-  attempt        Int @default(0)
+  attempt        Int                 @default(0)
   statusCode     Int?
   error          String?
   deliveredAt    DateTime?
-  createdAt      DateTime @default(now())
+  createdAt      DateTime            @default(now())
+
   @@index([subscriptionId, createdAt])
   @@index([subscriptionId, eventId])
 }
@@ -738,24 +778,25 @@ enum IdempotencyStatus {
 }
 
 model IdempotencyRecord {
-  key          String @id
-  userId       String @db.Uuid
+  key          String            @id
+  userId       String            @db.Uuid
   endpoint     String
-  requestHash  String            // HMAC, never a bare hash — bodies carry TCKN etc.
+  requestHash  String // HMAC, never a bare hash — bodies carry TCKN etc.
   status       IdempotencyStatus
-  lockedUntil  DateTime?         // IN_PROGRESS lease
+  lockedUntil  DateTime? // IN_PROGRESS lease
   responseCode Int?
-  responseBody Json?             // encrypted envelope for sensitive responses
-  createdAt    DateTime @default(now())
+  responseBody Json? // encrypted envelope for sensitive responses
+  createdAt    DateTime          @default(now())
   expiresAt    DateTime
+
   @@index([expiresAt])
 }
 
 model SystemSetting {
-  key       String @id
+  key       String   @id
   value     Json
   updatedAt DateTime @updatedAt
-  updatedBy String? @db.Uuid
+  updatedBy String?  @db.Uuid
 }
 
 // §6.1 — "Recovery codes hashed, single-use." SHA-256 of the normalised
@@ -790,12 +831,12 @@ enum NotificationChannel {
 }
 
 enum NotificationStatus {
-  SENDING              // claimed by a worker; provider call in flight
+  SENDING // claimed by a worker; provider call in flight
   SENT
-  FAILED               // last attempt failed; BullMQ will retry
-  SKIPPED_NO_CONSENT   // customer has not consented (KVKK)
-  SKIPPED_DISABLED     // blocked by a legal gate (AUTOMATED_DEBTOR_SMS_ENABLED) with no fallback
-  SKIPPED_NO_ADDRESS   // no phone / email for the chosen channel
+  FAILED // last attempt failed; BullMQ will retry
+  SKIPPED_NO_CONSENT // customer has not consented (KVKK)
+  SKIPPED_DISABLED // blocked by a legal gate (AUTOMATED_DEBTOR_SMS_ENABLED) with no fallback
+  SKIPPED_NO_ADDRESS // no phone / email for the chosen channel
 }
 
 // §17 "Every attempt is recorded with status and provider message id, so
@@ -805,10 +846,10 @@ enum NotificationStatus {
 // masked only — the log is not a second copy of customers' contact data —
 // and the rendered body is not stored at all.
 model NotificationDeliveryLog {
-  id                String @id @default(uuid()) @db.Uuid
-  dedupeKey         String @unique
+  id                String               @id @default(uuid()) @db.Uuid
+  dedupeKey         String               @unique
   template          String
-  customerId        String? @db.Uuid
+  customerId        String?              @db.Uuid
   channel           NotificationChannel?
   language          Language?
   recipientMasked   String?
@@ -816,9 +857,9 @@ model NotificationDeliveryLog {
   provider          String?
   providerMessageId String?
   error             String?
-  attempts          Int @default(0)
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  attempts          Int                  @default(0)
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
   sentAt            DateTime?
 
   @@index([customerId, createdAt])
@@ -837,17 +878,17 @@ enum StaffNotificationType {
 }
 
 model StaffNotification {
-  id        String @id @default(uuid()) @db.Uuid
-  userId    String @db.Uuid
-  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id        String                @id @default(uuid()) @db.Uuid
+  userId    String                @db.Uuid
+  user      User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
   type      StaffNotificationType
   title     String
   body      String
   link      String
   payload   Json
-  dedupeKey String @unique
+  dedupeKey String                @unique
   readAt    DateTime?
-  createdAt DateTime @default(now())
+  createdAt DateTime              @default(now())
 
   @@index([userId, createdAt])
   @@index([userId, readAt])

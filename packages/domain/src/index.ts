@@ -4,6 +4,7 @@ export * from './audit/index.js';
 export * from './collection/index.js';
 export * from './customer/index.js';
 export * from './executive/index.js';
+export * from './forensic/index.js';
 export * from './interactionDraft/index.js';
 export * from './period/index.js';
 export * from './promise/index.js';

@@ -36,6 +36,7 @@ describe('§13.2 operation matrix — baseline (no permission, no step-up)', () 
     ['VIEW_FINANCIAL_AUDIT', [Role.SYSTEM_ADMIN, Role.GENERAL_MANAGER]],
     ['MANAGE_BRANCHES', [Role.SYSTEM_ADMIN, Role.GENERAL_MANAGER]],
     ['MANAGE_CUSTOMER_BRANCH_ACCESS', [Role.ACCOUNTING, Role.GENERAL_MANAGER]],
+    ['VIEW_FORENSIC_REPORT', [Role.ACCOUNTING, Role.GENERAL_MANAGER]],
   ];
 
   it.each(cases)('%s is allowed for exactly the eligible roles', (operation, eligibleRoles) => {

@@ -2,14 +2,17 @@ import { Worker, type Job } from 'bullmq';
 
 import { env } from './config/env.js';
 import { prisma } from './db.js';
+import { createAnthropicForensicClient, type ForensicAgentConfig } from './ai/forensicAgent.js';
 import { processExportJob } from './exports/export.service.js';
 import { bullConnection } from './jobs/connection.js';
 import { syncSweepSchedule } from './jobs/schedule.js';
 import { closeEmitter } from './realtime/emitter.js';
 import {
   deadLetterQueue,
+  forensicQueue,
   notificationQueue,
   sweepQueue,
+  type ForensicJobData,
   type NotificationJob,
   type ExportJobData,
   type ExportJobResult,
@@ -29,6 +32,7 @@ import { purgeExpiredIdempotencyRecords } from './services/idempotency.service.j
 import { dispatchDueNotifications, processNotification, type NotificationDeps } from './services/notification.service.js';
 import { istanbulDate } from './services/localDate.util.js';
 import { evaluatePromises } from './services/promise.service.js';
+import { enqueueForensicForOpenFindings, runForensicForFinding } from './services/forensic.service.js';
 import { runNightlyReconciliation } from './services/reconciliation.service.js';
 import { runDailyDueReminder } from './services/staffNotification.service.js';
 import { createWebhookProcessor } from './webhooks/webhook.service.js';
@@ -148,6 +152,22 @@ const sweepWorker = new Worker<SweepJob>(
         // job itself ran to completion.
         const result = await runNightlyReconciliation(now);
         logWithContext('info', 'nightly reconciliation job finished', { jobId: job.id, totalMismatches: result.totalMismatches });
+        // §12.4 — a forensic report for every finding still without one
+        // (tonight's and any the hook missed before). jobId per finding, so
+        // a finding is queued once however often this runs. A failure here
+        // must not fail this job: its retry would run every check again and
+        // record each finding twice. The next night picks up what was missed.
+        try {
+          const queued = await enqueueForensicForOpenFindings(async (findingId) => {
+            await forensicQueue.add('investigate', { findingId }, { jobId: `forensic-${findingId}` });
+          });
+          logWithContext('info', 'forensic jobs enqueued', { jobId: job.id, queued });
+        } catch (err: unknown) {
+          logWithContext('error', 'forensic enqueue failed — retried with the next nightly run', {
+            jobId: job.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
         return;
       }
       case 'notification-dispatch': {
@@ -201,7 +221,34 @@ const exportWorker = new Worker<ExportJobData, ExportJobResult>(
   { connection: bullConnection },
 );
 
-const workers = [riskWorker, notificationWorker, webhookWorker, promiseWorker, taskWorker, sweepWorker, exportWorker];
+// §12.4 Adli Muhasebe. The AI step only with AI_FORENSICS_ENABLED (KVKK,
+// Q9); the deterministic rules always run. Concurrency 1: findings are few
+// and each AI run is a paid, multi-step model conversation.
+const forensicAi: ForensicAgentConfig | null =
+  env.AI_FORENSICS_ENABLED && env.ANTHROPIC_API_KEY
+    ? {
+        client: createAnthropicForensicClient({ apiKey: env.ANTHROPIC_API_KEY, timeoutMs: env.AI_FORENSICS_TIMEOUT_MS }),
+        model: env.AI_FORENSICS_MODEL,
+        maxSteps: env.AI_FORENSICS_MAX_STEPS,
+        maxTokens: env.AI_FORENSICS_MAX_TOKENS,
+      }
+    : null;
+const forensicWorker = new Worker<ForensicJobData>(
+  'forensic',
+  async (job: Job<ForensicJobData>) => {
+    const result = await runForensicForFinding(job.data.findingId, {
+      ai: forensicAi,
+      repostWindowMinutes: env.FORENSIC_REPOST_WINDOW_MINUTES,
+      // attemptsMade counts the attempts already failed before this one.
+      isFinalAttempt: job.attemptsMade + 1 >= (job.opts.attempts ?? 1),
+    });
+    logWithContext('info', 'forensic job complete', { jobId: job.id, findingId: job.data.findingId, ...result });
+    return result;
+  },
+  { connection: bullConnection, concurrency: 1 },
+);
+
+const workers = [riskWorker, notificationWorker, webhookWorker, promiseWorker, taskWorker, sweepWorker, exportWorker, forensicWorker];
 
 // §12.2 retry policy: every failed attempt is counted (job_failures_total);
 // a job that has used all its attempts is copied to the dead-letter queue
@@ -215,6 +262,7 @@ attachFailureHandling(promiseWorker, deadLetterQueue);
 attachFailureHandling(taskWorker, deadLetterQueue);
 attachFailureHandling(sweepWorker, deadLetterQueue);
 attachFailureHandling(exportWorker, deadLetterQueue);
+attachFailureHandling(forensicWorker, deadLetterQueue);
 
 // Registers the §12.2 schedule entries in jobs/schedule.ts (the rest —
 // legal-candidate-flagger, risk-recompute-all, etc. — belong to later
@@ -234,7 +282,7 @@ const metricsServer = startMetricsServer(env.METRICS_PORT);
 registerSweepSchedule()
   .then(() => {
     logWithContext('info', 'worker entrypoint started — sweep schedule registered', {
-      queues: ['risk', 'notification', 'promise', 'task', 'webhook', 'sweep', 'report-export'],
+      queues: ['risk', 'notification', 'promise', 'task', 'webhook', 'sweep', 'report-export', 'forensic'],
     });
   })
   .catch((err: unknown) => {

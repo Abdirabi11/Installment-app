@@ -80,6 +80,11 @@ export type ExportJobResult = { downloadUrl: string; storageKey: string; fileNam
 // §12.2's `report-export` queue (on demand).
 export const exportQueue = new Queue<ExportJobData, ExportJobResult>('report-export', opts);
 
+// §12.4 Adli Muhasebe — one job per ReconciliationFinding without a report,
+// enqueued after nightly-reconciliation with jobId forensic-<findingId>.
+export type ForensicJobData = { findingId: string };
+export const forensicQueue = new Queue<ForensicJobData>('forensic', opts);
+
 
 // §12.2 dead-letter queue: a copy of every job that exhausted its attempts,
 // with the reason. Nothing consumes it automatically — it is the operator's

@@ -17,7 +17,8 @@
     "bundle": "node esbuild.config.js",
     "seed": "tsx --env-file=.env scripts/seed-admin.ts",
     "seed:dev": "tsx --env-file=.env scripts/seed-dev-data.ts",
-    "seed:production": "tsx --env-file=.env scripts/seed-production.ts"
+    "seed:production": "tsx --env-file=.env scripts/seed-production.ts",
+    "pretest": "docker compose up -d postgres redis minio minio-init"
   },
   "dependencies": {
     "@alacak-takip/domain": "workspace:*",
