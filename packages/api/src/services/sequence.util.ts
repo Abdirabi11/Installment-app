@@ -1,12 +1,12 @@
 import type { Prisma } from '@prisma/client';
 
-// §7 closing note: "Number generation (fileNo, receiptNo) uses per-year
-// Postgres sequences inside the creating transaction — never COUNT(*) + 1,
-// which duplicates under concurrency." The sequence name is a Postgres
-// identifier, which cannot be bound as a query parameter, so this is the one
-// place that legitimately falls back to $queryRawUnsafe/$executeRawUnsafe —
-// `now` is server-derived (never user input) and its year is range-checked
-// before it ever touches a string that reaches the database.
+
+
+
+
+
+
+
 export const nextPerYearSequenceValue = async (
   tx: Prisma.TransactionClient,
   sequenceBaseName: string,

@@ -64,9 +64,9 @@ const toPromiseDto = (p: PaymentPromise): PromiseDto => ({
   note: p.note,
 });
 
-// §13.2 "Add interaction / promise" tier (ADD_INTERACTION) — the creator
-// becomes the promise's owner (follow-up responsibility), since the schema
-// has no separate concept of who's assigned to chase it.
+
+
+
 export const createPromise = async (
   auth: AuthContext,
   input: CreatePromiseInput,
@@ -121,16 +121,16 @@ export const createPromise = async (
 
 export type PromiseSearchResult = { items: PromiseDto[]; total: number; page: number; pageSize: number };
 
-// Viewing tier, not ADD_INTERACTION — a promise is customer/file-scoped
-// data to look at, not a follow-up action. Scope is enforced the same way
-// createPromise/cancelPromise resolve it, via the Customer relation rather
-// than a denormalized branchId on PaymentPromise itself.
+
+
+
+
 export const searchPromises = async (auth: AuthContext, query: SearchPromiseInput): Promise<PromiseSearchResult> => {
   assertPromiseAccess(auth);
 
   const promised = calendarDayRange(query);
   const where: Prisma.PaymentPromiseWhereInput = {
-    // The branch filter narrows inside the caller's customer scope (§13.1).
+    
     customer: { AND: [customerScopeFilter(auth), ...(query.branchId ? [{ branchId: query.branchId }] : [])] },
     ...(promised ? { promisedAt: promised } : {}),
     ...(query.customerId ? { customerId: query.customerId } : {}),
@@ -151,10 +151,10 @@ export const searchPromises = async (auth: AuthContext, query: SearchPromiseInpu
   return { items: items.map(toPromiseDto), total, page: query.page, pageSize: query.pageSize };
 };
 
-// §8: PENDING -> KEPT | PARTIALLY_KEPT | BROKEN only via the nightly
-// evaluator. The only manual transition is PENDING -> CANCELLED — enforced
-// here since a promise that's already been evaluated (or already cancelled)
-// has nothing left for a human to change.
+
+
+
+
 export const cancelPromise = async (
   auth: AuthContext,
   promiseId: string,
@@ -193,20 +193,20 @@ export const cancelPromise = async (
 
 export type EvaluatePromisesResult = { kept: number; partiallyKept: number; broken: number };
 
-// §12.2 promise-evaluator (00:20) / §23. The pure decision (KEPT vs.
-// PARTIALLY_KEPT vs. BROKEN) lives in packages/domain — this function's job
-// is only to gather what was actually collected and apply it.
-//
-// Only PENDING promises whose promisedAt has arrived are eligible — a
-// promise for a future date hasn't had its chance to be kept yet. Once a
-// promise leaves PENDING it's excluded from the query, so rerunning this job
-// against the same day is a no-op for anything already evaluated —
-// idempotent by construction, no separate dedup key needed.
-//
-// customerId narrows to one customer — used by the CollectionPosted fan-out
-// (promiseQueue's `reevaluate` job) so a fresh payment can settle that
-// customer's promise immediately rather than waiting for the nightly sweep.
-// Omitted, it evaluates every due promise system-wide (the nightly job).
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 export const evaluatePromises = async (
   today: LocalDate,
   now: Date,
@@ -227,9 +227,9 @@ export const evaluatePromises = async (
   let broken = 0;
 
   for (const promise of duePromises) {
-    // Collections posted for this customer between the interview and the
-    // promised date (inclusive), excluding cancelled ones — a cancelled
-    // collection was never really kept toward the promise.
+    
+    
+    
     const collections = await prisma.collection.findMany({
       where: {
         customerId: promise.customerId,

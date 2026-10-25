@@ -7,18 +7,18 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { uniqueTestPhone } from './support/identity.js';
 
-// Real-database integration test — see reports.repository.test.ts for the
-// full rationale. §22's "prove the invariants hold under extreme
-// concurrency" claim is meaningless against anything but a live Postgres:
-// row locking, MVCC visibility and deadlock behaviour are exactly the
-// things a mock cannot reproduce.
+
+
+
+
+
 const envPath = fileURLToPath(new URL('../.env', import.meta.url));
 const envContent = readFileSync(envPath, 'utf-8');
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(envContent);
 if (!match?.[1]) {
   throw new Error('concurrency.test.ts requires a real DATABASE_URL in packages/api/.env to run against');
 }
-process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; 
 
 let prisma: PrismaClient;
 let Role: typeof RoleType;
@@ -99,17 +99,17 @@ describe('extreme concurrency — N parallel postCollection against one Receivab
       const auth = { userId: agent.id, role: Role.COLLECTION_AGENT, branchId: branch.id, sessionId: randomUUID() };
       const today = { year: new Date().getUTCFullYear(), month: new Date().getUTCMonth() + 1, day: new Date().getUTCDate() };
 
-      // All N requests attempt to pay the exact same 1000.00 installment in
-      // full, at the exact same instant. Only the request that acquires the
-      // InstallmentPlan row lock first can actually consume the capacity;
-      // paying it in full also brings the file's balance to zero, which
-      // recomputeInstallmentsAndFile flips to status COMPLETED in that same
-      // atomic commit. Every other request, once unblocked, re-reads the
-      // file under ReadCommitted and sees that committed COMPLETED status
-      // *before* it ever gets to the remainder/allocation logic —
-      // postCollectionCore's own status gate rejects it with FILE_NOT_ACTIVE.
-      // That clean rejection, not a crash and not a silent double-allocation,
-      // is the proof the lock held.
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
       const results = await Promise.allSettled(
         Array.from({ length: N }, (_, i) =>
           postCollection(
@@ -130,17 +130,17 @@ describe('extreme concurrency — N parallel postCollection against one Receivab
       expect(fulfilled).toHaveLength(1);
       expect(rejected).toHaveLength(N - 1);
 
-      // Every rejection must be the expected business-rule error, never a
-      // raw Postgres deadlock (40P01) or any other infrastructure failure —
-      // that would mean the lock ordering isn't actually deadlock-free.
+      
+      
+      
       for (const r of rejected) {
         if (r.status !== 'rejected') continue;
         expect(r.reason).toBeInstanceOf(DomainError);
         expect((r.reason as InstanceType<typeof DomainError>).code).toBe('FILE_NOT_ACTIVE');
       }
 
-      // The installment cache: paid exactly once, exactly the full amount —
-      // never double-paid, never partially corrupted by a losing request.
+      
+      
       const installmentAfter = await prisma.installment.findUniqueOrThrow({ where: { id: installment.id } });
       expect(installmentAfter.paidAmount.toString()).toBe('1000');
       expect(['PAID', 'PAID_EARLY']).toContain(installmentAfter.status);
@@ -148,14 +148,14 @@ describe('extreme concurrency — N parallel postCollection against one Receivab
       const fileAfter = await prisma.receivableFile.findUniqueOrThrow({ where: { id: file.id } });
       expect(fileAfter.status).toBe('COMPLETED');
 
-      // Exactly one Collection row exists — the other nine transactions
-      // rolled back before ever calling tx.collection.create.
+      
+      
       const collections = await prisma.collection.findMany({ where: { fileId: file.id } });
       expect(collections).toHaveLength(1);
       expect(collections[0]?.amount.toString()).toBe('1000');
 
-      // Σ CollectionAllocation === Σ successful Collection.amount, exactly —
-      // INV-2 holding under contention, not just in isolation.
+      
+      
       const allocations = await prisma.collectionAllocation.findMany({ where: { installmentId: installment.id } });
       const allocatedSum = allocations.reduce((sum, a) => sum + minorUnits(a.amount), 0n);
       const collectedSum = collections.reduce((sum, c) => sum + minorUnits(c.amount), 0n);
@@ -170,15 +170,15 @@ describe('extreme concurrency — N parallel postCollection against one Receivab
   it(
     'partial-capacity race: capacity for exactly 3 of 10 non-divisor payments is consumed without ever exceeding it',
     async () => {
-      // 500.00 of capacity, 10 concurrent attempts of 150.00 each (1500.00
-      // attempted — 3x the capacity). 150 does not evenly divide 500, so
-      // this also proves the "reject rather than silently partially apply"
-      // rule: the 4th (and every later) winner-of-the-lock would only have
-      // 50.00 of capacity left, produce a 100.00 remainder with no
-      // disposition, and roll back entirely rather than allocating the 50
-      // it technically could have. Capacity conservation must hold exactly
-      // regardless of which specific 3 of the 10 requests happen to win the
-      // race — the count is deterministic even though the winners aren't.
+      
+      
+      
+      
+      
+      
+      
+      
+      
       const { file, plan, installment } = await createFileWithOneInstallment('500.00');
       const PAYMENT_AMOUNT = 150_00n;
       const auth = { userId: agent.id, role: Role.COLLECTION_AGENT, branchId: branch.id, sessionId: randomUUID() };
@@ -201,7 +201,7 @@ describe('extreme concurrency — N parallel postCollection against one Receivab
       const fulfilled = results.filter((r) => r.status === 'fulfilled');
       const rejected = results.filter((r) => r.status === 'rejected');
 
-      // floor(500/150) = 3 — never more, never fewer.
+      
       expect(fulfilled).toHaveLength(3);
       expect(rejected).toHaveLength(N - 3);
 
@@ -211,14 +211,14 @@ describe('extreme concurrency — N parallel postCollection against one Receivab
         expect((r.reason as InstanceType<typeof DomainError>).code).toBe('REMAINDER_DISPOSITION_REQUIRED');
       }
 
-      // File never reaches zero balance (450 of 500 collected), so it never
-      // completes — the rejections here are the allocation/remainder rule,
-      // not the file-status gate from the exact-payoff scenario above.
+      
+      
+      
       const fileAfter = await prisma.receivableFile.findUniqueOrThrow({ where: { id: file.id } });
       expect(fileAfter.status).toBe('ACTIVE');
 
       const installmentAfter = await prisma.installment.findUniqueOrThrow({ where: { id: installment.id } });
-      expect(installmentAfter.paidAmount.toString()).toBe('450'); // 3 × 150.00, never 500+ (would over-allocate)
+      expect(installmentAfter.paidAmount.toString()).toBe('450'); 
 
       const collections = await prisma.collection.findMany({ where: { fileId: file.id } });
       expect(collections).toHaveLength(3);
@@ -239,16 +239,16 @@ describe('lock ordering — postCollection racing cancelCollection on one Receiv
   it(
     'payoff vs cancel: both commit in either order, never deadlock, and the installment cache matches its allocations',
     async () => {
-      // The deadlock this guards against: posting used to lock
-      // InstallmentPlan first and only touch ReceivableFile at the end (the
-      // COMPLETED flip in recomputeInstallmentsAndFile), while cancellation
-      // locked ReceivableFile first and then InstallmentPlan. A payoff and a
-      // cancel racing on one file each held the lock the other needed next —
-      // Postgres aborts one with 40P01. Every path now locks ReceivableFile
-      // → InstallmentPlan in that order, so one simply waits for the other.
-      //
-      // The interleaving is timing-dependent, so it is run for several
-      // rounds on a fresh file each time rather than trusted to one attempt.
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
       const ROUNDS = 15;
       const auth = { userId: agent.id, role: Role.COLLECTION_AGENT, branchId: branch.id, sessionId: randomUUID() };
       const today = { year: new Date().getUTCFullYear(), month: new Date().getUTCMonth() + 1, day: new Date().getUTCDate() };
@@ -257,7 +257,7 @@ describe('lock ordering — postCollection racing cancelCollection on one Receiv
         const fixture = await createFileWithOneInstallment('1000.00');
         const { file, installment } = fixture;
 
-        // Seed, serially: a 400.00 partial payment — the collection the race cancels.
+        
         const seed = await postCollection(
           auth,
           file.id,
@@ -268,11 +268,11 @@ describe('lock ordering — postCollection racing cancelCollection on one Receiv
           new Date(),
         );
 
-        // Race: pay off the remaining 600.00 (flips the file to COMPLETED —
-        // the ReceivableFile write) against cancelling the 400.00 seed.
-        // Either serial order is valid and both succeed: payoff-then-cancel
-        // completes the file and cancellation reopens it; cancel-then-payoff
-        // never completes it. Both end at 600.00 paid on an ACTIVE file.
+        
+        
+        
+        
+        
         const results = await Promise.allSettled([
           postCollection(
             auth,
@@ -295,8 +295,8 @@ describe('lock ordering — postCollection racing cancelCollection on one Receiv
         const fileAfter = await prisma.receivableFile.findUniqueOrThrow({ where: { id: file.id } });
         expect(fileAfter.status).toBe('ACTIVE');
 
-        // The cache agrees with the append-only allocation rows (reversals
-        // included as negatives) and with the collections still standing.
+        
+        
         const allocations = await prisma.collectionAllocation.findMany({ where: { installmentId: installment.id } });
         const allocatedSum = allocations.reduce((sum, a) => sum + minorUnits(a.amount), 0n);
         const standing = await prisma.collection.findMany({ where: { fileId: file.id, cancelledAt: null } });

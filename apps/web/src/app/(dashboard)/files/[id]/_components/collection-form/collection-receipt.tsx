@@ -24,8 +24,8 @@ type CollectionReceiptProps = {
   hideFileLink?: boolean;
 };
 
-// The server's own answer — receipt number and the allocation it actually
-// made (which, if the file changed in between, may differ from the preview).
+
+
 export function CollectionReceipt({ collection, rowsAtSubmit, disposition, fileId, onAnother, anotherLabel = 'Yeni Tahsilat', hideFileLink = false }: CollectionReceiptProps) {
   const remainder = BigInt(collection.remainder);
   return (

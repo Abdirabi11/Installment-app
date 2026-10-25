@@ -41,19 +41,19 @@ const toTaskDto = (t: CollectionTask): TaskDto => ({
 
 export type TaskSearchResult = { items: TaskDto[]; total: number; page: number; pageSize: number };
 
-// Viewing tier — same as View file/statement (§13.2), not ADD_INTERACTION.
-// CollectionTask has no Prisma relation to ReceivableFile (just a bare
-// fileId column, unlike PaymentPromise's `customer` relation), so scope
-// can't be a nested relation filter the way searchPromises's is — the
-// caller's visible file ids are looked up directly instead. Only done when
-// the scope is actually restrictive (agent/branch manager); accounting/GM's
-// fileScopeFilter is `{}` (every file), so there's nothing to look up.
+
+
+
+
+
+
+
 export const searchTasks = async (auth: AuthContext, query: SearchTaskInput): Promise<TaskSearchResult> => {
   assertTaskAccess(auth);
 
-  // CollectionTask has no relations, so scope and the branch filter both
-  // resolve to the file ids they allow. The branch narrows inside the
-  // caller's scope (§13.1), never replaces it.
+  
+  
+  
   const scope = fileScopeFilter(auth);
   const fileFilter: Prisma.ReceivableFileWhereInput = { AND: [scope, ...(query.branchId ? [{ branchId: query.branchId }] : [])] };
   const scopedFileIds =
@@ -83,15 +83,15 @@ export const searchTasks = async (auth: AuthContext, query: SearchTaskInput): Pr
   return { items: items.map(toTaskDto), total, page: query.page, pageSize: query.pageSize };
 };
 
-// §13.2 "Add interaction / promise" tier (ADD_INTERACTION) — a manually
-// created follow-up task, same tier as adding an interaction. autoCreated is
-// always false here; true is reserved for aging.service.ts's
-// agingTaskGenerator.
-// A task's owner must be someone who can actually work it: an active user
-// in a business role whose own §13.1 scope includes the task's file — the
-// same fileScopeFilter every read uses. Without this an arbitrary ownerId
-// was stored as given: a typo, a deactivated user, a SYSTEM_ADMIN, or an
-// agent in another branch who could never open the file.
+
+
+
+
+
+
+
+
+
 const assertValidTaskOwner = async (ownerId: string, fileId: string): Promise<void> => {
   const owner = await prisma.user.findUnique({ where: { id: ownerId }, select: { id: true, role: true, branchId: true, isActive: true } });
   if (!owner || !owner.isActive || owner.role === Role.SYSTEM_ADMIN) {

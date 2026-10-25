@@ -4,17 +4,17 @@ import { describe, expect, it } from 'vitest';
 
 import { buildCsv, buildExcelWorkbook, buildPdfReport, NO_DATA_TEXT, type ReportDocument } from '../src/exports/renderers.js';
 
-// The report files' content (renderers.ts), without the queue or storage
-// around them: Turkish headers, names instead of ids, lira instead of raw
-// kuruş, Turkish letters that survive, and a CSV a Turkish Excel opens in
-// columns. Each assertion is one of the bugs the Beta audit found.
+
+
+
+
 
 const BRANCH_A = '11111111-1111-4111-8111-111111111111';
 const BRANCH_B = '22222222-2222-4222-8222-222222222222';
 const names: Record<string, string> = { [BRANCH_A]: 'Ataşehir Şubesi', [BRANCH_B]: 'İstwest Şubesi' };
 const lookups: ReportDocument['lookups'] = { branchName: (id) => (id ? (names[id] ?? null) : null), staffName: () => null };
 
-// 26.000,00 ₺ overdue in Ataşehir — stored as 2600000 kuruş.
+
 const aging = (rows: ReportDocument['rows'] = [
   { branchId: BRANCH_A, bucket: 'FOLLOW_UP', fileCount: 3, installmentCount: 4, totalOverdueAmount: '2600000' },
   { branchId: BRANCH_A, bucket: null, fileCount: 3, installmentCount: 4, totalOverdueAmount: '2600000' },
@@ -35,11 +35,11 @@ const pdfPages = (pdf: Buffer): number => (pdf.toString('latin1').match(/\/Type 
 describe('CSV', () => {
   it('is ";"-separated with Turkish headers, the branch name, and lira with a decimal comma', () => {
     const text = buildCsv(aging()).toString('utf8');
-    expect(text.startsWith('﻿')).toBe(true); // BOM: Excel keeps ş, ğ, İ
+    expect(text.startsWith('﻿')).toBe(true); 
     const lines = text.slice(1).trimEnd().split('\r\n');
     expect(lines).toEqual([
       'Şube;Gecikme Grubu;Dosya;Taksit;Gecikmiş Tutar (₺)',
-      'Ataşehir Şubesi;Takip (8–30 gün);3;4;26000,00', // not 2600000
+      'Ataşehir Şubesi;Takip (8–30 gün);3;4;26000,00', 
       'Ataşehir Şubesi;Şube Toplamı;3;4;26000,00',
     ]);
   });
@@ -115,19 +115,19 @@ describe('Excel', () => {
     const sheet = await read(await buildExcelWorkbook(aging()));
     expect(sheet.name).toBe('Yaşlandırma Raporu');
     expect(sheet.getCell('A1').value).toBe('Yaşlandırma Raporu');
-    const headerRow = sheet.getRow(6); // row 1 title, 2–4 meta lines, 5 blank
+    const headerRow = sheet.getRow(6); 
     expect(headerRow.values).toEqual([undefined, 'Şube', 'Gecikme Grubu', 'Dosya', 'Taksit', 'Gecikmiş Tutar']);
     const first = sheet.getRow(7);
     expect(first.getCell(1).value).toBe('Ataşehir Şubesi');
     expect(first.getCell(2).value).toBe('Takip (8–30 gün)');
-    expect(first.getCell(5).value).toBe(26000); // a number an accountant can sum — not "2600000"
+    expect(first.getCell(5).value).toBe(26000); 
     expect(first.getCell(5).numFmt).toBe('#,##0.00 "₺"');
     expect(first.getCell(3).value).toBe(3);
   });
 
   it('emphasises roll-up rows and keeps the header in view', async () => {
     const sheet = await read(await buildExcelWorkbook(aging()));
-    expect(sheet.getRow(8).font?.bold).toBe(true); // "Şube Toplamı"
+    expect(sheet.getRow(8).font?.bold).toBe(true); 
     expect(sheet.getRow(7).font?.bold).not.toBe(true);
     expect(sheet.views[0]).toMatchObject({ state: 'frozen', ySplit: 6 });
   });
@@ -141,7 +141,7 @@ describe('Excel', () => {
   });
 
   it('never rounds: an amount beyond exact double range is written as text', async () => {
-    const huge = '99999999999999999'; // 17 digits of kuruş, above 2^53
+    const huge = '99999999999999999'; 
     const sheet = await read(await buildExcelWorkbook(aging([{ branchId: BRANCH_A, bucket: 'EARLY', fileCount: 1, installmentCount: 1, totalOverdueAmount: huge }])));
     expect(sheet.getRow(7).getCell(5).value).toBe('999.999.999.999.999,99 ₺');
   });

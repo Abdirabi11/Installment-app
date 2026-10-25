@@ -15,9 +15,9 @@ export const searchCollections = async (params: CollectionSearchParams): Promise
   return response.data;
 };
 
-// Idempotency-Key (INV-13) is a request header, not a body field —
-// idempotencyKeyHeaderSchema (packages/shared) validates it as
-// 'idempotency-key' before the body schema even runs.
+
+
+
 export const postCollection = async (fileId: string, input: PostCollectionRequest, idempotencyKey: string): Promise<CollectionDto> => {
   const response = await apiClient.post<CollectionDto>(`/files/${fileId}/collections`, input, {
     headers: { 'Idempotency-Key': idempotencyKey },
@@ -38,9 +38,9 @@ export const cancelCollection = async (
   return response.data;
 };
 
-// A posting (or cancellation) changes the file's installments, its
-// statement, the collection list, the customer's file list and the
-// dashboard figures — everything that shows money for this file.
+
+
+
 export const invalidateAfterCollectionChange = async (queryClient: QueryClient, fileId: string): Promise<void> => {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ['plan', fileId] }),
@@ -49,22 +49,22 @@ export const invalidateAfterCollectionChange = async (queryClient: QueryClient, 
     queryClient.invalidateQueries({ queryKey: ['collections'] }),
     queryClient.invalidateQueries({ queryKey: ['files'] }),
     queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
-    // Raporlar: every live report and the aging drill-through (['report', …]).
+    
     queryClient.invalidateQueries({ queryKey: ['report'] }),
-    // Overpayments bank advances; cancellations void them; applications use them.
+    
     queryClient.invalidateQueries({ queryKey: ['customer-advances'] }),
     queryClient.invalidateQueries({ queryKey: ['collection'] }),
   ]);
 };
 
-// One collection with its allocations and the reasons (if any) it cannot be
-// corrected — financialReads.service.ts's CollectionDetailDto.
+
+
 export const getCollectionDetail = async (collectionId: string): Promise<CollectionDetail> =>
   (await apiClient.get<CollectionDetail>(`/collections/${collectionId}`)).data;
 
-// §17 correction: cancels the original and posts the replacement in one
-// transaction (CANCEL_COLLECTION — PERM+2FA; callers wrap it in withStepUp).
-// The Idempotency-Key also becomes the replacement's own idempotency key.
+
+
+
 export const correctCollection = async (
   fileId: string,
   collectionId: string,

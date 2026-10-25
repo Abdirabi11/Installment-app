@@ -9,7 +9,7 @@ import { validate } from '../middlewares/validate.middleware.js';
 
 export const forensicRouter: RouterType = Router();
 
-// §12.4 Adli Muhasebe — read-only: the report is written by the worker.
+
 forensicRouter.get(
   '/reconciliation/findings/:findingId/forensic-report',
   authMiddleware,

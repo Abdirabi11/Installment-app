@@ -6,12 +6,12 @@ import Link from 'next/link';
 import { CLICKABLE, Card, shareBps, tl } from './visuals';
 import { collectionsHref, monthOutlookExpectedHref, monthOutlookMissedHref } from '@/lib/drilldown';
 
-// The month outlook: what came in this month, what this month should have
-// brought and didn't, what next month should bring. Three side-by-side
-// bars on one scale (the largest of the three is full height); each
-// height is an exact bigint share of it, so a bar never disagrees with the
-// amount printed above it. Both installment figures follow the effective
-// due date (§8.1): a carried remainder counts where it moved to.
+
+
+
+
+
+
 
 const MONTH_LONG = new Intl.DateTimeFormat('tr-TR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const LONG_DATE = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'long', timeZone: 'UTC' });
@@ -33,7 +33,7 @@ type Bar = {
   barClass: string;
   valueClass: string;
   href?: string | undefined;
-  linkHint: string; // what the link opens, for screen readers
+  linkHint: string; 
 };
 
 export function MonthOutlookChart({ s }: { s: ExecutiveSummary }) {
@@ -46,7 +46,7 @@ export function MonthOutlookChart({ s }: { s: ExecutiveSummary }) {
       amount: o.collectedThisMonth,
       barClass: 'bg-emerald-500',
       valueClass: 'text-emerald-700',
-      // Exactly the collections this bar sums: non-cancelled, paid this month so far.
+      
       href: collectionsHref({ dateFrom: `${o.month}-01`, dateTo: s.asOf }),
       linkHint: 'tahsilatları aç',
     },
@@ -57,8 +57,8 @@ export function MonthOutlookChart({ s }: { s: ExecutiveSummary }) {
       amount: o.missedThisMonth,
       barClass: 'bg-rose-500',
       valueClass: 'text-rose-600',
-      // Exactly the files this bar sums: still owed on a day of this month
-      // before today, by effective due date. None on the 1st (empty window).
+      
+      
       href: monthOutlookMissedHref(o.month, s.asOf),
       linkHint: 'geciken dosyaları aç',
     },
@@ -69,7 +69,7 @@ export function MonthOutlookChart({ s }: { s: ExecutiveSummary }) {
       amount: o.expectedNextMonth,
       barClass: 'bg-sky-500',
       valueClass: 'text-sky-700',
-      // Exactly the files this bar sums: still owed on a day of next month.
+      
       href: monthOutlookExpectedHref(o.nextMonth),
       linkHint: 'gelecek ay vadeli dosyaları aç',
     },
@@ -90,7 +90,7 @@ export function MonthOutlookChart({ s }: { s: ExecutiveSummary }) {
                 <div
                   title={`${b.label}: ${tl(b.amount)}`}
                   className={`w-full max-w-24 rounded-t-lg transition-[height,filter] duration-700 ${b.barClass} ${b.href ? 'group-hover:brightness-110' : ''}`}
-                  // A non-zero amount always shows at least a sliver.
+                  
                   style={{ height: `${Math.max(bps / 100, hasAmount ? 2 : 0)}%` }}
                 />
               </div>

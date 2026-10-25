@@ -15,11 +15,11 @@ import type { FrontDeskCollection, FrontDeskInstallment, FrontDeskList, FrontDes
 import { dateInputToLocalDate, formatLocalDate } from '@/lib/local-date';
 import { formatCount, formatMinorUnits } from '@/lib/money-format';
 
-// ══════════ Banko Ekranı ══════════
-// The front desk's day at a glance: what should come in, what came in,
-// what was missed. The API scopes every list from the token — an agent sees
-// the patients assigned to them, a branch manager the whole branch — so
-// this component never sends a branch or staff filter.
+
+
+
+
+
 
 const PAGE_SIZE = 10;
 
@@ -38,8 +38,8 @@ export function FrontDeskPanel({ scope }: { scope: 'own' | 'branch' }) {
   const [active, setActive] = useState<FrontDeskList>('expected');
   const [pages, setPages] = useState<Record<FrontDeskList, number>>({ expected: 1, collected: 1, missed: 1 });
 
-  // Keys start with 'dashboard' so a posted or cancelled collection
-  // (dashboard:invalidate over the socket) refreshes all three lists.
+  
+  
   const expected = useQuery({
     queryKey: ['dashboard', 'front-desk', 'expected', period, pages.expected],
     queryFn: () => getFrontDeskExpected({ window: period, page: pages.expected, pageSize: PAGE_SIZE }),
@@ -136,8 +136,8 @@ export function FrontDeskPanel({ scope }: { scope: 'own' | 'branch' }) {
 const th = 'px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-slate-500';
 const td = 'px-3 py-2 text-slate-700';
 
-// Patient and file, with the file's Alacak Türü badge beside the file number
-// so the desk sees Tedavi / Ortodonti without opening the file.
+
+
 function PatientCells({ row }: { row: { customerId: string; customerName: string; fileId: string; fileNo: string; fileType: FrontDeskInstallment['fileType'] } }) {
   return (
     <>

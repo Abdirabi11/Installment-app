@@ -19,10 +19,10 @@ type CreateWebhookFormProps = {
   onClose: () => void;
 };
 
-// §19 — CREATE_WEBHOOK needs a fresh TOTP step-up: the first POST comes
-// back 403 STEP_UP_REQUIRED (before anything is created), withStepUp opens
-// the code prompt, and the same request — same Idempotency-Key — is sent
-// again. The signing secret in the response is shown once.
+
+
+
+
 export function CreateWebhookForm({ requestStepUp, onClose }: CreateWebhookFormProps) {
   const queryClient = useQueryClient();
   const { key, renew } = useIdempotencyKey();
@@ -46,7 +46,7 @@ export function CreateWebhookForm({ requestStepUp, onClose }: CreateWebhookFormP
     },
     onError: (error) => {
       if (getApiErrorCode(error) === 'WEBHOOK_URL_NOT_ALLOWED') {
-        // The server says exactly why (https only, private address, …).
+        
         setError('url', { message: `Bu adres kabul edilmiyor: ${getApiErrorMessage(error)}` });
         setFormError(null);
         return;
@@ -58,7 +58,7 @@ export function CreateWebhookForm({ requestStepUp, onClose }: CreateWebhookFormP
   });
 
   const finish = (): void => {
-    mutation.reset(); // drops the secret
+    mutation.reset(); 
     onClose();
   };
 

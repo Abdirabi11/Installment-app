@@ -9,9 +9,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SmtpSender } from '../src/comms/smtpSender.js';
 import { TwilioSmsSender } from '../src/comms/twilioSender.js';
 
-// The real adapters against mock transports: a local HTTP server standing in
-// for Twilio's Messages API, and Nodemailer's own jsonTransport (the real
-// library, no network) for SMTP.
+
+
+
 
 type Captured = { url: string; auth: string; contentType: string; form: URLSearchParams };
 let server: Server;

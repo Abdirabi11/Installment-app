@@ -1,9 +1,9 @@
 import type { LocalDateInput, PaymentMethodInput } from '@alacak-takip/shared';
 import type { ListFilterParams } from './list-filters';
 
-// allocationModeSchema/remainderDispositionSchema (packages/shared) with
-// their MANUAL split amounts and everything else already a plain
-// string/uuid — no bigint fields to re-type here, unlike CreateFileRequest.
+
+
+
 export type AllocationModeRequest =
   | { kind: 'AUTO' }
   | { kind: 'TARGETED'; installmentId: string }
@@ -22,7 +22,7 @@ export type PostCollectionRequest = {
   targetedAcknowledged?: boolean;
 };
 
-// Mirrors packages/api/src/services/collection.service.ts's CollectionDto.
+
 export type CollectionDto = {
   id: string;
   receiptNo: string;
@@ -42,17 +42,17 @@ export type CollectionDto = {
 
 export type CancelCollectionResult = { collectionId: string; cancelledAt: string };
 
-// Mirrors packages/api/src/services/collection.service.ts's
-// CollectionListItem — a leaner shape than CollectionDto above (no
-// allocations/remainder/warnings, which are transient results of the
-// allocation computed at post time, not stored columns).
+
+
+
+
 export type CollectionListItem = {
   id: string;
   receiptNo: string;
   fileId: string;
   fileNo: string;
   customerId: string;
-  customerName: string; // Hasta Adı
+  customerName: string; 
   amount: string;
   currency: string;
   paidAt: string;
@@ -81,7 +81,7 @@ export type CorrectionBlocker =
   | 'COLLECTION_ADVANCE_IN_USE'
   | 'NO_ACTIVE_PLAN';
 
-// Mirrors packages/api/src/services/financialReads.service.ts's CollectionDetailDto.
+
 export type CollectionDetail = CollectionListItem & {
   fundedByAdvanceId: string | null;
   allocations: Array<{ installmentId: string; amount: string }>;

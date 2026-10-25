@@ -10,7 +10,7 @@ import { validate } from '../middlewares/validate.middleware.js';
 
 export const promiseRouter: RouterType = Router();
 
-// Viewing tier — same as View file/statement (§13.2), not ADD_INTERACTION.
+
 promiseRouter.get(
   '/promises',
   authMiddleware,
@@ -20,7 +20,7 @@ promiseRouter.get(
   searchPromisesHandler,
 );
 
-// §13.2 "Add interaction / promise" tier — ADD_INTERACTION.
+
 promiseRouter.post(
   '/promises',
   authMiddleware,

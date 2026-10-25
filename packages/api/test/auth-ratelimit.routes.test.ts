@@ -6,16 +6,16 @@ import { fileURLToPath } from 'node:url';
 import type { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-// §6.4 — the auth tier. Login / 2FA: 10 failed attempts per 5 min per IP
-// (successes are free, so a branch office signing in together from one
-// shared IP never locks itself out) plus 5 per 15 min per account.
-// Refresh / logout: their own counter, 30 failures per 5 min per IP.
-// Through the real app and the real Redis-backed limiter; every request
-// here comes from 127.0.0.1, i.e. one shared office IP.
+
+
+
+
+
+
 const envText = readFileSync(fileURLToPath(new URL('../.env', import.meta.url)), 'utf-8');
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(envText);
 if (!match?.[1]) throw new Error('auth-ratelimit.routes.test.ts requires DATABASE_URL in packages/api/.env');
-process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; 
 
 const TAG = `ARL-${Date.now()}`;
 const PASSWORD = 'Correct-Horse-Battery-2026!';
@@ -55,7 +55,7 @@ beforeAll(async () => {
     await prisma.$disconnect();
   };
 
-  // A collection agent (no mandatory MFA): a correct password logs straight in.
+  
   branchId = (await prisma.branch.create({ data: { code: `${TAG}-B`, name: `${TAG} Branch` } })).id;
   userEmail = `${TAG.toLowerCase()}@example.com`;
   userId = (
@@ -92,8 +92,8 @@ const login = (email: string, password = 'wrong-password-123') =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email, password }),
   });
-// A different, unknown account per attempt, so only the per-IP limiter can
-// be the one that trips.
+
+
 let n = 0;
 const sprayLogin = () => login(`nobody-${TAG.toLowerCase()}-${++n}@example.com`);
 
@@ -107,11 +107,11 @@ describe('§6.4 login: 10 failed attempts per 5 min per IP', () => {
   });
 
   it('successful logins do not count: an office signing in together from one IP is never locked out', async () => {
-    for (let i = 1; i < AUTH_IP_FAILURES; i++) await sprayLogin(); // nine failures
+    for (let i = 1; i < AUTH_IP_FAILURES; i++) await sprayLogin(); 
     for (let i = 1; i <= 3; i++) {
       expect((await login(userEmail, PASSWORD)).status, `success #${i}`).toBe(200);
     }
-    expect((await sprayLogin()).status).toBe(401); // the tenth failure still goes through
+    expect((await sprayLogin()).status).toBe(401); 
     expect((await sprayLogin()).status).toBe(429);
   });
 
@@ -128,7 +128,7 @@ describe('§6.4 refresh / logout: their own counter, 30 failures per 5 min per I
   it('thirty failed refreshes are answered; the thirty-first gets 429', async () => {
     expect(REFRESH_FAILURES).toBe(30);
     for (let i = 1; i <= REFRESH_FAILURES; i++) {
-      expect((await refresh()).status, `refresh #${i}`).toBe(401); // no cookie: rejected by the handler, not the limiter
+      expect((await refresh()).status, `refresh #${i}`).toBe(401); 
     }
     expect((await refresh()).status).toBe(429);
   });

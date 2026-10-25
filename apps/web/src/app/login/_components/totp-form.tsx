@@ -15,8 +15,8 @@ type TotpFormProps = {
   onSuccess: () => void;
 };
 
-// loginTotpSchema, also straight from @alacak-takip/shared — mfaToken is
-// the short-lived challenge from the first step, code is the 6-digit TOTP.
+
+
 export function TotpForm({ mfaToken, onBack, onSuccess }: TotpFormProps) {
   const setSession = useAuthStore((s) => s.setSession);
 

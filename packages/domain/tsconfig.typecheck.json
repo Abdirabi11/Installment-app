@@ -1,6 +1,6 @@
 {
-  // See packages/api/tsconfig.typecheck.json — same reason: the build config
-  // only covers src/, so the domain's tests were never type-checked.
+  
+  
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": true,

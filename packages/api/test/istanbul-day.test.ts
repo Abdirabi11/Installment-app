@@ -8,18 +8,18 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { uniqueTestPhone } from './support/identity.js';
 
-// "Today" is the İstanbul calendar day everywhere (§4.2) — never the UTC
-// day, which is still yesterday from 00:00 to 03:00 İstanbul time. Every
-// instant below is fixed inside that window: 21:30 UTC on 10 March is
-// 00:30 on 11 March in İstanbul.
+
+
+
+
 const envPath = fileURLToPath(new URL('../.env', import.meta.url));
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(readFileSync(envPath, 'utf-8'));
 if (!match?.[1]) {
   throw new Error('istanbul-day.test.ts requires a real DATABASE_URL in packages/api/.env to run against');
 }
-process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; 
 
-const NIGHT = new Date('2026-03-10T21:30:00.000Z'); // 00:30, 11 March, İstanbul
+const NIGHT = new Date('2026-03-10T21:30:00.000Z'); 
 const TAG = `IST-${Date.now()}`;
 
 describe('İstanbul calendar day helpers', () => {
@@ -34,7 +34,7 @@ describe('İstanbul calendar day helpers', () => {
   it("the web app's date-input default (istanbulIsoDay) is the İstanbul day too", async () => {
     const { istanbulIsoDay } = await import('@alacak-takip/shared');
     expect(istanbulIsoDay(NIGHT)).toBe('2026-03-11');
-    expect(istanbulIsoDay(new Date('2026-10-31T21:15:00.000Z'))).toBe('2026-11-01'); // month boundary
+    expect(istanbulIsoDay(new Date('2026-10-31T21:15:00.000Z'))).toBe('2026-11-01'); 
     expect(istanbulIsoDay(new Date('2026-03-10T20:00:00.000Z'))).toBe('2026-03-10');
   });
 });
@@ -42,9 +42,9 @@ describe('İstanbul calendar day helpers', () => {
 describe('nightly schedule (BullMQ job schedulers)', () => {
   it('registers every entry in İstanbul time, removes stale pre-zone repeatables, and is idempotent', async () => {
     const { SWEEP_SCHEDULE, SWEEP_SCHEDULE_TZ, syncSweepSchedule } = await import('../src/jobs/schedule.js');
-    const queue = new Queue(`${TAG}-sweep`, { connection: { url: process.env['REDIS_URL'] ?? 'redis://localhost:6379' } });
+    const queue = new Queue(`${TAG}-sweep`, { connection: { url: process.env['REDIS_URL'] ?? 'redis:
     try {
-      // What earlier versions registered: a zone-less repeatable (host time).
+      
       await queue.add('daily-status-sweep', {}, { repeat: { pattern: '5 0 * * *' } });
 
       const first = await syncSweepSchedule(queue);
@@ -55,7 +55,7 @@ describe('nightly schedule (BullMQ job schedulers)', () => {
       for (const { name, pattern } of SWEEP_SCHEDULE) {
         expect(schedulers.find((s) => s.key === name)).toMatchObject({ pattern, tz: SWEEP_SCHEDULE_TZ });
       }
-      // Exactly one pending run per scheduler — the stale one's was cancelled.
+      
       expect((await queue.getDelayed()).filter((j) => j.name === 'daily-status-sweep')).toHaveLength(1);
 
       const second = await syncSweepSchedule(queue);
@@ -100,7 +100,7 @@ describe('collection posting and cancellation in the 00:00–03:00 İstanbul win
     const plan = await prisma.installmentPlan.create({
       data: { fileId, version: 1, planType: 'EQUAL', intervalType: 'MONTHLY', installmentCount: 1, status: 'ACTIVE', activatedAt: new Date('2026-03-01T09:00:00.000Z') },
     });
-    // Due 10 March: yesterday in İstanbul at NIGHT, but still "today" in UTC.
+    
     installmentId = (await prisma.installment.create({
       data: { planId: plan.id, seq: 1, dueDate: new Date('2026-03-10T00:00:00.000Z'), amount: '1000.00', paidAmount: '0.00', status: 'OVERDUE' },
     })).id;
@@ -124,8 +124,8 @@ describe('collection posting and cancellation in the 00:00–03:00 İstanbul win
     const auth = { userId: agentId, role: Role.COLLECTION_AGENT, branchId, sessionId: randomUUID() };
     const meta = { ip: null, userAgent: null };
 
-    // paidAt is İstanbul's "today" (11 March) — accepted as not-in-the-future
-    // by the posting controls, which already used İstanbul's day.
+    
+    
     const posted = await collections.postCollection(
       auth,
       fileId,

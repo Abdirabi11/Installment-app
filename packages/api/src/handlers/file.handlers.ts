@@ -21,7 +21,7 @@ const requestMeta = (req: Request) => ({
 export const createFileHandler = async (req: Request, res: Response): Promise<void> => {
   const auth = requireAuth(req);
   const input = req.body as CreateFileInput;
-  // "Today" computed once per request and threaded down — §4.2.
+  
   const file = await createFile(auth, input, getTraceContext(), requestMeta(req), new Date());
   res.status(201).json(file);
 };

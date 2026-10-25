@@ -122,8 +122,8 @@ describe('allocate — AUTO mode', () => {
 
 describe('allocate — TARGETED mode', () => {
   it('allocates to the target up to its remaining, no excess', () => {
-    // Dates after TODAY (2026-06-15) — neither installment is overdue, so
-    // this test is isolated from the WARN_OLDER_OVERDUE_EXISTS behaviour.
+    
+    
     const installments = [inst('i1', 1, d(2026, 7, 1), 1000n), inst('i2', 2, d(2026, 8, 1), 1000n)];
     const result = allocate(600n, installments, { kind: 'TARGETED', installmentId: 'i2' }, TODAY);
     expect(result).toEqual({
@@ -133,7 +133,7 @@ describe('allocate — TARGETED mode', () => {
   });
 
   it('cascades excess to AUTO across the remaining open installments', () => {
-    // Dates after TODAY (2026-06-15) — isolated from the overdue warning.
+    
     const installments = [
       inst('i1', 1, d(2026, 7, 1), 500n),
       inst('i2', 2, d(2026, 8, 1), 1000n),
@@ -145,7 +145,7 @@ describe('allocate — TARGETED mode', () => {
       value: {
         allocations: [
           { installmentId: 'i2', amount: 1000n },
-          { installmentId: 'i1', amount: 200n }, // cascade picks the oldest due date, not i3
+          { installmentId: 'i1', amount: 200n }, 
         ],
         remainder: 0n,
         warnings: [],
@@ -169,8 +169,8 @@ describe('allocate — TARGETED mode', () => {
 
   it('emits WARN_OLDER_OVERDUE_EXISTS when an older, overdue installment was bypassed', () => {
     const installments = [
-      inst('overdue', 1, d(2026, 1, 1), 500n), // before TODAY (2026-06-15) — overdue
-      inst('target', 2, d(2026, 7, 1), 500n), // after TODAY — not yet due
+      inst('overdue', 1, d(2026, 1, 1), 500n), 
+      inst('target', 2, d(2026, 7, 1), 500n), 
     ];
     const result = allocate(500n, installments, { kind: 'TARGETED', installmentId: 'target' }, TODAY);
     expect(result.ok).toBe(true);
@@ -181,7 +181,7 @@ describe('allocate — TARGETED mode', () => {
 
   it('does not warn when the older installment is not yet overdue (merely earlier)', () => {
     const installments = [
-      inst('earlier-not-due', 1, d(2026, 7, 1), 500n), // after TODAY — earlier than target but not overdue
+      inst('earlier-not-due', 1, d(2026, 7, 1), 500n), 
       inst('target', 2, d(2026, 8, 1), 500n),
     ];
     const result = allocate(500n, installments, { kind: 'TARGETED', installmentId: 'target' }, TODAY);
@@ -242,9 +242,9 @@ describe('allocate — MANUAL mode', () => {
   });
 
   it('rejects when a split exceeds the installment remaining debt (INV-3)', () => {
-    const installments = [inst('i1', 1, d(2026, 1, 1), 1000n, 800n)]; // only 200 remaining
+    const installments = [inst('i1', 1, d(2026, 1, 1), 1000n, 800n)]; 
     const result = allocate(200n, installments, { kind: 'MANUAL', splits: [{ installmentId: 'i1', amount: 200n }] }, TODAY);
-    expect(result.ok).toBe(true); // exactly at the cap is fine
+    expect(result.ok).toBe(true); 
 
     const overResult = allocate(
       201n,

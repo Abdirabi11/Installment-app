@@ -31,12 +31,12 @@ const assertCollectionAccess = (auth: AuthContext): void => {
   }
 };
 
-// ══════════ Domain events — collected inside the tx, emitted after commit ══════════
-// §11.1: "Events are emitted after commit, never inside the transaction. An
-// event for a rolled-back transaction is a lie." Persisted to
-// DomainEventLog before dispatch (the debugging trail when a notification
-// goes missing), then handed to the real in-process emitter — whose
-// registered fan-out handlers (events/fanout.ts) turn it into BullMQ jobs.
+
+
+
+
+
+
 type PendingEvent = {
   domainEvent: DomainEvent;
   aggregateId: string;
@@ -55,18 +55,18 @@ const persistAndEmitEvent = async (event: PendingEvent): Promise<void> => {
   events.emit(event.domainEvent);
 };
 
-// ══════════ Remainder disposition — §9, INV-7 ══════════
-// ADVANCE and OFFSET are fully implemented (self-contained ledger/advance
-// writes). REFUND is audit-flagged only — issuing an actual Refund row is
-// the separately authorised issueRefund() (REFUND_ISSUE), Step 2.
-// Both ADVANCE and REFUND dispositions record the exact same thing — a
-// claimable CustomerAdvance balance. The schema has no "earmarked for
-// refund" concept distinct from a generic advance; amount/usedAmount is the
-// only trackable balance it supports. Recording REFUND this way is what
-// lets issueRefund() (Step 2) later validate "does the customer actually
-// have this much available" against real data, rather than trusting an
-// untracked flag — without it, INV-7's "overpayment is never discarded"
-// would hold only narratively (via the audit log), not actionably.
+
+
+
+
+
+
+
+
+
+
+
+
 const createAdvanceFromRemainder = async (
   tx: Prisma.TransactionClient,
   params: { customerId: string; fileId: string; currency: string; amount: bigint; collectionId: string; now: Date },
@@ -80,9 +80,9 @@ const createAdvanceFromRemainder = async (
       sourceCollectionId: params.collectionId,
     },
   });
-  // Customer-level: this credit is the customer's banked money, not a
-  // reduction of this file's debt (the file's share was booked as the
-  // COLLECTION credit). fileId records where it came from.
+  
+  
+  
   await tx.ledgerEntry.create({
     data: {
       customerId: params.customerId,
@@ -131,18 +131,18 @@ const applyRemainderDisposition = async (
           'targetFileId must be an ACTIVE file belonging to the same customer',
         );
       }
-      // The target is a second file this posting writes to (its ledger), so
-      // it must be in the caller's scope too — same customer is not enough:
-      // that customer's other files may sit in another branch or be assigned
-      // to another agent.
+      
+      
+      
+      
       await assertFileInScope(tx, params.auth, params.disposition.targetFileId);
-      // §9 OFFSET = bank the remainder as an advance, then apply that advance
-      // to the target file — the same bookkeeping as POST /advances/apply
-      // (allocations on the target's installments, a balanced ADVANCE_APPLIED
-      // pair), inside this transaction. Both files were locked up front, in
-      // id order (postCollectionCore), so the target lock taken below is a
-      // no-op. If the target owes less than the remainder, what is left
-      // simply stays in the advance.
+      
+      
+      
+      
+      
+      
+      
       const advanceId = await createAdvanceFromRemainder(tx, params, `Overpayment offset to file ${params.disposition.targetFileId}`);
       await applyAdvanceToFile(tx, {
         auth: params.auth,
@@ -158,34 +158,34 @@ const applyRemainderDisposition = async (
   }
 };
 
-// Posting-control limits (env.ts), in minor units for the domain check.
+
 const COLLECTION_LIMITS = {
   backdateWindowDays: env.BACKDATE_WINDOW_DAYS,
   maxCollectionAmount: BigInt(env.COLLECTION_MAX_TRY) * 100n,
   staffOverpaymentLimit: BigInt(env.STAFF_OVERPAYMENT_LIMIT_TRY) * 100n,
 };
-// Who may backdate past the window and handle large or refundable
-// overpayments: everyone above a collection agent.
+
+
 const SUPERVISOR_ROLES: ReadonlySet<Role> = new Set([Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER]);
 
-// ══════════ Lock hierarchy for financial mutations on a file — §9.1 ══════════
-// Every transaction that changes a file's installments or status (posting,
-// cancellation, correction, advance application) takes its locks in ONE
-// order: ReceivableFile → ACTIVE InstallmentPlan → (Collection, for cancel).
-// Posting once locked only the plan and wrote ReceivableFile later (the
-// COMPLETED flip in recomputeInstallmentsAndFile) while cancellation locked
-// the file first — racing a payoff against a cancel deadlocked (40P01).
-// Taking the file lock up front, everywhere, removes that cycle.
-//
-// FOR NO KEY UPDATE rather than FOR UPDATE on the file: it still serialises
-// every mutation of this file against each other (and against plan
-// activation's FOR UPDATE), but does not block the FOR KEY SHARE lock that
-// foreign-key checks take. An OFFSET disposition inserts a LedgerEntry
-// against a *different* file; under FOR UPDATE, two files offsetting into
-// each other concurrently would deadlock on those FK checks instead. It is
-// the same lock Postgres takes for the plain UPDATE this row later gets.
-// Explicit ::uuid casts: Prisma binds interpolated params as `text`, and
-// Postgres has no implicit uuid = text operator.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 export const lockFileForFinancialMutation = async (tx: Prisma.TransactionClient, fileId: string): Promise<void> => {
   await tx.$queryRaw`SELECT id FROM "ReceivableFile" WHERE id = ${fileId}::uuid FOR NO KEY UPDATE`;
   await tx.$queryRaw`
@@ -194,18 +194,18 @@ export const lockFileForFinancialMutation = async (tx: Prisma.TransactionClient,
     FOR UPDATE`;
 };
 
-// ══════════ Applying a customer advance to a file — §9 ══════════
-// Shared by POST /advances/apply and the OFFSET disposition. The caller must
-// already hold lockFileForFinancialMutation(fileId) and a row lock on the
-// advance (or have created the advance in this same transaction).
-//
-// Ledger (§5 conventions): moving money from a customer's advance to a file
-// adds no cash, so it is a balanced pair —
-//   ADVANCE_APPLIED debit  — the advance account (fileId = the file the
-//                            advance was banked from, or null)
-//   ADVANCE_APPLIED credit — the target file, reducing its debt
-// and nets to zero at customer level. The funding collection is marked
-// fundedByAdvanceId so it can never be "cancelled" like new cash.
+
+
+
+
+
+
+
+
+
+
+
+
 export type AdvanceApplication = {
   collectionId: string;
   appliedAmount: bigint;
@@ -274,7 +274,7 @@ export const applyAdvanceToFile = async (
     throw new DomainError(result.error.code, result.error.message);
   }
   const { allocations, remainder } = result.value;
-  // Only what the file can take is drawn; any excess stays in the advance.
+  
   const appliedAmount = amount - remainder;
   if (appliedAmount === 0n) {
     throw new DomainError('NOTHING_TO_APPLY', 'The file has no open balance to apply the advance to');
@@ -361,17 +361,17 @@ export const applyAdvanceToFile = async (
   return { collectionId: collection.id, appliedAmount, unappliedRemainder: remainder, allocations };
 };
 
-// ══════════ Installment / file cache recompute — shared by posting AND
-// cancellation, since a reversal is just a negative delta — §9.1, §8 ══════════
+
+
 export const recomputeInstallmentsAndFile = async (
   tx: Prisma.TransactionClient,
   params: {
     fileId: string;
     planId: string;
-    deltas: readonly { installmentId: string; delta: bigint }[]; // + payment, - reversal
+    deltas: readonly { installmentId: string; delta: bigint }[]; 
     effectiveDate: Date;
     today: LocalDate;
-    allowFileReopen: boolean; // true for cancellation
+    allowFileReopen: boolean; 
   },
 ): Promise<void> => {
   if (params.deltas.length === 0) {
@@ -379,15 +379,15 @@ export const recomputeInstallmentsAndFile = async (
   }
 
   const affectedIds = params.deltas.map((d) => d.installmentId);
-  // The whole plan, not just the installments paid: a payment on one
-  // installment can move where another's carried remainder lands (§8.1).
-  // The plan row is locked by the caller, so this read is stable.
+  
+  
+  
   const installments = await tx.installment.findMany({ where: { planId: params.planId } });
 
-  // Only allocations belonging to still-valid (non-cancelled), non-reversal
-  // rows count toward "first allocation" — a cancelled collection's own
-  // allocation row is never deleted (INV-4), so it must be excluded here or
-  // a reversed installment would wrongly keep looking "paid early" forever.
+  
+  
+  
+  
   const priorAllocations = await tx.collectionAllocation.findMany({
     where: { installmentId: { in: affectedIds }, isReversal: false, collection: { cancelledAt: null } },
     include: { collection: { select: { paidAt: true } } },
@@ -426,14 +426,14 @@ export const recomputeInstallmentsAndFile = async (
     const carryChanged = (row.carriedDueDate?.getTime() ?? null) !== (carriedDueDate?.getTime() ?? null);
     if (!paidChanged && !carryChanged) continue;
 
-    // firstAllocationDate only matters once fully paid (PAID vs PAID_EARLY);
-    // an installment reached here only through a carry change is partly
-    // paid, so it never reads it.
+    
+    
+    
     const firstAllocDate = firstAllocationDateByInstallment.get(row.id) ?? params.effectiveDate;
     const status = deriveInstallmentStatus({
       amount: decimalToMinorUnits(row.amount),
       paidAmount: paid,
-      // §8.1: overdue from the date the remainder is owed on.
+      
       dueDate: entry?.effectiveDueDate ?? toLocalDate(row.dueDate),
       firstAllocationDate: toLocalDate(firstAllocDate),
       today: params.today,
@@ -465,11 +465,11 @@ export const recomputeInstallmentsAndFile = async (
   }
 
   if (balance > 0n && file.status === 'COMPLETED' && params.allowFileReopen) {
-    // A cancellation reduced total paid below the file total, reopening it.
-    // Treated as satisfying newDebtAdded's intent — §8's COMPLETED ->
-    // ACTIVE transition exists so a file isn't permanently stuck once its
-    // balance is no longer zero, whether from new debt or a reversed
-    // payment.
+    
+    
+    
+    
+    
     const decision = checkTransition(
       fileTransitions,
       'COMPLETED',
@@ -500,18 +500,18 @@ export type CollectionDto = {
   warnings: Array<{ code: string; message: string }>;
 };
 
-// A leaner shape for listing many rows — remainder/warnings (on
-// CollectionDto above) are transient results of the allocation computed at
-// post time, never stored columns, so they don't mean anything to
-// reconstruct for an already-posted row read back later. Their lasting
-// effect already lives in the ledger/advance rows postCollectionCore wrote.
+
+
+
+
+
 export type CollectionListItem = {
   id: string;
   receiptNo: string;
   fileId: string;
   fileNo: string;
   customerId: string;
-  customerName: string; // Hasta Adı — via the collection's file
+  customerName: string; 
   amount: string;
   currency: string;
   paidAt: Date;
@@ -524,15 +524,15 @@ export type CollectionListItem = {
 
 export type CollectionSearchResult = { items: CollectionListItem[]; total: number; page: number; pageSize: number };
 
-// Viewing tier — same as View file/statement (§13.2). Scoped through the
-// `file` relation (Collection has one, unlike CollectionTask) exactly like
-// searchPromises scopes through `customer`.
+
+
+
 export const searchCollections = async (auth: AuthContext, query: SearchCollectionInput): Promise<CollectionSearchResult> => {
   assertCollectionAccess(auth);
 
   const paid = calendarDayRange(query);
   const where: Prisma.CollectionWhereInput = {
-    // The branch filter narrows inside the caller's file scope (§13.1).
+    
     file: { AND: [fileScopeFilter(auth), ...(query.branchId ? [{ branchId: query.branchId }] : [])] },
     ...(paid ? { paidAt: paid } : {}),
     ...(query.staffId ? { createdById: query.staffId } : {}),
@@ -576,9 +576,9 @@ export const searchCollections = async (auth: AuthContext, query: SearchCollecti
   };
 };
 
-// ══════════ Posting core — §9.1. Highest-risk code in the system; do not
-// compress. Assumes it owns the transaction's locking; safe to call more
-// than once in the same tx (Postgres row locks are idempotent per tx). ══════════
+
+
+
 const postCollectionCore = async (
   tx: Prisma.TransactionClient,
   params: {
@@ -590,15 +590,15 @@ const postCollectionCore = async (
     trace: TraceContext | undefined;
     meta: { ip: string | null; userAgent: string | null };
     replacesId?: string;
-    // A correction's own stated reason also covers its backdating.
+    
     correctionReason?: string;
   },
 ): Promise<{ dto: CollectionDto; pendingEvent: PendingEvent }> => {
   const { auth, fileId, input, idempotencyKey, now } = params;
 
-  // 1. Serialise all posting on this file — see lockFileForFinancialMutation.
-  // An OFFSET also writes to a second file: lock both, lower id first, so
-  // two opposite offsets (A→B and B→A) can never hold one lock each.
+  
+  
+  
   const offsetTarget = input.remainderDisposition?.kind === 'OFFSET' ? input.remainderDisposition.targetFileId : undefined;
   if (offsetTarget === fileId) {
     throw new DomainError('OFFSET_TARGET_INVALID', 'An overpayment cannot be offset to the file it was paid on');
@@ -606,16 +606,16 @@ const postCollectionCore = async (
   for (const id of [fileId, ...(offsetTarget ? [offsetTarget] : [])].sort()) {
     await lockFileForFinancialMutation(tx, id);
   }
-  // §13.1 — checked after the lock, so a concurrent reassignment of the file
-  // can't slip between this check and the writes below.
+  
+  
   await assertFileInScope(tx, auth, fileId);
 
   const file = await tx.receivableFile.findUnique({ where: { id: fileId } });
   if (!file) {
     throw new NotFoundError('Receivable file not found');
   }
-  // INV-12: a file in legal follow-up (legalStatus) still accepts
-  // collections — legalStatus is orthogonal to status and is not checked.
+  
+  
   if (file.status !== 'ACTIVE') {
     throw new DomainError('FILE_NOT_ACTIVE', 'Collections can only be posted against an ACTIVE file');
   }
@@ -628,7 +628,7 @@ const postCollectionCore = async (
     throw new DomainError('NO_ACTIVE_PLAN', 'File has no ACTIVE installment plan');
   }
 
-  // 2. Re-read installments with current paidAmount (post-lock).
+  
   const snapshot: InstallmentSnapshot[] = plan.installments.map((i) => ({
     id: i.id,
     seq: i.seq,
@@ -638,7 +638,7 @@ const postCollectionCore = async (
   }));
   const today = istanbulDate(now);
 
-  // 3. Pure domain call.
+  
   const mode: AllocationMode = input.mode;
   const allocationResult = allocate(input.amount, snapshot, mode, today);
   if (!allocationResult.ok) {
@@ -654,10 +654,10 @@ const postCollectionCore = async (
     );
   }
 
-  // Posting controls: no future or pre-file dates, supervisor + reason for
-  // backdating past the window, a ceiling per collection, and no staff-made
-  // refundable overpayment (domain collection/controls.ts). "Today" is the
-  // İstanbul date — the day the staff member is actually living in.
+  
+  
+  
+  
   const controls = checkCollectionControls({
     amount: input.amount,
     remainder,
@@ -674,7 +674,7 @@ const postCollectionCore = async (
   }
   const backdated = controls.value.backdatedDays > env.BACKDATE_WINDOW_DAYS;
 
-  // INV-7
+  
   if (remainder > 0n && !input.remainderDisposition) {
     throw new DomainError(
       'REMAINDER_DISPOSITION_REQUIRED',
@@ -682,7 +682,7 @@ const postCollectionCore = async (
     );
   }
 
-  // 4. Writes.
+  
   const receiptNo = await generateReceiptNo(tx, now);
 
   const collection = await tx.collection.create({
@@ -713,9 +713,9 @@ const postCollectionCore = async (
     });
   }
 
-  // §5 — cash is booked once. COLLECTION carries what settled this file
-  // (the allocated amount); any remainder is booked by its disposition below
-  // (ADVANCE_IN), never on top of the full amount.
+  
+  
+  
   const allocated = input.amount - remainder;
   await tx.ledgerEntry.create({
     data: {
@@ -755,7 +755,7 @@ const postCollectionCore = async (
     allowFileReopen: false,
   });
 
-  // 5. Audit — INV-8, same transaction as the mutation.
+  
   await writeAuditLog(tx, params.trace, {
     userId: auth.userId,
     action: 'collection.post',
@@ -836,9 +836,9 @@ export const postCollection = async (
   return result.dto;
 };
 
-// ══════════ Cancellation core — INV-4, §9.1's cancellation note. Never
-// deletes: sets the three post-posting fields, inserts negated mirror
-// allocations, inserts a REVERSAL ledger entry, recomputes statuses. ══════════
+
+
+
 const cancelCollectionCore = async (
   tx: Prisma.TransactionClient,
   params: {
@@ -857,27 +857,27 @@ const cancelCollectionCore = async (
     throw new NotFoundError('Collection not found');
   }
 
-  // Same file + plan locks, in the same order, as posting — see
-  // lockFileForFinancialMutation. Re-locking an already-locked row in the
-  // same tx (correctCollection runs cancel then post) is a harmless no-op.
+  
+  
+  
   await lockFileForFinancialMutation(tx, existing.fileId);
-  // §13.1 — scope is judged by the collection's own file, after the lock.
+  
   await assertFileInScope(tx, auth, existing.fileId);
-  // Lock the collection itself too (last in the hierarchy), to serialise
-  // concurrent cancel attempts.
+  
+  
   await tx.$queryRaw`SELECT id FROM "Collection" WHERE id = ${collectionId}::uuid FOR UPDATE`;
 
   const collection = await tx.collection.findUniqueOrThrow({ where: { id: collectionId } });
   if (collection.cancelledAt) {
     throw new DomainError('COLLECTION_ALREADY_CANCELLED', 'This collection has already been cancelled');
   }
-  // A down payment is part of the plan's own arithmetic: INV-1 says
-  // downPayment + Σ installments = total, and the installments were sized to
-  // cover only total − downPayment. Reversing it would leave that gap
-  // unfunded and unowed at once (and the file's ledger balance disagreeing
-  // with its installments). It has no allocations to reverse either. Undoing
-  // a down payment is a change to the plan — restructuring — not a
-  // cancellation, so it is refused here (which also covers correction).
+  
+  
+  
+  
+  
+  
+  
   if (collection.isDownPayment) {
     throw new DomainError(
       'DOWN_PAYMENT_NOT_CANCELLABLE',
@@ -885,9 +885,9 @@ const cancelCollectionCore = async (
     );
   }
 
-  // Money moved out of an advance, not new cash: cancelling it would have to
-  // put the money back into the advance and so reach across files. Refused;
-  // an accountant handles it (§9).
+  
+  
+  
   if (collection.fundedByAdvanceId) {
     throw new DomainError(
       'ADVANCE_FUNDED_COLLECTION_NOT_CANCELLABLE',
@@ -895,11 +895,11 @@ const cancelCollectionCore = async (
     );
   }
 
-  // An overpayment's remainder was banked as an advance. Cancelling the
-  // payment must void that advance — but only if none of it has been used
-  // or refunded; otherwise the reversal would cascade into another file or
-  // a refund that already went out. Refused then (§9). Locked after the
-  // collection: the global order is file → plan → collection → advance.
+  
+  
+  
+  
+  
   await tx.$queryRaw`SELECT id FROM "CustomerAdvance" WHERE "sourceCollectionId" = ${collectionId}::uuid FOR UPDATE`;
   const bankedAdvances = await tx.customerAdvance.findMany({ where: { sourceCollectionId: collectionId } });
   const inUse = bankedAdvances.filter((a) => decimalToMinorUnits(a.usedAmount) > 0n);
@@ -940,9 +940,9 @@ const cancelCollectionCore = async (
     orderBy: { createdAt: 'asc' },
   });
 
-  // Each REVERSAL mirrors exactly the entry it reverses (§5): the COLLECTION
-  // credit (the allocated share), and the ADVANCE_IN credit of each advance
-  // banked from this payment — which is voided, so it can never be spent.
+  
+  
+  
   if (originalLedgerEntry) {
     await tx.ledgerEntry.create({
       data: {
@@ -1047,8 +1047,8 @@ export const cancelCollection = async (
   return { collectionId, cancelledAt: now };
 };
 
-// ══════════ Correction — cancel + post-new in ONE transaction, linked by
-// replacesId — §17. ══════════
+
+
 export const correctCollection = async (
   auth: AuthContext,
   fileId: string,
@@ -1064,9 +1064,9 @@ export const correctCollection = async (
 
   const result = await prisma.$transaction(
     async (tx) => {
-      // If the replacement offsets to a second file, take both file locks now,
-      // in id order, before the cancellation locks this file — the same rule
-      // postCollectionCore follows, applied to the whole correction.
+      
+      
+      
       if (input.remainderDisposition?.kind === 'OFFSET' && input.remainderDisposition.targetFileId !== fileId) {
         for (const id of [fileId, input.remainderDisposition.targetFileId].sort()) {
           await lockFileForFinancialMutation(tx, id);

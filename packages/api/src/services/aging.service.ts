@@ -13,39 +13,39 @@ import { prisma } from '../db.js';
 import { toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits } from './money.util.js';
 
-// Both nightly jobs walk their candidate set in keyset-paginated chunks
-// (ordered by id, filtered `id > last id seen` — not Prisma's `cursor`
-// option, which misbehaves once the cursor row itself has left the filtered
-// set, as rows the sweep just moved to OVERDUE do) rather than one unbounded
-// findMany: memory stays flat however many installments exist, and each
-// chunk's writes commit in their own short transaction, so no lock is held
-// for the length of the whole sweep. Both jobs take the size as a parameter
-// (default below) so tests can cross chunk boundaries with a few rows.
+
+
+
+
+
+
+
+
 export const SWEEP_CHUNK_SIZE = 1000;
 
 export type DailyStatusSweepResult = { installmentsUpdated: number; filesCompleted: number };
 
-// §12.2 daily-status-sweep (00:05) — "roll installment statuses for the new
-// date; update file statuses". No payments occur here — only `today`
-// changes — so only installments still in an unpaid/partial status can
-// possibly need a new status (PENDING -> DUE_TODAY -> OVERDUE,
-// PARTIAL -> PARTIAL_OVERDUE). PAID/PAID_EARLY/CANCELLED never revert from
-// date alone, so they're excluded from the candidate set entirely.
-//
-// firstAllocationDate is passed as null: deriveInstallmentStatus only
-// consults it in the "fully paid" branch, and every candidate row here has
-// paidAmount < amount by construction of the status filter, so the value is
-// never read.
-//
-// Concurrency: a collection can post between this job reading a chunk and
-// writing it. Each write is therefore a compare-and-set — updateMany
-// filtered on the status the row had when read — so a row the posting path
-// has meanwhile moved (e.g. PARTIAL -> PAID) is left alone rather than
-// overwritten with a status derived from a stale paidAmount. The posting
-// path derives status against the current date itself, so a skipped row is
-// already correct. The job is a pure function of (rows, today) and safe to
-// rerun or retry after a crash mid-way: finished chunks simply produce no
-// transitions the second time.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 export const dailyStatusSweep = async (
   today: LocalDate,
   now: Date,
@@ -78,17 +78,17 @@ export const dailyStatusSweep = async (
     if (!last) break;
     cursor = last.id;
 
-    // Group by (from, to) transition so the whole chunk is a handful of
-    // updateMany statements instead of one UPDATE per row.
+    
+    
     const transitions = new Map<string, { from: InstallmentStatus; to: InstallmentStatus; ids: string[] }>();
     const affectedFileIds = new Set<string>();
     for (const installment of chunk) {
       const newStatus = deriveInstallmentStatus({
         amount: decimalToMinorUnits(installment.amount),
         paidAmount: decimalToMinorUnits(installment.paidAmount),
-        // §8.1: a carried remainder is overdue from the date it moved to.
-        // carriedDueDate only changes when money moves (posting,
-        // cancellation — both recompute it), never from the date alone.
+        
+        
+        
         dueDate: toLocalDate(installment.carriedDueDate ?? installment.dueDate),
         firstAllocationDate: null,
         today,
@@ -120,16 +120,16 @@ export const dailyStatusSweep = async (
   return { installmentsUpdated, filesCompleted };
 };
 
-// Balance itself never changes from a status-only roll-forward, so this is a
-// defensive consistency check (same spirit as §12.3's nightly
-// reconciliation) rather than something expected to fire in the normal case
-// — a payment reaching zero balance already transitions the file to
-// COMPLETED at posting time (recomputeInstallmentsAndFile).
-//
-// One aggregate query finds the chunk's candidates; only those (normally
-// none) are then re-checked and completed, each under the same file-row
-// lock the posting path takes, so a reversal landing concurrently can't
-// interleave with the COMPLETED flip.
+
+
+
+
+
+
+
+
+
+
 const settledActiveFilesSql = (fileIds: string[]) => Prisma.sql`
   SELECT f.id
   FROM "ReceivableFile" f
@@ -159,14 +159,14 @@ const completeSettledFiles = async (fileIds: string[], now: Date): Promise<numbe
 
 export type AgingTaskGeneratorResult = { tasksCreated: number; skippedUnassigned: number };
 
-// §12.2 aging-task-generator (00:15) — "create overdue tasks for newly
-// entered buckets". Idempotency is the CRITICAL requirement here: sourceKey
-// is OVERDUE:<installmentId>:<bucketCode>, unique per installment+bucket
-// pair, so an installment sitting in the same bucket across multiple runs
-// never accumulates duplicate tasks — only crossing into a *new* bucket
-// produces a new sourceKey and therefore a new task. Each chunk is one
-// createMany with skipDuplicates (INSERT ... ON CONFLICT DO NOTHING), whose
-// count is exactly the tasks that didn't exist yet.
+
+
+
+
+
+
+
+
 export const agingTaskGenerator = async (
   today: LocalDate,
   now: Date,
@@ -200,19 +200,19 @@ export const agingTaskGenerator = async (
 
     const tasks: Prisma.CollectionTaskCreateManyInput[] = [];
     for (const installment of chunk) {
-      // §8.1: days late counted from the date the remainder is owed on.
+      
       const days = overdueDays(toLocalDate(installment.carriedDueDate ?? installment.dueDate), today);
       const bucket = bucketFor(days, buckets);
-      // OVERDUE/PARTIAL_OVERDUE rows are by definition overdue, so this
-      // shouldn't happen — kept as a defensive guard against a `today` that
-      // predates the installment's own status, rather than assumed away.
+      
+      
+      
       if (bucket === CURRENT_BUCKET) continue;
 
       const file = installment.plan.file;
       if (!file.assignedUserId) {
-        // CollectionTask.ownerId is required. An unassigned overdue file is a
-        // data-quality gap this job should surface, not paper over by
-        // fabricating an owner — skip and count it.
+        
+        
+        
         skippedUnassigned += 1;
         continue;
       }

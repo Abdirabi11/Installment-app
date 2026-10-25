@@ -30,7 +30,7 @@ export default function FilesPage() {
   const [q, setQ] = useState('');
   const [submittedQ, setSubmittedQ] = useState('');
   const searchParams = useSearchParams();
-  // A dashboard link may open the list on a status (e.g. ?status=ACTIVE).
+  
   const [status, setStatus] = useState<FileStatusInput | ''>(() => {
     const parsed = fileStatusSchema.safeParse(searchParams.get('status'));
     return parsed.success ? parsed.data : '';

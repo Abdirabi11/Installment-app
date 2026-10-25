@@ -59,31 +59,31 @@ export const defaultCollectionValues = (): CollectionFormValues => ({
 
 type CollectionFormProps = {
   file: ReceivableFileItem;
-  // The installments this posting allocates against. For a correction:
-  // the plan as it will be once the original is reversed.
+  
+  
   rows: InstallmentRow[];
   today: Parameters<typeof previewAllocation>[3];
-  // The server said the file changed since the preview (another payment,
-  // a new day): refresh `rows`.
+  
+  
   onRefreshRows: () => void;
-  // Sends the request; throws the API error on failure. Success is the
-  // caller's (receipt, key renewal, cache invalidation).
+  
+  
   submit: (request: PostCollectionRequest, rowsAtSubmit: InstallmentRow[]) => Promise<void>;
   initialValues?: Partial<CollectionFormValues>;
   submitLabel: (amount: bigint | null) => string;
-  // Caller-owned fields rendered above the buttons (e.g. a correction's
-  // reason) and their check; false blocks the submit.
+  
+  
   extraFields?: ReactNode;
   extraValid?: () => boolean;
   cancel: ReactNode;
   autoFocus?: boolean;
 };
 
-// The collection posting form (§9) — used for a new posting and for the
-// replacement in a correction (§17). The preview runs the same pure
-// allocate() (@alacak-takip/domain) the server runs inside the posting
-// transaction; the server re-reads the installments under a row lock and
-// its answer is final.
+
+
+
+
+
 export function CollectionForm({
   file,
   rows,
@@ -126,9 +126,9 @@ export function CollectionForm({
   const hasOlderOverdueWarning = !!preview?.ok && preview.value.warnings.some((w) => w.code === 'WARN_OLDER_OVERDUE_EXISTS');
   const olderOverdue = values.modeKind === 'TARGETED' ? olderOverdueThan(rows, values.targetedInstallmentId) : [];
 
-  // OFFSET targets: the same customer's other ACTIVE files in the same
-  // currency. The list endpoint is already scoped to what this user may
-  // see — the same scope the server re-checks on the target (§13.1).
+  
+  
+  
   const offsetQuery = useQuery({
     queryKey: ['files', { customerId: file.customerId, status: 'ACTIVE', purpose: 'offset' }],
     queryFn: () => searchFiles({ customerId: file.customerId, status: 'ACTIVE', pageSize: 100 }),
@@ -140,9 +140,9 @@ export function CollectionForm({
     mutationFn: (args: { request: PostCollectionRequest; rows: InstallmentRow[] }) => send(args.request, args.rows),
     onSuccess: () => setWarningOpen(false),
     onError: (error) => {
-      // The file changed between preview and post: refresh what the preview
-      // is built from, then ask for what the server now needs. Nothing was
-      // posted, so the retry reuses the caller's Idempotency-Key.
+      
+      
+      
       const code = getApiErrorCode(error);
       if (code === 'OLDER_OVERDUE_REQUIRES_ACKNOWLEDGEMENT') {
         onRefreshRows();
@@ -158,8 +158,8 @@ export function CollectionForm({
 
   const offsetMissing = needsDisposition && values.dispositionKind === 'OFFSET' && !values.offsetTargetFileId;
 
-  // Backdating past the window: supervisors must give a reason; agents
-  // cannot (the server refuses either way — this explains it up front).
+  
+  
   const supervisor = isPostingSupervisor(role);
   const backdated = /^\d{4}-\d{2}-\d{2}$/.test(values.paidAt) && daysBack(values.paidAt, localTodayInput()) > BACKDATE_WINDOW_DAYS;
   const backdateReasonMissing = backdated && supervisor && values.backdateReason.trim().length < MIN_BACKDATE_REASON_LENGTH;

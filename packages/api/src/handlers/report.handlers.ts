@@ -71,7 +71,7 @@ export const getMonthlySummaryHandler = async (req: Request, res: Response): Pro
   res.status(200).json(await getMonthlySummaryView(auth, query));
 };
 
-// §16 — "the endpoint returns 202 with a job id".
+
 export const requestExportHandler = async (req: Request, res: Response): Promise<void> => {
   const auth = requireAuth(req);
   const input = req.body as RequestExportInput;

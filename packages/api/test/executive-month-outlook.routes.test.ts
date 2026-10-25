@@ -2,16 +2,16 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createActiveFile, post, setupHarness, type Harness, type PlanInput } from './support/moneyHarness.js';
 
-// GET /dashboard/executive → monthOutlook, the dashboard's three bars:
-// Bu Ay Tahsil Edilen, Bu Ay Geciken, Gelecek Ay Beklenen. Asserted
-// exactly through the branch manager, whose summary covers only this
-// suite's own branch; dates are built from today's İstanbul date so the
-// figures hold on any day of any month.
+
+
+
+
+
 let h: Harness;
 type LocalDate = { year: number; month: number; day: number };
 let today: LocalDate;
 let next: { year: number; month: number };
-// The fixture files by number, for the drill-down lists below.
+
 const fileIds: Record<'f1' | 'f2' | 'f3' | 'f4' | 'f5' | 'f6', string> = { f1: '', f2: '', f3: '', f4: '', f5: '', f6: '' };
 
 type Outlook = { month: string; nextMonth: string; collectedThisMonth: string; missedThisMonth: string; expectedNextMonth: string };
@@ -26,15 +26,15 @@ beforeAll(async () => {
   next = today.month === 12 ? { year: today.year + 1, month: 1 } : { year: today.year, month: today.month + 1 };
   const monthStart = { year: today.year, month: today.month, day: 1 };
   const afterNext = next.month === 12 ? { year: next.year + 1, month: 1, day: 5 } : { year: next.year, month: next.month + 1, day: 5 };
-  const lastMonth = new Date(Date.UTC(today.year, today.month - 1, 0)); // last day of the previous month
+  const lastMonth = new Date(Date.UTC(today.year, today.month - 1, 0)); 
   const lastMonthDay = { year: lastMonth.getUTCFullYear(), month: lastMonth.getUTCMonth() + 1, day: lastMonth.getUTCDate() };
 
-  // 1. 1.000,00 due on the 1st, unpaid: missed this month (unless today is the 1st).
+  
   fileIds.f1 = (await createActiveFile(h, '100000', one(monthStart, '100000'))).fileId;
 
-  // 2. Carry into next month (§8.1): 600,00 due on the 1st, 200,00 paid
-  //    today; the 400,00 left is carried to the 500,00 due next month on
-  //    the 15th. Not missed — it is owed next month now: 900,00 expected.
+  
+  
+  
   const carry = await createActiveFile(h, '110000', {
     planType: 'CUSTOM',
     count: 2,
@@ -48,8 +48,8 @@ beforeAll(async () => {
   fileIds.f2 = carry.fileId;
   expect((await post(h, h.agent, carry.fileId, { amount: '20000' })).status).toBe(201);
 
-  // 3. 300,00 due next month on the 10th, and 700,00 the month after: only
-  //    the first is next month's.
+  
+  
   fileIds.f3 = (await createActiveFile(h, '100000', {
     planType: 'CUSTOM',
     count: 2,
@@ -61,14 +61,14 @@ beforeAll(async () => {
     ],
   })).fileId;
 
-  // 4. 250,00 due today: not missed yet, and not next month's.
+  
   fileIds.f4 = (await createActiveFile(h, '25000', one(today, '25000'))).fileId;
 
-  // 5. 800,00 due last month, unpaid: overdue, but not this month's miss.
+  
   fileIds.f5 = (await createActiveFile(h, '80000', one(lastMonthDay, '80000'))).fileId;
 
-  // 6. 400,00 due next month on the 20th; 150,00 posted today and then
-  //    cancelled: never counted as cash, and the 400,00 stays expected.
+  
+  
   const f6 = await createActiveFile(h, '40000', one({ ...next, day: 20 }, '40000'));
   fileIds.f6 = f6.fileId;
   const mistaken = await post(h, h.agent, f6.fileId, { amount: '15000' });
@@ -82,9 +82,9 @@ afterAll(async () => {
   await h.close();
 }, 60_000);
 
-// The summary is cached 60s and cleared by the outbox fan-out on
-// CollectionPosted (a worker the tests don't run), so every read here
-// clears the cache first, as executive.routes.test.ts does.
+
+
+
 const outlook = async (actor: Harness['manager']): Promise<Outlook> => {
   const { redis } = await import('../src/redis.js');
   const cached = await redis.keys('dashboard:v1:*:executive:*');
@@ -100,11 +100,11 @@ describe('month outlook', () => {
     expect(o).toEqual({
       month: ym(today),
       nextMonth: ym(next),
-      collectedThisMonth: '20000', // file 2's 200,00; the cancelled 150,00 is not cash
-      // File 1's 1.000,00 — once the 1st is behind us. File 2's carried
-      // 400,00, today's 250,00 and last month's 800,00 are not this month's miss.
+      collectedThisMonth: '20000', 
+      
+      
       missedThisMonth: today.day > 1 ? '100000' : '0',
-      // 400,00 carried + 500,00 (file 2) + 300,00 (file 3) + 400,00 (file 6).
+      
       expectedNextMonth: '160000',
     });
   });
@@ -121,7 +121,7 @@ describe('month outlook', () => {
     const f = await createActiveFile(h, '50000', one({ ...next, day: 25 }, '50000'));
     const before = await outlook(h.manager);
     expect(BigInt(before.expectedNextMonth)).toBe(160000n + 50000n);
-    expect((await post(h, h.agent, f.fileId, { amount: '50000' })).status).toBe(201); // paid in full, early
+    expect((await post(h, h.agent, f.fileId, { amount: '50000' })).status).toBe(201); 
     const after = await outlook(h.manager);
     expect(after.collectedThisMonth).toBe('70000');
     expect(after.expectedNextMonth).toBe('160000');
@@ -140,9 +140,9 @@ describe('month outlook', () => {
   });
 });
 
-// The red and blue bars link to /files?dueDateFrom&dueDateTo (web
-// lib/drilldown.ts monthOutlookMissedHref / monthOutlookExpectedHref). The
-// list must hold exactly the files the bar sums — same predicate, same days.
+
+
+
 describe('month outlook drill-down (/files?dueDateFrom&dueDateTo)', () => {
   const day = (d: LocalDate): string => `${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
   const listIds = async (params: Record<string, string>): Promise<string[]> => {
@@ -152,7 +152,7 @@ describe('month outlook drill-down (/files?dueDateFrom&dueDateTo)', () => {
   };
 
   it('Bu Ay Geciken: due this month before today, still owed — not the carried, today’s or last month’s', async () => {
-    if (today.day === 1) return; // the bar is empty and has no link on the 1st
+    if (today.day === 1) return; 
     const yesterday = new Date(Date.UTC(today.year, today.month - 1, today.day - 1));
     const ids = await listIds({ dueDateFrom: day({ ...today, day: 1 }), dueDateTo: yesterday.toISOString().slice(0, 10) });
     expect(ids).toEqual([fileIds.f1]);
@@ -170,8 +170,8 @@ describe('month outlook drill-down (/files?dueDateFrom&dueDateTo)', () => {
   });
 });
 
-// receivableTypeSplit: the active portfolio by Alacak Türü, from the same
-// snapshot and scope as `total` — the slices add up to it exactly.
+
+
 describe('portfolio by Alacak Türü (receivableTypeSplit)', () => {
   type Slice = { type: string; activeFileCount: number; totalDebt: string; outstanding: string; outstandingShareBps: number | null };
   type Total = { activeFileCount: number; totalDebt: string; notYetDue: string; overdue: string };
@@ -190,7 +190,7 @@ describe('portfolio by Alacak Türü (receivableTypeSplit)', () => {
   };
 
   it('the branch manager’s split covers their branch only, Tedavi first, and adds up to their total', async () => {
-    // File 3 (1.000,00, nothing paid) becomes an orthodontic treatment.
+    
     await h.prisma.receivableFile.update({ where: { id: fileIds.f3 }, data: { type: 'ORTODONTI' } });
     const { split, total } = await summary(h.manager);
     expect(split.map((s) => s.type)).toEqual(['TEDAVI', 'ORTODONTI']);
@@ -211,8 +211,8 @@ describe('portfolio by Alacak Türü (receivableTypeSplit)', () => {
   });
 });
 
-// The chart's rows link to /files?status=ACTIVE&type=… (web lib/drilldown.ts
-// filesByTypeHref): the list holds exactly the active files the slice counts.
+
+
 describe('Alacak Türü drill-down (/files?status=ACTIVE&type=…)', () => {
   it('each type lists exactly its slice’s active files', async () => {
     await h.prisma.receivableFile.update({ where: { id: fileIds.f3 }, data: { type: 'ORTODONTI' } });

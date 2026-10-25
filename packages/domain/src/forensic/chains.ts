@@ -8,17 +8,17 @@ import type {
 
 import type { LocalDate } from '../schedule/localDate.js';
 
-// ══════════ Adli Muhasebe — chain replay (§12.4) ══════════
-// Rebuilds, from the rows themselves, the two histories a forensic review
-// walks: which collection replaced which (Collection.replacesId, §17), and
-// which ledger entry reversed which (LedgerEntry.reversesId, §5). Pure: the
-// caller loads the rows; timestamps come in as epoch milliseconds.
-//
-// Money: bigint minor units (kuruş), each amount with its currency.
+
+
+
+
+
+
+
 
 export type ForensicAllocationInput = {
   readonly installmentId: string;
-  readonly amount: bigint; // signed: a reversal row is the negated original
+  readonly amount: bigint; 
   readonly isReversal: boolean;
 };
 
@@ -49,8 +49,8 @@ export type ForensicLedgerInput = {
   readonly reversesId: string | null;
 };
 
-// Oldest first, id as the tie-break, so every output below is independent
-// of the order the rows were loaded in.
+
+
 export const byCreation = (a: ForensicCollectionInput, b: ForensicCollectionInput): number =>
   a.createdAtMs - b.createdAtMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
@@ -61,13 +61,13 @@ export type CollectionChainReplay = {
   readonly anomalies: readonly CollectionChainAnomaly[];
 };
 
-// Each chain starts at an original — a collection that replaces nothing, or
-// whose predecessor is missing from the rows (MISSING_PREDECESSOR) — and
-// follows its replacement forward. A correction is cancel + one re-post, so
-// a collection replaced twice (FORKED_REPLACEMENT) should be impossible; the
-// chain follows the oldest replacement and each later one starts a chain of
-// its own, so no row is dropped. Rows no original leads to can only be a
-// replacement loop (REPLACEMENT_CYCLE): reported, never walked.
+
+
+
+
+
+
+
 export const buildCollectionChains = (collections: readonly ForensicCollectionInput[]): CollectionChainReplay => {
   const ordered = [...collections].sort(byCreation);
   const byId = new Map(ordered.map((c) => [c.id, c]));
@@ -124,15 +124,15 @@ export type LedgerChainReplay = {
   readonly groups: readonly LedgerSourceGroup[];
   readonly reversals: readonly { reversalId: string; reversesId: string }[];
   readonly anomalies: readonly LedgerChainAnomaly[];
-  // Every entry some entry in the set reverses — what the rules ask
-  // "was this credit reversed?" against.
+  
+  
   readonly reversedIds: ReadonlySet<string>;
 };
 
-// Groups entries by what produced them (sourceType/sourceId), links each
-// reversal to the entry it reverses, and checks the §5 rule that "each
-// REVERSAL mirrors exactly the entry it reverses": its debit is the
-// original's credit and its credit the original's debit, same currency.
+
+
+
+
 export const buildLedgerChains = (entries: readonly ForensicLedgerInput[]): LedgerChainReplay => {
   const byId = new Map(entries.map((e) => [e.id, e]));
   const anomalies: LedgerChainAnomaly[] = [];

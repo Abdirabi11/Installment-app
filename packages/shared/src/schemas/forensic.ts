@@ -4,30 +4,30 @@ import { isoDaySchema } from './common.js';
 import { financialAuditActionSchema } from './financial-audit.js';
 import { paymentMethodSchema } from './plan.js';
 
-// ══════════ Adli Muhasebe — the KVKK field allowlist (§12.4) ══════════
-// Everything the forensic agent's tools hand to the model is parsed through
-// these schemas first. They are the allowlist: UUIDs, kuruş amounts as
-// minor-unit strings, currency codes, dates, timestamps, enum values,
-// financial audit action keys and counts. Every object is .strict(), so a
-// key nobody listed here (a note, a description, an ip) fails the parse —
-// the tool call fails closed instead of the field reaching the model.
-// There is deliberately no free-text field anywhere below except the
-// model's own output (forensicReportPayloadSchema.summary).
+
+
+
+
+
+
+
+
+
 
 const uuidSchema = z.string().uuid();
-// Allocation and reversal amounts are signed (a reversal row is the negated
-// original), so the forensic views accept a sign. At most 18 digits: every
-// money column is DECIMAL(18,2).
+
+
+
 const signedMinorUnitsSchema = z.string().regex(/^-?\d{1,18}$/, 'Expected signed minor units');
 const minorUnitsSchema = z.string().regex(/^\d{1,18}$/, 'Expected minor units');
 const currencyCodeSchema = z.string().regex(/^[A-Z]{3}$/);
 const isoInstantSchema = z.string().datetime();
 const periodSchema = z.string().regex(/^\d{4}-\d{2}$/);
-// Identifiers such as entity and ledger source types: letters only, so no
-// sentence can travel in one.
+
+
 const identifierSchema = z.string().regex(/^[A-Za-z]{1,40}$/);
 
-// §12.3's checks, as recordFinding writes them.
+
 export const RECONCILIATION_CHECK_NAMES = [
   'INSTALLMENT_PAID_AMOUNT',
   'COLLECTION_ALLOCATION_SUM',
@@ -50,16 +50,16 @@ export type LedgerEntryTypeValue = z.infer<typeof ledgerEntryTypeSchema>;
 
 export const INSTALLMENT_STATUSES = ['PENDING', 'DUE_TODAY', 'PAID', 'PAID_EARLY', 'PARTIAL', 'PARTIAL_OVERDUE', 'OVERDUE', 'CANCELLED'] as const;
 
-// Posting modes as collection.post writes them (allocationModeSchema kinds).
+
 export const FORENSIC_POSTING_MODES = ['AUTO', 'TARGETED', 'MANUAL'] as const;
 
-// ReconciliationFinding.expected / .actual: minor units, a count, or a
-// status with its carried due date ("PAID carriedDueDate=2026-10-01") — all
-// written by reconciliation.service, never typed by a person. Bounded to
-// that alphabet anyway.
+
+
+
+
 const findingValueSchema = z.string().regex(/^[A-Za-z0-9_=.\- ]{1,120}$/);
 
-// ══════════ Tool outputs ══════════
+
 
 export const forensicScopeSchema = z
   .object({
@@ -79,7 +79,7 @@ export const forensicFindingViewSchema = z
     actual: findingValueSchema,
     detectedAt: isoInstantSchema,
     resolved: z.boolean(),
-    // null when the finding's record no longer resolves to a customer.
+    
     scope: forensicScopeSchema.nullable(),
   })
   .strict();
@@ -153,8 +153,8 @@ export const forensicLedgerNodeSchema = z
   .strict();
 export type ForensicLedgerNode = z.infer<typeof forensicLedgerNodeSchema>;
 
-// presentFinancialAuditRow's details, minus nothing — none of them is free
-// text — but with mode closed to the known posting modes.
+
+
 export const forensicAuditDetailsSchema = z
   .object({
     allocationCount: z.number().int().nonnegative().optional(),
@@ -165,10 +165,10 @@ export const forensicAuditDetailsSchema = z
   })
   .strict();
 
-// One financial audit_logs row. Not here: note, the stated reason, ip,
-// userAgent, oldValue/newValue themselves. requestId only in UUID form —
-// X-Request-Id is client-supplied and may carry anything — otherwise null
-// with requestIdWithheld.
+
+
+
+
 export const forensicAuditRowSchema = z
   .object({
     auditId: z.string().regex(/^\d{1,20}$/),
@@ -185,7 +185,7 @@ export const forensicAuditRowSchema = z
   .strict();
 export type ForensicAuditRow = z.infer<typeof forensicAuditRowSchema>;
 
-// ══════════ Chain replay (domain forensic/chains) ══════════
+
 
 export const COLLECTION_CHAIN_ANOMALIES = ['MISSING_PREDECESSOR', 'FORKED_REPLACEMENT', 'REPLACEMENT_CYCLE'] as const;
 export const collectionChainAnomalySchema = z
@@ -196,8 +196,8 @@ export const collectionChainAnomalySchema = z
   .strict();
 export type CollectionChainAnomaly = z.infer<typeof collectionChainAnomalySchema>;
 
-// One replacement chain: the original first, then each correction in
-// order. liveIds are the members not cancelled — normally exactly the last.
+
+
 export const collectionChainSchema = z
   .object({
     rootId: uuidSchema,
@@ -208,10 +208,10 @@ export const collectionChainSchema = z
 export type CollectionChain = z.infer<typeof collectionChainSchema>;
 
 export const LEDGER_CHAIN_ANOMALIES = [
-  'DANGLING_REVERSAL', // reversesId points at an entry that does not exist
-  'DOUBLE_REVERSAL', // two entries reverse the same one
-  'REVERSAL_NOT_MIRRORED', // the reversal's debit/credit/currency are not the original's, swapped
-  'REVERSAL_WITHOUT_TARGET', // a REVERSAL entry with no reversesId, or a reversesId on a non-REVERSAL entry
+  'DANGLING_REVERSAL', 
+  'DOUBLE_REVERSAL', 
+  'REVERSAL_NOT_MIRRORED', 
+  'REVERSAL_WITHOUT_TARGET', 
 ] as const;
 export const ledgerChainAnomalySchema = z
   .object({
@@ -226,8 +226,8 @@ export const ledgerSourceGroupSchema = z
     sourceType: identifierSchema,
     sourceId: uuidSchema,
     entryIds: z.array(uuidSchema).min(1),
-    // Per currency: a source never mixes currencies, and money is never
-    // summed across them.
+    
+    
     net: z.array(z.object({ currency: currencyCodeSchema, debit: minorUnitsSchema, credit: minorUnitsSchema }).strict()),
   })
   .strict();
@@ -235,7 +235,7 @@ export type LedgerSourceGroup = z.infer<typeof ledgerSourceGroupSchema>;
 
 export const ledgerReversalLinkSchema = z.object({ reversalId: uuidSchema, reversesId: uuidSchema }).strict();
 
-// ══════════ Deterministic rule hits (domain forensic/rules) ══════════
+
 
 export const FORENSIC_RULES = [
   'CANCEL_REPOST_SAME_USER',
@@ -247,22 +247,22 @@ export const FORENSIC_RULES = [
 export type ForensicRule = (typeof FORENSIC_RULES)[number];
 
 const severitySchema = z.enum(['WARNING', 'CRITICAL']);
-// How a re-post is tied to the collection it replaced: a §17 correction
-// (replacesId) or an unlinked cancel-then-post (CANCEL_REPOST_SAME_USER).
+
+
 const repostLinkSchema = z.enum(['CORRECTION', 'UNLINKED_REPOST']);
 
 export const ALLOCATION_DRIFT_KINDS = [
-  'COLLECTION_ALLOCATION_SUM', // live collection: allocations + banked advances ≠ amount (0 for a down payment)
-  'CANCELLED_NOT_NETTED', // cancelled collection: its allocations and their reversals do not sum to 0
-  'ADVANCE_NOT_VOIDED', // cancelled collection: an advance banked from it is still spendable
-  'INSTALLMENT_PAID_AMOUNT', // installment: paidAmount ≠ Σ its allocations
-  'ADVANCE_OVERUSED', // advance: usedAmount > amount
+  'COLLECTION_ALLOCATION_SUM', 
+  'CANCELLED_NOT_NETTED', 
+  'ADVANCE_NOT_VOIDED', 
+  'INSTALLMENT_PAID_AMOUNT', 
+  'ADVANCE_OVERUSED', 
 ] as const;
 
 export const LEDGER_REVERSAL_ANOMALY_KINDS = [
   ...LEDGER_CHAIN_ANOMALIES,
-  'UNREVERSED_CANCELLATION', // a cancelled collection whose COLLECTION credit was never reversed
-  'REVERSED_LIVE_COLLECTION', // a live collection whose COLLECTION credit was reversed
+  'UNREVERSED_CANCELLATION', 
+  'REVERSED_LIVE_COLLECTION', 
 ] as const;
 
 export const forensicRuleHitSchema = z.discriminatedUnion('rule', [
@@ -274,7 +274,7 @@ export const forensicRuleHitSchema = z.discriminatedUnion('rule', [
       repostCollectionId: uuidSchema,
       actorId: uuidSchema,
       minutesApart: z.number().int().nonnegative(),
-      // null when the two are in different currencies (never summed across them).
+      
       amountDelta: signedMinorUnitsSchema.nullable(),
     })
     .strict(),
@@ -299,7 +299,7 @@ export const forensicRuleHitSchema = z.discriminatedUnion('rule', [
       link: repostLinkSchema,
       originalAmount: minorUnitsSchema,
       repostAmount: minorUnitsSchema,
-      // null when the two are in different currencies (never summed across them).
+      
       amountDelta: signedMinorUnitsSchema.nullable(),
       currencyChanged: z.boolean(),
     })
@@ -327,7 +327,7 @@ export const forensicRuleHitSchema = z.discriminatedUnion('rule', [
 ]);
 export type ForensicRuleHit = z.infer<typeof forensicRuleHitSchema>;
 
-// ForensicReport.ruleFlags.
+
 export const forensicRuleFlagsSchema = z
   .object({
     rulesVersion: z.string().min(1),
@@ -336,14 +336,14 @@ export const forensicRuleFlagsSchema = z
   .strict();
 export type ForensicRuleFlags = z.infer<typeof forensicRuleFlagsSchema>;
 
-// ══════════ Tool inputs (what the model may ask for) ══════════
+
 
 export const getFindingInputSchema = z.object({}).strict();
 
 export const getCollectionChainInputSchema = z
   .object({
     fileId: uuidSchema,
-    // Narrows the answer to this collection's replacement chain.
+    
     collectionId: uuidSchema.optional(),
   })
   .strict();
@@ -352,8 +352,8 @@ export type GetCollectionChainInput = z.infer<typeof getCollectionChainInputSche
 export const getLedgerChainInputSchema = z.object({ fileId: uuidSchema }).strict();
 export type GetLedgerChainInput = z.infer<typeof getLedgerChainInputSchema>;
 
-// Exactly one of the two: an entity's own trail, or everything one request
-// did (a correction is one request: cancel, post and correct rows).
+
+
 export const getAuditTrailInputSchema = z
   .object({
     entityId: uuidSchema.optional(),
@@ -403,7 +403,7 @@ export const getFindingOutputSchema = z
   .strict();
 export type GetFindingOutput = z.infer<typeof getFindingOutputSchema>;
 
-// ══════════ The model's report (submit_report) ══════════
+
 
 export const FORENSIC_ROOT_CAUSES = [
   'DATA_ENTRY_ERROR',
@@ -429,7 +429,7 @@ export const forensicReportPayloadSchema = z
         z
           .object({
             kind: z.enum(FORENSIC_EVIDENCE_KINDS),
-            // A UUID, or an audit row's numeric id.
+            
             id: z.string().regex(/^(?:\d{1,20}|[0-9a-fA-F-]{36})$/),
           })
           .strict(),
@@ -439,7 +439,7 @@ export const forensicReportPayloadSchema = z
   .strict();
 export type ForensicReportPayload = z.infer<typeof forensicReportPayloadSchema>;
 
-// ══════════ GET /reconciliation/findings/:findingId/forensic-report ══════════
+
 
 export const findingIdParamSchema = z.object({ findingId: uuidSchema });
 export type FindingIdParamInput = z.infer<typeof findingIdParamSchema>;

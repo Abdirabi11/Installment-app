@@ -18,9 +18,9 @@ const requestMeta = (req: Request) => ({
   userAgent: req.header('user-agent') ?? null,
 });
 
-// §18: the file is the raw request body; its metadata is in the query. The
-// body is handed to the service as a reader rather than read here, so the
-// service can check scope before accepting a single byte.
+
+
+
 export const uploadDocumentHandler = async (req: Request, res: Response): Promise<void> => {
   const auth = requireAuth(req);
   const input = req.query as unknown as UploadDocumentQueryInput;

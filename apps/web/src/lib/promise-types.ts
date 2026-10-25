@@ -1,7 +1,7 @@
 import type { ChannelInput, PromiseStatusInput } from '@alacak-takip/shared';
 import type { ListFilterParams } from './list-filters';
 
-// Mirrors packages/api/src/services/promise.service.ts's PromiseDto.
+
 export type PaymentPromise = {
   id: string;
   customerId: string;

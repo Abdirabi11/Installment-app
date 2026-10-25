@@ -7,7 +7,7 @@ import { searchCustomers } from '@/lib/customer-api';
 
 export type PickedCustomer = { id: string; fullName: string; customerNo: string };
 
-// Type-ahead over GET /customers (already scoped to what the user may see).
+
 export function CustomerPicker({ value, onChange }: { value: PickedCustomer | null; onChange: (c: PickedCustomer | null) => void }) {
   const [text, setText] = useState('');
   const [q, setQ] = useState('');

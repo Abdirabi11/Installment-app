@@ -3,18 +3,18 @@ import { FORENSIC_RULES, type ForensicRuleHit } from '@alacak-takip/shared';
 import type { LocalDate } from '../schedule/localDate.js';
 import { buildLedgerChains, byCreation, type ForensicCollectionInput, type ForensicLedgerInput } from './chains.js';
 
-// ══════════ Adli Muhasebe — deterministic suspicious-sequence rules (§12.4) ══════════
-// Run on every finding before (and whether or not) a model ever looks at
-// it. Pure: same rows in, same hits out, in a stable order. Bump
-// FORENSIC_RULES_VERSION whenever a rule's meaning changes, so a stored
-// report can be read against the rules that produced it.
+
+
+
+
+
 export const FORENSIC_RULES_VERSION = 'forensic-rules/v1';
 
 export type ForensicInstallmentInput = {
   readonly id: string;
   readonly amount: bigint;
-  readonly paidAmount: bigint; // the cache (§5)
-  readonly currency: string; // the file's
+  readonly paidAmount: bigint; 
+  readonly currency: string; 
 };
 
 export type ForensicAdvanceInput = {
@@ -34,8 +34,8 @@ export type ForensicRuleInput = {
 };
 
 export type ForensicRuleConfig = {
-  // CANCEL_REPOST_SAME_USER: how close, either side of the cancellation, a
-  // re-post by the same user must be to count as one.
+  
+  
   readonly repostWindowMinutes: number;
 };
 
@@ -54,11 +54,11 @@ type RepostPair = {
 const amountDelta = (from: ForensicCollectionInput, to: ForensicCollectionInput): string | null =>
   from.currency === to.currency ? (to.amount - from.amount).toString() : null;
 
-// (a) A collection cancelled by U, and another collection on the same file
-// posted by U within the window. A §17 correction does exactly this — but in
-// one transaction and linked by replacesId — so the formal correction of the
-// cancelled collection is never a hit here (rules b and c look at it
-// instead). What is left is the pattern that bypasses that linkage.
+
+
+
+
+
 const cancelRepostPairs = (collections: readonly ForensicCollectionInput[], windowMs: number): RepostPair[] => {
   const pairs: RepostPair[] = [];
   for (const cancelled of collections) {
@@ -84,9 +84,9 @@ const correctionPairs = (collections: readonly ForensicCollectionInput[]): Repos
   return pairs;
 };
 
-// (b) The re-post moved the payment to another calendar month. Moving it
-// earlier rewrites a period that may already be reported on, so that is
-// CRITICAL; moving it later is a WARNING.
+
+
+
 const periodShiftHits = (pairs: readonly RepostPair[]): ForensicRuleHit[] =>
   pairs.flatMap(({ original, repost, link }): ForensicRuleHit[] => {
     const from = period(original.paidAt);
@@ -107,7 +107,7 @@ const periodShiftHits = (pairs: readonly RepostPair[]): ForensicRuleHit[] =>
     ];
   });
 
-// (c) The re-post's amount (or currency) is not the original's.
+
 const amountChangeHits = (pairs: readonly RepostPair[]): ForensicRuleHit[] =>
   pairs.flatMap(({ original, repost, link }): ForensicRuleHit[] => {
     const currencyChanged = original.currency !== repost.currency;
@@ -127,10 +127,10 @@ const amountChangeHits = (pairs: readonly RepostPair[]): ForensicRuleHit[] =>
     ];
   });
 
-// (d) Allocation and advance sums against their parents — the §12.3 INV-2
-// and cache checks, restated over just this customer's rows so the report
-// says which rows disagree. expected is what the source rows say; actual is
-// what the parent records.
+
+
+
+
 const allocationDriftHits = (input: ForensicRuleInput): ForensicRuleHit[] => {
   const hits: ForensicRuleHit[] = [];
   const bankedFrom = new Map<string, ForensicAdvanceInput[]>();
@@ -144,8 +144,8 @@ const allocationDriftHits = (input: ForensicRuleInput): ForensicRuleHit[] => {
   for (const c of input.collections) {
     const banked = bankedFrom.get(c.id) ?? [];
     if (c.cancelledAtMs === null) {
-      // A down payment is allocated to nothing by design (INV-1): its
-      // installments cover only total − down payment.
+      
+      
       const expected = c.isDownPayment ? 0n : c.amount;
       const actual = sum(c.allocations.filter((a) => !a.isReversal).map((a) => a.amount)) + sum(banked.map((a) => a.amount));
       if (expected !== actual) {
@@ -181,7 +181,7 @@ const allocationDriftHits = (input: ForensicRuleInput): ForensicRuleHit[] => {
         kind: 'ADVANCE_NOT_VOIDED',
         entityType: 'CustomerAdvance',
         entityId: a.id,
-        expected: '0', // spendable balance of an advance whose source was cancelled
+        expected: '0', 
         actual: (a.amount - a.usedAmount).toString(),
       });
     }
@@ -222,10 +222,10 @@ const allocationDriftHits = (input: ForensicRuleInput): ForensicRuleHit[] => {
   return hits;
 };
 
-// (e) The ledger's own reversal chains (buildLedgerChains), plus whether
-// each collection's COLLECTION credit is reversed exactly when the
-// collection is cancelled (cancelCollectionCore writes that reversal in the
-// cancelling transaction).
+
+
+
+
 const ledgerHits = (input: ForensicRuleInput): ForensicRuleHit[] => {
   const replay = buildLedgerChains(input.ledger);
   const hits: ForensicRuleHit[] = replay.anomalies.map((a) => ({
@@ -256,7 +256,7 @@ const ledgerHits = (input: ForensicRuleInput): ForensicRuleHit[] => {
   return hits;
 };
 
-// The id fields that identify a hit, for a stable order within a rule.
+
 const hitKey = (h: ForensicRuleHit): string => {
   switch (h.rule) {
     case 'CANCEL_REPOST_SAME_USER':
@@ -286,7 +286,7 @@ export const runForensicRules = (input: ForensicRuleInput, config: ForensicRuleC
         severity: 'WARNING',
         cancelledCollectionId: original.id,
         repostCollectionId: repost.id,
-        // Both non-null: cancelRepostPairs only pairs cancelled collections.
+        
         actorId: original.cancelledById ?? repost.createdById,
         minutesApart: Math.floor(Math.abs(repost.createdAtMs - (original.cancelledAtMs ?? repost.createdAtMs)) / MINUTE_MS),
         amountDelta: amountDelta(original, repost),

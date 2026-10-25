@@ -12,10 +12,10 @@ import {
 import type { AuthContext } from '../security/authContext.js';
 import { istanbulDate, localDateToJsDate } from './localDate.util.js';
 
-// Banko Ekranı. "Today" is the İstanbul calendar day; the window is turned
-// into calendar days by the pure domain function, and the repository
-// applies the caller's §13.1 scope from the AuthContext. Every response
-// says which days it covers, so the screen can label them.
+
+
+
+
 
 type Window = { from: string; to: string } | null;
 export type FrontDeskListDto<T> = FrontDeskPage<T> & { window: Window };
@@ -37,7 +37,7 @@ export const getCollectedPayments = async (auth: AuthContext, q: FrontDeskListQu
   return { ...page, window: { from: iso(from), to: iso(to) } };
 };
 
-// No window: every installment still unpaid past its due date.
+
 export const getMissedInstallments = async (auth: AuthContext, q: FrontDeskListQueryInput, now: Date): Promise<FrontDeskListDto<FrontDeskInstallment>> => {
   const page = await listMissedInstallments(auth, localDateToJsDate(istanbulDate(now)), q);
   return { ...page, window: null };

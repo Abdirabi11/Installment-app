@@ -22,18 +22,18 @@ const INTERVAL_LABELS: Record<IntervalTypeInput, string> = {
   CUSTOM: 'Özel',
 };
 
-// A month-based interval is exactly where generateSchedule (@alacak-takip/
-// domain) needs a fixedDueDay anchor — WEEKLY/BIWEEKLY step by days and
-// don't use one; CUSTOM has no automatic stepping at all.
+
+
+
 const MONTH_BASED_INTERVALS: readonly IntervalTypeInput[] = ['MONTHLY', 'BIMONTHLY', 'QUARTERLY'];
 
-// Structural validation only (required fields present, sane shapes). The
-// actual domain rules — customLines count matching, ascending dates,
-// leading lines fitting under count, HYBRID's date ordering — are exactly
-// generateSchedule's own guards (packages/domain/src/schedule/schedule.ts);
-// duplicating them here would just be a second, driftable copy of the same
-// rules. The preview step (step-preview.tsx) calls that real function and
-// surfaces its Result error directly.
+
+
+
+
+
+
+
 export const planStepSchema = z.object({
   planType: planTypeSchema,
   count: z.number().int().positive(),

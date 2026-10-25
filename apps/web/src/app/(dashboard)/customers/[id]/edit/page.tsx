@@ -33,14 +33,14 @@ type RequiredFieldsBaseline = {
   hasTaxNo: boolean;
 };
 
-// updateCustomerSchema's fields are all optional (a PATCH — an omitted
-// field leaves the column untouched): blanks fold to undefined, so "I didn't
-// change this" round-trips through the shared schema (lib/form-values.ts).
-// Then the record the save would leave behind must be complete — the same
-// shared rule the server applies (missingCustomerFields). Name, phone and
-// address are shown pre-filled, so a blank one means it was cleared, not left alone;
-// the identity numbers are never shown, so a blank one falls back to
-// whether the customer already has it.
+
+
+
+
+
+
+
+
 const makeResolver =
   (baseline: RequiredFieldsBaseline): Resolver<UpdateCustomerInput> =>
   async (values, context, options) => {
@@ -120,8 +120,8 @@ type EditCustomerFormProps = {
 
 function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProps) {
   const user = useAuthStore((st) => st.user);
-  // Agents and branch managers keep a customer in their own branch
-  // (constrainToScope forces it server-side anyway).
+  
+  
   const branchLocked = user?.role === 'COLLECTION_AGENT' || user?.role === 'BRANCH_MANAGER';
   const {
     register,
@@ -149,7 +149,7 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
 
   const isCompany = watch('type') === 'COMPANY';
 
-  // New key after each successful save: the next edit is a new action.
+  
   const { key: idempotencyKey, renew: renewIdempotencyKey } = useIdempotencyKey();
 
   const mutation = useMutation({

@@ -27,18 +27,18 @@ export function Header({ user, onMenuClick }: HeaderProps) {
   const router = useRouter();
   const clearSession = useAuthStore((s) => s.clearSession);
 
-  // onSettled, not onSuccess: the point of logging out is to end up
-  // signed-out locally even if the revoke request itself never reaches the
-  // server (offline, network blip) — there is no failure mode where staying
-  // "logged in" client-side is the right outcome.
+  
+  
+  
+  
   const queryClient = useQueryClient();
   const mutation = useMutation({
     mutationFn: logout,
     onSettled: () => {
       disconnectSocket();
-      // Drop every cached list and record: query keys do not carry the
-      // user, so the next account signed in on this tab must not be shown
-      // this one's data, not even for a moment.
+      
+      
+      
       queryClient.cancelQueries();
       queryClient.clear();
       clearSession();

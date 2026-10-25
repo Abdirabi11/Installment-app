@@ -35,11 +35,11 @@ import { validate } from '../middlewares/validate.middleware.js';
 
 export const authRouter: RouterType = Router();
 
-// §6.4: "Login / 2FA — 5 per 15 min per IP + per account". Both
-// limiters must pass; login/totp key on the challenge, not an email, so it
-// relies on the IP limiter plus the account limiter already consumed at
-// /auth/login.
-// Express 5 forwards a rejected async handler's error to next() automatically.
+
+
+
+
+
 authRouter.post('/auth/login', authIpRateLimiter, authAccountRateLimiter, validate({ body: loginSchema }), login);
 authRouter.post('/auth/login/totp', authIpRateLimiter, authChallengeRateLimiter, validate({ body: loginTotpSchema }), loginTotp);
 authRouter.post(
@@ -49,8 +49,8 @@ authRouter.post(
   validate({ body: loginRecoveryCodeSchema }),
   loginRecoveryCode,
 );
-// §6.1 forced enrollment — mandatory-MFA roles without TOTP, authenticated
-// only by the enrollment token /auth/login returned.
+
+
 authRouter.post('/auth/login/enroll/start', authIpRateLimiter, validate({ body: loginEnrollStartSchema }), loginEnrollStart);
 authRouter.post(
   '/auth/login/enroll/verify',
@@ -59,9 +59,9 @@ authRouter.post(
   validate({ body: loginEnrollVerifySchema }),
   loginEnrollVerify,
 );
-// Refresh and logout: their own higher limit (see refreshRateLimiter) — a
-// page reload must not sign the user out, and a rate-limited logout would
-// leave the session alive server-side.
+
+
+
 authRouter.post('/auth/refresh', refreshRateLimiter, refresh);
 authRouter.post('/auth/logout', refreshRateLimiter, logout);
 authRouter.post(
@@ -72,7 +72,7 @@ authRouter.post(
   validate({ body: stepUpSchema }),
   stepUp,
 );
-// Voluntary enrollment for a signed-in user (any role).
+
 authRouter.post('/auth/totp/enroll/start', authIpRateLimiter, authMiddleware, authUserRateLimiter, totpEnrollStart);
 authRouter.post(
   '/auth/totp/enroll/verify',
@@ -82,8 +82,8 @@ authRouter.post(
   validate({ body: totpEnrollVerifySchema }),
   totpEnrollVerify,
 );
-// Self-service password change; the one route open to an account that still
-// holds its administrator-issued temporary password.
+
+
 authRouter.post(
   '/auth/password',
   authMiddlewareAllowingPasswordChange,

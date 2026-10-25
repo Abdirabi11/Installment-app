@@ -5,9 +5,9 @@ import { ForbiddenError, UnauthorizedError } from '../security/errors.js';
 import { evaluateRbac, OPERATIONS, type OperationKey, type OperationRule } from '../security/rbac.js';
 import { writeSecurityEvent } from '../services/audit.service.js';
 
-// Factory: rbacMiddleware('CANCEL_COLLECTION') enforces the exact role +
-// Permission + step-up rule for that operation from §13.2. Must run after
-// authMiddleware.
+
+
+
 export const rbacMiddleware = (operation: OperationKey): RequestHandler => {
   return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
     if (!req.auth) {
@@ -35,9 +35,9 @@ export const rbacMiddleware = (operation: OperationKey): RequestHandler => {
 
       const decision = evaluateRbac(operation, { role: auth.role, hasPermission, stepUpAt }, new Date());
       if (!decision.allowed) {
-        // §14.1 "permission denials" — every denied operation, not just
-        // PERM+2FA ones, so the security screen also catches a role that
-        // simply isn't eligible for an operation at all.
+        
+        
+        
         await writeSecurityEvent({
           eventType: 'PERMISSION_DENIED',
           userId: auth.userId,

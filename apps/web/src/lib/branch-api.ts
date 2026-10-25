@@ -3,9 +3,9 @@ import type { CreateBranchInput, UpdateBranchInput } from '@alacak-takip/shared'
 import { apiClient } from './api-client';
 import { idempotencyHeaders } from './idempotency';
 
-// Şube Yönetimi — /admin/branches (MANAGE_BRANCHES: SYSTEM_ADMIN and
-// GENERAL_MANAGER, enforced server-side). Every write carries a reason
-// (audit note) and an Idempotency-Key.
+
+
+
 export type BranchRow = {
   id: string;
   code: string;
@@ -17,10 +17,10 @@ export type BranchRow = {
   fileCount: number;
 };
 
-// The same key the user screens use for this endpoint, so one invalidation
-// refreshes every branch list in the admin area.
+
+
 export const branchKeys = { all: ['admin-branches'] as const };
-// The branch filters' lookup (lib/lookup-api.ts) — refreshed after a change too.
+
 export const BRANCH_LOOKUP_KEY = ['lookups', 'branches'] as const;
 
 export const listBranchRows = async (): Promise<BranchRow[]> =>

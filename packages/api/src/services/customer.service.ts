@@ -20,15 +20,15 @@ import { writeAuditLog, writeSecurityEvent } from './audit.service.js';
 import { instantDayRange } from './localDate.util.js';
 import { lockBranchForReference } from './branch.service.js';
 
-// §13.1 — Scope is enforced in the repository/service layer, not the route,
-// and is not optional so it cannot be forgotten.
-//
-// A customer belongs to one home branch (Customer.branchId). A branch that
-// ACCOUNTING / GENERAL_MANAGER has granted access (CustomerBranchAccess, not
-// revoked) sees the same profile: its manager always, an agent when the
-// grant names them — the same (branch, assignee) pair as the home record.
-// Returned as a single OR so a caller can spread it beside `id`; callers
-// with their own OR combine it in an AND instead.
+
+
+
+
+
+
+
+
+
 export const customerScopeFilter = (auth: AuthContext): Prisma.CustomerWhereInput => {
   switch (auth.role) {
     case Role.COLLECTION_AGENT: {
@@ -64,8 +64,8 @@ const assertCustomerAccess = (auth: AuthContext): void => {
   }
 };
 
-// A branch-scoped role cannot create/move a customer outside its own scope,
-// regardless of what the request body asks for.
+
+
 const constrainToScope = (auth: AuthContext, branchId: string, assignedUserId: string | undefined) => {
   if (auth.role === Role.COLLECTION_AGENT) {
     return { branchId: auth.branchId as string, assignedUserId: assignedUserId ?? auth.userId };
@@ -76,13 +76,13 @@ const constrainToScope = (auth: AuthContext, branchId: string, assignedUserId: s
   return { branchId, assignedUserId };
 };
 
-// ══════════ §13.1 identity uniqueness (client, 2026-10) ══════════
-// TCKN, VKN and the primary phone each identify at most one live customer.
-// The database enforces it (partial unique indexes; the phone through
-// customer_phone_key(), the SQL twin of domain phoneKey()). This lookup runs
-// first so the caller learns *which* identifier matched and where the
-// existing profile lives; the indexes remain the guarantee when two
-// branches register the same person at the same moment.
+
+
+
+
+
+
+
 
 type Db = Prisma.TransactionClient | PrismaClient;
 
@@ -101,8 +101,8 @@ const findIdentityConflict = async (db: Db, probe: IdentityProbe, excludeId: str
     if (hit) return { field: 'taxNo', ...hit };
   }
   if (probe.phone !== undefined) {
-    // Both sides through the SQL function, so this lookup and the unique
-    // index can never disagree; the expression index serves it.
+    
+    
     const rows = await db.$queryRaw<Array<{ id: string; customerNo: string; branchId: string }>>`
       SELECT id, "customerNo", "branchId" FROM "Customer"
       WHERE customer_phone_key("phone") = customer_phone_key(${probe.phone})
@@ -121,11 +121,11 @@ const CONFLICT_FIELD_LABEL: Readonly<Record<CustomerConflictField, string>> = {
   phone: 'Phone number',
 };
 
-// The 409 a caller gets: which identifier, the existing customer number and
-// home branch — never the other customer's name or identity numbers. The
-// id is included only when the caller may already open that profile.
-// Recorded as a security event: each refusal confirms that a person is a
-// patient somewhere, so a run of them from one user is worth a look.
+
+
+
+
+
 const identityConflictError = async (
   auth: AuthContext,
   match: IdentityMatch,
@@ -168,9 +168,9 @@ const identityConflictError = async (
 
 const isUniqueViolation = (err: unknown): boolean => err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
 
-// Audit rows are not further encrypted, so raw PII must never land in
-// oldValue/newValue — only a change flag does. The audit trail proves *that*
-// a TCKN was changed and *by whom*, never *what it was changed to*.
+
+
+
 const sanitizeForAudit = (input: Partial<CreateCustomerInput | UpdateCustomerInput>): Record<string, unknown> => {
   const { nationalId, passportNo, taxNo, ...rest } = input;
   return {
@@ -226,8 +226,8 @@ const toListDto = (c: Customer): CustomerListDto => ({
   createdAt: c.createdAt,
 });
 
-// Only the single-record detail view decrypts PII — list/search results
-// never carry plaintext TCKN/passport/tax number.
+
+
 const toDetailDto = (c: Customer): CustomerDetailDto => ({
   ...toListDto(c),
   phoneAlt: c.phoneAlt,
@@ -254,9 +254,9 @@ export const createCustomer = async (
     await assertAssignableInBranch(prisma, assignedUserId, branchId);
   }
 
-  // §13.1: a person already registered — in this branch or any other — is
-  // never registered twice. Another branch asks ACCOUNTING / GM for access
-  // to the existing profile instead (CustomerBranchAccess).
+  
+  
+  
   const probe: IdentityProbe = { nationalId: input.nationalId, taxNo: input.taxNo, phone: input.phone };
   const existing = await findIdentityConflict(prisma, probe, null);
   if (existing) {
@@ -264,8 +264,8 @@ export const createCustomer = async (
   }
 
   const customer = await prisma.$transaction(async (tx) => {
-    // Customer.branchId has no foreign key: check the branch exists and hold
-    // it against a concurrent branch delete until this commits.
+    
+    
     await lockBranchForReference(tx, branchId);
     const created = await tx.customer.create({
       data: {
@@ -294,7 +294,7 @@ export const createCustomer = async (
       },
     });
 
-    // INV-8: audit write inside the same transaction as the mutation.
+    
     await writeAuditLog(tx, trace, {
       userId: auth.userId,
       action: 'customer.create',
@@ -307,8 +307,8 @@ export const createCustomer = async (
 
     return created;
   }).catch(async (err: unknown) => {
-    // Lost a race with a concurrent registration of the same person: the
-    // unique index refused it. Answer exactly as the pre-check would have.
+    
+    
     if (isUniqueViolation(err)) {
       const raced = await findIdentityConflict(prisma, probe, null);
       if (raced) throw await identityConflictError(auth, raced, 'create', trace, meta);
@@ -338,9 +338,9 @@ export const updateCustomer = async (
       throw new NotFoundError('Customer not found');
     }
 
-    // The record this PATCH leaves behind must be complete (client rule,
-    // 2026-10): an older customer without an address or identity number can
-    // still be edited, as long as the edit supplies what is missing.
+    
+    
+    
     const missing = missingCustomerFields({
       type: input.type ?? existing.type,
       fullName: input.fullName ?? existing.fullName,
@@ -353,9 +353,9 @@ export const updateCustomer = async (
       throw new DomainError('CUSTOMER_REQUIRED_FIELDS_MISSING', `Customer record is missing required fields: ${missing.join(', ')}`);
     }
 
-    // §13.1 identity uniqueness: only identifiers this PATCH actually
-    // changes are checked (a phone re-typed in another spelling is the
-    // same number, not a change).
+    
+    
+    
     const conflict = await findIdentityConflict(
       tx,
       {
@@ -369,11 +369,11 @@ export const updateCustomer = async (
       throw await identityConflictError(auth, conflict, 'update', trace, meta);
     }
 
-    // A branch that sees this customer through a CustomerBranchAccess grant
-    // may correct the profile (a new phone, an address) but not take it
-    // over: the home branch and its assignee change only by ACCOUNTING / GM
-    // or by the home branch itself. Fields sent back unchanged (an edit form
-    // posts them all) are not a change.
+    
+    
+    
+    
+    
     const viaGrant = (auth.role === Role.COLLECTION_AGENT || auth.role === Role.BRANCH_MANAGER) && existing.branchId !== auth.branchId;
     if (viaGrant) {
       const movesBranch = input.branchId !== undefined && input.branchId !== existing.branchId;
@@ -391,18 +391,18 @@ export const updateCustomer = async (
     const constrained = viaGrant
       ? { branchId: existing.branchId, assignedUserId: existing.assignedUserId ?? undefined }
       : constrainToScope(auth, branchId, assignedUserId);
-    // Only when this update touches assignment — an unrelated edit (a phone
-    // number) must not fail on an assignment made before this rule existed.
+    
+    
     if (!viaGrant && (input.assignedUserId !== undefined || input.branchId !== undefined) && constrained.assignedUserId !== undefined) {
       await assertAssignableInBranch(tx, constrained.assignedUserId, constrained.branchId);
     }
 
     if (constrained.branchId !== existing.branchId) {
       await lockBranchForReference(tx, constrained.branchId);
-      // Moving the home branch (ACCOUNTING / GM transfer) to a branch that
-      // already holds an access grant makes that grant redundant: close it
-      // in this transaction so the history reads "granted, then became
-      // home" rather than two overlapping routes to the same profile.
+      
+      
+      
+      
       const redundant = await tx.customerBranchAccess.findFirst({ where: { customerId: id, branchId: constrained.branchId, revokedAt: null } });
       if (redundant) {
         await tx.customerBranchAccess.update({
@@ -435,8 +435,8 @@ export const updateCustomer = async (
         ...(input.notes !== undefined ? { notes: input.notes } : {}),
         ...(input.preferredLanguage !== undefined ? { preferredLanguage: input.preferredLanguage } : {}),
         ...(input.channelPreference !== undefined ? { channelPreference: input.channelPreference } : {}),
-        // KVKK: when consent was given or withdrawn is part of the record;
-        // the change itself lands in this update's audit row.
+        
+        
         ...(input.communicationConsent !== undefined && input.communicationConsent !== existing.communicationConsent
           ? { communicationConsent: input.communicationConsent, consentUpdatedAt: new Date() }
           : {}),
@@ -497,11 +497,11 @@ export const searchCustomers = async (auth: AuthContext, query: SearchCustomerIn
   const scope = customerScopeFilter(auth);
 
   const created = instantDayRange(query);
-  // Filters sit in an AND beside the scope, never spread over it: a
-  // branchId filter must narrow a branch manager's view, not replace their
-  // own-branch scope (§13.1).
+  
+  
+  
   const filters: Prisma.CustomerWhereInput = {
-    // A branch's customers: those it is home to and those shared with it.
+    
     ...(query.branchId
       ? { AND: [{ OR: [{ branchId: query.branchId }, { branchAccess: { some: { branchId: query.branchId, revokedAt: null } } }] }] }
       : {}),

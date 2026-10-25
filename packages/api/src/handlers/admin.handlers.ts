@@ -37,8 +37,8 @@ import { getSecurityAuditLog } from '../services/audit.service.js';
 import { createBranch, deleteBranch, listBranchesWithCounts, updateBranch } from '../services/branch.service.js';
 import { getFinancialAuditTrail, listFinancialAuditActors } from '../services/financialAudit.service.js';
 
-// Every route in admin.routes.ts runs rbacMiddleware (MANAGE_USERS or
-// MANAGE_USER_SECURITY) before these handlers — SYSTEM_ADMIN only.
+
+
 
 const requireAuth = (req: Request) => {
   if (!req.auth) {
@@ -52,7 +52,7 @@ const requestMeta = (req: Request) => ({
   userAgent: req.header('user-agent') ?? null,
 });
 
-// §14.1 — the admin security screen.
+
 export const getAuditLogsHandler = async (req: Request, res: Response): Promise<void> => {
   const query = req.query as unknown as SecurityAuditLogQueryInput;
   res.status(200).json(await getSecurityAuditLog(query));
@@ -71,14 +71,14 @@ export const listUsersHandler = async (req: Request, res: Response): Promise<voi
   res.status(200).json(await listUsers(req.query as unknown as ListUsersQueryInput));
 };
 
-// The admin user-detail screen (§14).
+
 export const getUserHandler = async (req: Request, res: Response): Promise<void> => {
   const { userId } = req.params as unknown as UserIdParamInput;
   res.status(200).json(await getUser(userId));
 };
 
-// The temporary password is in this response and nowhere else — not in the
-// audit row, not in the logs.
+
+
 export const createUserHandler = async (req: Request, res: Response): Promise<void> => {
   const auth = requireAuth(req);
   const result = await createUser(auth, req.body as CreateUserInput, getTraceContext(), requestMeta(req));

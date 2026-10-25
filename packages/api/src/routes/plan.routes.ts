@@ -10,7 +10,7 @@ import { validate } from '../middlewares/validate.middleware.js';
 
 export const planRouter: RouterType = Router();
 
-// Viewing tier — same as View file (§13.2), not MANAGE_PLAN.
+
 planRouter.get(
   '/files/:fileId/plans/active',
   authMiddleware,

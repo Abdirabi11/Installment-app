@@ -160,7 +160,7 @@ INV-13 mechanics: the Idempotency-Key is claimed (IN_PROGRESS row, primary key o
 4.1 Money
 numeric(18,2) in Postgres, bigint minor units (kuruş) in application code. Never float, never JS number. Every amount is paired with a currency; no bare amounts exist anywhere in the codebase.
 
-// packages/shared/money
+
 export type Money = { readonly amount: bigint; readonly currency: Currency };
 export const add = (a: Money, b: Money): Money => { assertSame(a, b); return { amount: a.amount + b.amount, currency: a.currency }; };
 export const eq  = (a: Money, b: Money): boolean => a.currency === b.currency && a.amount === b.amount;
@@ -240,7 +240,7 @@ Backed by rate-limit-redis so limits hold across API instances. Heavy work (expo
 Additional protections: body size cap (1 MB JSON, 20 MB multipart), request timeout (30 s), Postgres connection pool bounded with statement_timeout, and a circuit breaker on Twilio and SMTP so a provider outage degrades notifications instead of stalling workers.
 
 7. Domain model
-// ══════════ Organisation ══════════
+
 
 model Branch {
   id       String @id @default(uuid()) @db.Uuid
@@ -260,7 +260,7 @@ model User {
   role          Role
   branchId      String? @db.Uuid
   branch        Branch? @relation(fields: [branchId], references: [id])
-  totpSecret    String?            // encrypted
+  totpSecret    String?            
   totpEnabled   Boolean @default(false)
   isActive      Boolean @default(true)
   lastLoginAt   DateTime?
@@ -276,10 +276,10 @@ model Session {
   userId           String @db.Uuid
   user             User @relation(fields: [userId], references: [id])
   refreshTokenHash String @unique
-  familyId         String @db.Uuid     // rotation family — reuse detection
+  familyId         String @db.Uuid     
   ip               String?
   userAgent        String?
-  stepUpAt         DateTime?           // last TOTP re-entry
+  stepUpAt         DateTime?           
   expiresAt        DateTime
   revokedAt        DateTime?
   createdAt        DateTime @default(now())
@@ -301,15 +301,15 @@ enum Permission {
   RESTRUCTURE_APPROVE DUE_DATE_CHANGE LEGAL_TRANSFER FILE_CLOSE
 }
 
-// ══════════ Customer ══════════
+
 
 model Customer {
   id             String @id @default(uuid()) @db.Uuid
   customerNo     String @unique
   type           CustomerType
   fullName       String
-  nationalIdEnc  String?            // AES-256-GCM
-  nationalIdIdx  String?            // HMAC blind index for search
+  nationalIdEnc  String?            
+  nationalIdIdx  String?            
   passportEnc    String?
   passportIdx    String?
   taxNoEnc       String?
@@ -339,11 +339,11 @@ model Customer {
 enum CustomerType { INDIVIDUAL COMPANY }
 enum RiskLevel { LOW MEDIUM HIGH VERY_HIGH }
 
-// ══════════ Receivable file ══════════
+
 
 model ReceivableFile {
   id             String @id @default(uuid()) @db.Uuid
-  fileNo         String @unique                  // ALC-2026-000154
+  fileNo         String @unique                  
   customerId     String @db.Uuid
   branchId       String @db.Uuid
   assignedUserId String? @db.Uuid
@@ -353,7 +353,7 @@ model ReceivableFile {
   totalAmount    Decimal @db.Decimal(18, 2)
   downPayment    Decimal @default(0) @db.Decimal(18, 2)
   status         FileStatus @default(DRAFT)
-  legalStatus    LegalStatus @default(NONE)      // INV-12
+  legalStatus    LegalStatus @default(NONE)      
   openedAt       DateTime @default(now())
   closedAt       DateTime?
   plans          InstallmentPlan[]
@@ -367,11 +367,11 @@ model ReceivableFile {
   @@index([legalStatus])
 }
 
-enum ReceivableType { TEDAVI ORTODONTI }   // Alacak Türü, client 2026-10: Tedavi, Ortodonti — nothing else
+enum ReceivableType { TEDAVI ORTODONTI }   
 enum FileStatus { DRAFT ACTIVE COMPLETED WRITTEN_OFF CANCELLED }
 enum LegalStatus { NONE CANDIDATE TRANSFERRED IN_PROCEEDINGS RESOLVED }
 
-// ══════════ Plan & installments ══════════
+
 
 model InstallmentPlan {
   id               String @id @default(uuid()) @db.Uuid
@@ -383,15 +383,15 @@ model InstallmentPlan {
   fixedDueDay      Int?
   installmentCount Int
   status           PlanStatus @default(DRAFT)
-  supersedesId     String? @db.Uuid @unique       // INV-6
+  supersedesId     String? @db.Uuid @unique       
   restructureId    String? @db.Uuid
   activatedAt      DateTime?
   activatedById    String? @db.Uuid
   installments     Installment[]
 
   @@unique([fileId, version])
-  // INV-5: CREATE UNIQUE INDEX one_active_plan
-  //        ON installment_plans(file_id) WHERE status = 'ACTIVE';
+  
+  
 }
 
 enum PlanType { EQUAL CUSTOM HYBRID }
@@ -405,9 +405,9 @@ model Installment {
   seq         Int
   dueDate     DateTime @db.Date
   amount      Decimal @db.Decimal(18, 2)
-  paidAmount  Decimal @default(0) @db.Decimal(18, 2)   // cache, reconciled nightly
-  status      InstallmentStatus @default(PENDING)      // cache, derived
-  carriedDueDate DateTime? @db.Date                    // cache, derived (§8.1); NULL = due on dueDate
+  paidAmount  Decimal @default(0) @db.Decimal(18, 2)   
+  status      InstallmentStatus @default(PENDING)      
+  carriedDueDate DateTime? @db.Date                    
   allocations CollectionAllocation[]
 
   @@unique([planId, seq])
@@ -418,7 +418,7 @@ enum InstallmentStatus {
   PENDING DUE_TODAY PAID PAID_EARLY PARTIAL PARTIAL_OVERDUE OVERDUE CANCELLED
 }
 
-// ══════════ Collections ══════════
+
 
 model Collection {
   id             String @id @default(uuid()) @db.Uuid
@@ -435,12 +435,12 @@ model Collection {
   documentId     String? @db.Uuid
   createdById    String @db.Uuid
   createdAt      DateTime @default(now())
-  idempotencyKey String? @unique                 // INV-13
+  idempotencyKey String? @unique                 
 
-  cancelledAt      DateTime?                     // only fields written post-posting
+  cancelledAt      DateTime?                     
   cancelledById    String? @db.Uuid
   cancellationNote String?
-  replacesId       String? @db.Uuid              // correction chain §17
+  replacesId       String? @db.Uuid              
 
   allocations CollectionAllocation[]
 
@@ -464,7 +464,7 @@ model CollectionAllocation {
   @@index([installmentId])
 }
 
-// ══════════ Ledger ══════════
+
 
 model LedgerEntry {
   id          String @id @default(uuid()) @db.Uuid
@@ -489,7 +489,7 @@ enum LedgerEntryType {
   DEBT COLLECTION REFUND WRITE_OFF DISCOUNT ADVANCE_IN ADVANCE_APPLIED REVERSAL
 }
 
-// ══════════ Advance & refund ══════════
+
 
 model CustomerAdvance {
   id                 String @id @default(uuid()) @db.Uuid
@@ -517,7 +517,7 @@ model Refund {
   createdAt    DateTime @default(now())
 }
 
-// ══════════ Workflow ══════════
+
 
 model PaymentPromise {
   id          String @id @default(uuid()) @db.Uuid
@@ -569,7 +569,7 @@ model CollectionTask {
   priority    Priority @default(NORMAL)
   status      TaskStatus @default(OPEN)
   autoCreated Boolean @default(false)
-  sourceKey   String? @unique          // idempotent job output
+  sourceKey   String? @unique          
   closedAt    DateTime?
 
   @@index([ownerId, status, dueDate])
@@ -579,7 +579,7 @@ enum TaskType { OVERDUE_CALL PROMISE_FOLLOWUP DOCUMENT_REQUEST LEGAL_PREP OTHER 
 enum Priority { LOW NORMAL HIGH URGENT }
 enum TaskStatus { OPEN IN_PROGRESS DONE CANCELLED }
 
-// ══════════ Restructure, legal, documents ══════════
+
 
 model RestructureRequest {
   id             String @id @default(uuid()) @db.Uuid
@@ -605,7 +605,7 @@ model LegalCase {
   id              String @id @default(uuid()) @db.Uuid
   fileId          String @db.Uuid @unique
   transferredAt   DateTime @db.Date
-  debtAmount      Decimal @db.Decimal(18, 2)      // snapshot §26
+  debtAmount      Decimal @db.Decimal(18, 2)      
   overdueAmount   Decimal @db.Decimal(18, 2)
   lastPaymentAt   DateTime? @db.Date
   lastContactAt   DateTime? @db.Date
@@ -620,7 +620,7 @@ model Document {
   customerId   String? @db.Uuid
   type         DocumentType
   fileName     String
-  storageKey   String                            // private bucket key
+  storageKey   String                            
   sizeBytes    Int
   mimeType     String
   sha256       String
@@ -644,7 +644,7 @@ enum DocumentType {
   PROMISSORY_NOTE PAYMENT_UNDERTAKING RECEIPT LEGAL_DOC OTHER
 }
 
-// ══════════ Audit, events, webhooks, settings ══════════
+
 
 model AuditLog {
   id         BigInt @id @default(autoincrement())
@@ -663,7 +663,7 @@ model AuditLog {
   @@index([entityType, entityId, occurredAt])
   @@index([userId, occurredAt])
   @@index([action, occurredAt])
-  // INV-9: revoke UPDATE/DELETE + raising trigger
+  
 }
 
 model DomainEventLog {
@@ -681,7 +681,7 @@ model WebhookSubscription {
   id         String @id @default(uuid()) @db.Uuid
   url        String
   events     String[]
-  secret     String                     // HMAC signing key, encrypted
+  secret     String                     
   isActive   Boolean @default(true)
   createdAt  DateTime @default(now())
   deliveries WebhookDelivery[]
@@ -799,7 +799,7 @@ REFUND	Same as ADVANCE — banked for refund; the actual Refund requires REFUND_
 OFFSET	Banked as ADVANCE, then applied in the same transaction to another ACTIVE file of the same customer (allocations + ADVANCE_APPLIED pair). Both files are locked up front, lower id first; if the target owes less, the rest stays in the advance
 9.1 Posting transaction
 await prisma.$transaction(async (tx) => {
-  // 1. serialise all posting on this file — file row first, then plan
+  
   await tx.$queryRaw`
     SELECT id FROM receivable_files WHERE id = ${fileId}
     FOR NO KEY UPDATE`;
@@ -808,14 +808,14 @@ await prisma.$transaction(async (tx) => {
     WHERE file_id = ${fileId} AND status = 'ACTIVE'
     FOR UPDATE`;
 
-  // 2. re-read installments with current paidAmount
+  
   const snapshot = await readInstallments(tx, fileId);
 
-  // 3. pure domain call
+  
   const result = allocate(amount, snapshot, mode, today);
   if (result.isErr()) throw new DomainError(result.error);
 
-  // 4. writes
+  
   const collection = await tx.collection.create({ ... });
   await tx.collectionAllocation.createMany({ ... });
   await tx.ledgerEntry.create({ ... });
@@ -823,14 +823,14 @@ await prisma.$transaction(async (tx) => {
   await recomputeInstallmentStatuses(tx, affectedIds, today);
   await recomputeFileStatus(tx, fileId);
 
-  // 5. audit in the SAME transaction (INV-8)
+  
   await tx.auditLog.create({ action: 'collection.post', ... });
 
-  // 6. collect events — emitted AFTER commit, never inside
+  
   pending.push(CollectionPosted({ collectionId, fileId, customerId, amount }));
 }, { isolationLevel: 'ReadCommitted', timeout: 10_000 });
 
-pending.forEach(e => events.emit(e));   // post-commit
+pending.forEach(e => events.emit(e));   
 Isolation READ COMMITTED with the explicit row lock. Contention is per-file, not global.
 
 Lock hierarchy: every transaction that mutates a file's installments or status (posting, cancellation, correction, advance application, plan activation) locks ReceivableFile → ACTIVE InstallmentPlan → Collection, in that order, and never the reverse. Posting writes the file row late (the COMPLETED flip) while cancellation needs it early, so any path that locks the plan before the file deadlocks against the other. The file lock is FOR NO KEY UPDATE, so it doesn't block the FOR KEY SHARE locks that foreign-key checks take (an OFFSET disposition writes a ledger row against another file). Idempotency-Key on the endpoint prevents a double-submitted payment from being recorded twice.
@@ -883,7 +883,7 @@ Handlers are idempotent. A job may run twice; it must produce the same result.
 11.2 CollectionPosted fan-out
 events.on('CollectionPosted', async (e) => {
   await riskQueue.add('recompute', { customerId: e.payload.customerId },
-    { jobId: `risk:${e.payload.customerId}`, delay: 5_000 });     // debounced
+    { jobId: `risk:${e.payload.customerId}`, delay: 5_000 });     
   await notificationQueue.add('collection-receipt', { collectionId: e.payload.collectionId });
   await promiseQueue.add('reevaluate', { customerId: e.payload.customerId });
   await taskQueue.add('close-resolved', { fileId: e.payload.fileId });

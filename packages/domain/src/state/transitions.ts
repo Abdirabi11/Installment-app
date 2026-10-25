@@ -1,7 +1,7 @@
 import { err, ok, type Result } from '../result.js';
 
-// Domain-local mirrors of the Prisma enums (packages/domain has no Prisma
-// dependency — §2). Keep these string unions in sync with schema.prisma.
+
+
 export type FileStatus = 'DRAFT' | 'ACTIVE' | 'COMPLETED' | 'WRITTEN_OFF' | 'CANCELLED';
 export type PlanStatus = 'DRAFT' | 'ACTIVE' | 'SUPERSEDED' | 'CANCELLED' | 'COMPLETED';
 export type Permission =
@@ -16,8 +16,8 @@ export type Permission =
 
 export type DomainError = { readonly code: string; readonly message: string };
 
-// §8 — explicit transition tables, not a library. Each transition declares
-// a required permission and/or a guard predicate.
+
+
 export type Transition<S, C> = {
   readonly from: S;
   readonly to: S;
@@ -25,10 +25,10 @@ export type Transition<S, C> = {
   readonly guard?: (ctx: C) => Result<void, DomainError>;
 };
 
-// ══════════ FileStatus ══════════
 
-// Facts the guards need, pre-computed by the caller (repository/service
-// layer) — the domain never performs I/O to gather them itself.
+
+
+
 export type FileCtx = {
   readonly hasActivePlan: boolean;
   readonly balance: bigint;
@@ -50,7 +50,7 @@ export const noCollectionsPosted = (ctx: FileCtx): Result<void, DomainError> =>
 export const newDebtAdded = (ctx: FileCtx): Result<void, DomainError> =>
   ctx.newDebtAdded ? ok(undefined) : err({ code: 'NO_NEW_DEBT', message: 'No new debt has been added to this file' });
 
-// §8 — verbatim.
+
 export const fileTransitions: readonly Transition<FileStatus, FileCtx>[] = [
   { from: 'DRAFT', to: 'ACTIVE', guard: hasActivePlan },
   { from: 'DRAFT', to: 'CANCELLED' },
@@ -61,14 +61,14 @@ export const fileTransitions: readonly Transition<FileStatus, FileCtx>[] = [
   { from: 'WRITTEN_OFF', to: 'ACTIVE', permission: 'DEBT_WRITE_OFF' },
 ];
 
-// legalStatus (NONE → CANDIDATE → TRANSFERRED → IN_PROCEEDINGS → RESOLVED)
-// transitions independently of FileStatus — a file in legal follow-up stays
-// ACTIVE (INV-12) — and is out of scope for this table.
 
-// ══════════ PlanStatus ══════════
+
+
+
+
 
 export type PlanCtx = {
-  // INV-1: downPayment + Σ installments === totalAmount.
+  
   readonly inv1Satisfied: boolean;
   readonly balanceIsZero: boolean;
   readonly restructureApproved: boolean;
@@ -87,15 +87,15 @@ export const restructureApproved = (ctx: PlanCtx): Result<void, DomainError> =>
     ? ok(undefined)
     : err({ code: 'RESTRUCTURE_NOT_APPROVED', message: 'No approved restructuring supersedes this plan' });
 
-// Plan: DRAFT → ACTIVE (INV-1 gate) → COMPLETED, or ACTIVE → SUPERSEDED on
-// approved restructuring — §8.
+
+
 export const planTransitions: readonly Transition<PlanStatus, PlanCtx>[] = [
   { from: 'DRAFT', to: 'ACTIVE', guard: inv1Satisfied },
   { from: 'ACTIVE', to: 'COMPLETED', guard: planBalanceIsZero },
   { from: 'ACTIVE', to: 'SUPERSEDED', guard: restructureApproved },
 ];
 
-// ══════════ Generic driver ══════════
+
 
 export const findTransition = <S, C>(
   transitions: readonly Transition<S, C>[],
@@ -109,9 +109,9 @@ export type TransitionDecision =
   | { readonly allowed: true }
   | { readonly allowed: false; readonly reason: TransitionDenialReason; readonly guardError?: DomainError };
 
-// Pure: does not check the permission grant itself (that requires a DB
-// lookup) — the caller resolves `hasPermission` beforehand and passes it in,
-// the same pattern rbacMiddleware/evaluateRbac already use.
+
+
+
 export const checkTransition = <S, C>(
   transitions: readonly Transition<S, C>[],
   from: S,

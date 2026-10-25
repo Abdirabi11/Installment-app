@@ -1,7 +1,7 @@
 import { isAxiosError } from 'axios';
 
-// Mirrors packages/api/src/middlewares/error.middleware.ts's ErrorBody —
-// every error response from the API has this exact shape.
+
+
 export type ApiErrorBody = {
   error: {
     code: string;
@@ -18,12 +18,12 @@ const isApiErrorBody = (data: unknown): data is ApiErrorBody =>
   (data as { error: { message?: unknown } }).error !== null &&
   typeof (data as { error: { message?: unknown } }).error.message === 'string';
 
-// A single place to turn "whatever axios threw" into a string a form can
-// show next to its fields, instead of every call site re-deriving it.
+
+
 export const getApiErrorMessage = (error: unknown, fallback = 'Something went wrong. Please try again.'): string => {
   if (isAxiosError(error) && isApiErrorBody(error.response?.data)) {
-    // Turkish text for the codes any screen can hit; the server's own
-    // (English, developer-facing) message otherwise.
+    
+    
     return COMMON_ERROR_MESSAGES[error.response.data.error.code] ?? error.response.data.error.message;
   }
   if (error instanceof Error) {
@@ -35,8 +35,8 @@ export const getApiErrorMessage = (error: unknown, fallback = 'Something went wr
 export const getApiErrorCode = (error: unknown): string | undefined =>
   isAxiosError(error) && isApiErrorBody(error.response?.data) ? error.response.data.error.code : undefined;
 
-// VALIDATION_ERROR's details are the ZodError issues (error.middleware.ts).
-// Only the first path segment is kept: that is the form field it belongs to.
+
+
 export type FieldIssue = { field: string; message: string };
 
 export const getValidationIssues = (error: unknown): FieldIssue[] => {
@@ -53,9 +53,9 @@ export const getValidationIssues = (error: unknown): FieldIssue[] => {
   });
 };
 
-// The API's messages are English and written for developers; a screen
-// passes Turkish text for the codes its users can actually hit. Unknown
-// codes fall back to the server's own message, so nothing is swallowed.
+
+
+
 export const describeApiError = (error: unknown, messages: Readonly<Record<string, string>> = {}, fallback?: string): string => {
   if (isAxiosError(error) && error.response?.status === 429) {
     return 'Çok fazla istek gönderildi. Lütfen biraz sonra tekrar deneyin.';
@@ -81,7 +81,7 @@ const COMMON_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   IDEMPOTENCY_KEY_REUSED: 'Bu form daha önce farklı bilgilerle gönderildi. Sayfayı yenileyip tekrar deneyin.',
   NOT_FOUND: 'Kayıt bulunamadı.',
   CUSTOMER_REQUIRED_FIELDS_MISSING: 'Telefon, adres ve kimlik numarası (bireysel müşteri için TCKN, kurumsal müşteri için Vergi No) zorunludur.',
-  // §13.1 customer identity & single-branch rule.
+  
   CUSTOMER_ALREADY_EXISTS: 'Bu kimlik numarası veya telefon başka bir müşteriye kayıtlı.',
   CUSTOMER_NO_TAKEN: 'Bu müşteri numarası zaten kullanılıyor.',
   CUSTOMER_BRANCH_NOT_AUTHORIZED: 'Bu şubenin müşteriye erişimi yok. Dosya açmak için Muhasebe veya Genel Müdür’den şube erişimi isteyin.',

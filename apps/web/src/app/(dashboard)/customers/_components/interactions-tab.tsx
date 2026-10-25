@@ -37,13 +37,13 @@ const DOT: Record<InteractionOutcomeInput, string> = {
 
 const PAGE_SIZE = 20;
 
-// §43: "What has been done to collect this debt, by whom, and when?" —
-// answered at a glance (summary) and in full (timeline, newest first).
+
+
 export function InteractionsTab({ customer }: { customer: PickedCustomer }) {
   const [logging, setLogging] = useState(false);
   const [promiseFrom, setPromiseFrom] = useState<{ channel: ChannelInput; fileId: string; ai: AiFollowUp | null } | null>(null);
-  // The AI's suggested follow-up task, offered after the interaction (and
-  // promise) are saved. The agent confirms it in the normal task form.
+  
+  
   const [taskFrom, setTaskFrom] = useState<{ fileId: string; ai: AiFollowUp & { task: NonNullable<AiFollowUp['task']> } } | null>(null);
   const offerTask = (fileId: string, ai: AiFollowUp | null, savedMessage: string): void => {
     if (ai?.task) setTaskFrom({ fileId, ai: { ...ai, task: ai.task } });
@@ -221,7 +221,7 @@ export function InteractionsTab({ customer }: { customer: PickedCustomer }) {
             offerTask(fileId, ai, 'Görüşme kaydedildi.');
           }}
           onPromiseGiven={(ctx) => {
-            // Straight on to the promise — the agent is still on the phone.
+            
             setLogging(false);
             setPromiseFrom(ctx);
           }}

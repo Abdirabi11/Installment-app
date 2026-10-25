@@ -37,8 +37,8 @@ const collection = (n: number, over: Partial<ForensicCollectionInput> = {}): For
   ...over,
 });
 
-// What cancelCollectionCore leaves behind on the collection: its original
-// allocations plus their negated reversal rows.
+
+
 const cancelled = (n: number, at: number, by: string, over: Partial<ForensicCollectionInput> = {}): ForensicCollectionInput => {
   const amount = over.amount ?? 100_000n;
   return collection(n, {
@@ -70,8 +70,8 @@ const advance = (n: number, over: Partial<ForensicAdvanceInput> = {}): ForensicA
   ...over,
 });
 
-// The COLLECTION credit postCollectionCore books, and the REVERSAL
-// cancelCollectionCore books against it.
+
+
 const credit = (n: number, collectionId: string, amount = 100_000n): ForensicLedgerInput => ({
   id: u(n),
   entryType: 'COLLECTION',
@@ -93,15 +93,15 @@ const reversal = (n: number, of: ForensicLedgerInput): ForensicLedgerInput => ({
 
 const run = (input: Partial<ForensicRuleInput>, config = CONFIG): ForensicRuleHit[] => {
   const hits = runForensicRules({ collections: [], installments: [], advances: [], ledger: [], ...input }, config);
-  // Every hit is stored and shown to the model through the shared allowlist.
+  
   for (const h of hits) forensicRuleHitSchema.parse(h);
   return hits;
 };
 const only = <R extends ForensicRuleHit['rule']>(hits: ForensicRuleHit[], rule: R) =>
   hits.filter((h): h is Extract<ForensicRuleHit, { rule: R }> => h.rule === rule);
 
-// A clean §17 correction: original cancelled and its replacement posted in
-// one transaction by the same user, linked by replacesId, books balanced.
+
+
 const cleanCorrection = (): ForensicRuleInput => {
   const original = cancelled(1, T0 + 10 * MIN, AGENT);
   const repost = collection(2, { createdAtMs: T0 + 10 * MIN, replacesId: u(1) });
@@ -414,11 +414,11 @@ describe('runForensicRules — output', () => {
   });
 
   it('never flags a well-formed history of postings, cancellations and corrections (property)', () => {
-    // Generates what the services can actually write: each step either
-    // posts a fresh collection or corrects the latest live one (cancel +
-    // linked re-post, same instant, same user). Books balanced throughout,
-    // re-posts outside any unlinked window — so no rule may fire except the
-    // amount and period rules, which look at corrections by design.
+    
+    
+    
+    
+    
     fc.assert(
       fc.property(
         fc.array(fc.record({ correct: fc.boolean(), amount: fc.bigInt({ min: 1n, max: 10n ** 12n }) }), { minLength: 1, maxLength: 10 }),
@@ -428,7 +428,7 @@ describe('runForensicRules — output', () => {
           let n = 1;
           let paid = 0n;
           for (const [i, step] of steps.entries()) {
-            const at = T0 + i * 24 * 60 * MIN; // a day apart: never inside the unlinked window
+            const at = T0 + i * 24 * 60 * MIN; 
             const live = collections.filter((c) => c.cancelledAtMs === null).at(-1);
             let replacesId: string | null = null;
             if (step.correct && live) {

@@ -12,13 +12,13 @@ import { getAiAssistAvailability } from '@/lib/interaction-api';
 import type { InteractionDraft } from '@/lib/interaction-types';
 import { localDateToDateInput } from '@/lib/local-date';
 
-// ══════════ Görüşme Asistanı — shared UI pieces ══════════
-// The model only proposes: everything here pre-fills a form the agent still
-// reviews and submits. Fields it filled are labelled, and every warning the
-// server attached is shown next to the field it concerns.
 
-// Whether to render "AI ile Doldur" at all. Asked once per session; a 503
-// AI_ASSIST_DISABLED on a click also hides the button (see isAiDisabledError).
+
+
+
+
+
+
 export const useAiAssistEnabled = (): boolean => {
   const q = useQuery({ queryKey: ['ai-assist-availability'], queryFn: getAiAssistAvailability, staleTime: Infinity, retry: false });
   return q.data?.enabled === true;
@@ -49,16 +49,16 @@ export const PROMISE_DATE_WARNINGS: readonly InteractionDraftWarning[] = ['PROMI
 export const PROMISE_AMOUNT_WARNINGS: readonly InteractionDraftWarning[] = ['PROMISE_AMOUNT_MISSING', 'PROMISE_AMOUNT_INVALID', 'PROMISE_EXCEEDS_BALANCE'];
 export const TASK_WARNINGS: readonly InteractionDraftWarning[] = ['TASK_DATE_INVALID', 'TASK_DATE_IN_PAST'];
 
-// What the interaction form hands on to the promise and task forms, already
-// in their <input> formats ("YYYY-MM-DD", "2500,50").
+
+
 export type AiFollowUp = {
   promise: { amount: string; promisedAt: string } | null;
   task: { type: TaskTypeInput; dueDate: string; priority: TaskPriorityInput } | null;
   warnings: InteractionDraftWarning[];
 };
 
-// Kuruş string -> the promise form's amount input ("250050" -> "2500,50"),
-// without a float. The form parses it back with parseMajorAmountToMinorUnits.
+
+
 export const minorUnitsToAmountInput = (minor: string): string => {
   const v = BigInt(minor);
   return `${v / 100n},${(v % 100n).toString().padStart(2, '0')}`;
@@ -81,7 +81,7 @@ export const toFollowUp = (d: InteractionDraft): AiFollowUp => ({
   warnings: d.warnings,
 });
 
-// The label hint on a field the AI filled, while it still holds that value.
+
 export const AI_HINT = '· AI önerisi, kontrol edin';
 
 export function AiFillButton({ pending, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { pending: boolean }) {
@@ -107,7 +107,7 @@ export function AiFillButton({ pending, ...rest }: ButtonHTMLAttributes<HTMLButt
   );
 }
 
-// Amber, not red: a warning is a "look here", never a blocker.
+
 export function AiWarnings({ warnings, title }: { warnings: readonly InteractionDraftWarning[]; title?: string }) {
   if (warnings.length === 0) return null;
   return (

@@ -5,9 +5,9 @@ type PaginationProps = {
   onPageChange: (page: number) => void;
 };
 
-// Server-side pagination — page/pageSize/total all come from the API
-// response (paginationSchema, packages/shared), not computed client-side
-// from an already-fetched full list.
+
+
+
 export function Pagination({ page, pageSize, total, onPageChange }: PaginationProps) {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 

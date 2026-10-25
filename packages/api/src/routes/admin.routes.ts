@@ -47,12 +47,12 @@ import { validate } from '../middlewares/validate.middleware.js';
 
 export const adminRouter: RouterType = Router();
 
-// All SYSTEM_ADMIN only (§13.2 "Manage users / settings"). MANAGE_USERS for
-// reads, onboarding and session termination; MANAGE_USER_SECURITY — the same
-// role plus a fresh TOTP step-up — for permission grants/revokes and 2FA
-// resets. Writes carry Idempotency-Key (INV-13) and the write rate limit.
-// Session listing and termination (remote logout) are TERMINATE_SESSIONS:
-// SYSTEM_ADMIN and GENERAL_MANAGER.
+
+
+
+
+
+
 const admin = [authMiddleware, globalApiRateLimiter, rbacMiddleware('MANAGE_USERS')];
 const adminWrite = [authMiddleware, globalApiRateLimiter, writeRateLimiter, rbacMiddleware('MANAGE_USERS')];
 const sessionRead = [authMiddleware, globalApiRateLimiter, rbacMiddleware('TERMINATE_SESSIONS')];
@@ -61,13 +61,13 @@ const adminSecurityWrite = [authMiddleware, globalApiRateLimiter, writeRateLimit
 
 adminRouter.get('/admin/audit-logs', ...admin, validate({ query: securityAuditLogQuerySchema }), getAuditLogsHandler);
 
-// The financial trail (VIEW_FINANCIAL_AUDIT): SYSTEM_ADMIN and GENERAL_MANAGER.
+
 const financialAudit = [authMiddleware, globalApiRateLimiter, rbacMiddleware('VIEW_FINANCIAL_AUDIT')];
 adminRouter.get('/admin/financial-audit', ...financialAudit, validate({ query: financialAuditQuerySchema }), getFinancialAuditHandler);
 adminRouter.get('/admin/financial-audit/actors', ...financialAudit, listFinancialAuditActorsHandler);
 
-// Şube Yönetimi (MANAGE_BRANCHES: SYSTEM_ADMIN and GENERAL_MANAGER). Writes
-// carry Idempotency-Key and a reason; only an empty branch can be deleted.
+
+
 const branchRead = [authMiddleware, globalApiRateLimiter, rbacMiddleware('MANAGE_BRANCHES')];
 const branchWrite = [authMiddleware, globalApiRateLimiter, writeRateLimiter, rbacMiddleware('MANAGE_BRANCHES')];
 adminRouter.get('/admin/branches', ...branchRead, listBranchesWithCountsHandler);
@@ -89,11 +89,11 @@ adminRouter.delete(
   deleteBranchHandler,
 );
 adminRouter.get('/admin/users', ...admin, validate({ query: listUsersQuerySchema }), listUsersHandler);
-// The response carries the one-time temporary password: cached encrypted.
+
 adminRouter.post('/admin/users', ...adminWrite, idempotent({ sensitiveResponse: true }), validate({ body: createUserSchema }), createUserHandler);
 
 adminRouter.get('/admin/users/:userId', ...admin, validate({ params: userIdParamSchema }), getUserHandler);
-// Correcting a user's name and/or email (MANAGE_USERS): audited with old and new values and the reason.
+
 adminRouter.patch(
   '/admin/users/:userId',
   ...adminWrite,
@@ -102,9 +102,9 @@ adminRouter.patch(
   validate({ body: updateUserSchema }),
   updateUserHandler,
 );
-// Role and/or branch (MANAGE_USER_SECURITY: SYSTEM_ADMIN + fresh 2FA step-up).
-// Ends the user's sessions; refused on one's own account and while the user
-// still holds open work the change would strand.
+
+
+
 adminRouter.post(
   '/admin/users/:userId/access',
   ...adminSecurityWrite,
@@ -113,9 +113,9 @@ adminRouter.post(
   validate({ body: changeUserAccessSchema }),
   changeUserAccessHandler,
 );
-// Password reset (MANAGE_USER_SECURITY: SYSTEM_ADMIN + fresh 2FA step-up).
-// The response carries the one-time temporary password: cached encrypted,
-// as on create. Never on one's own account; ends every session.
+
+
+
 adminRouter.post(
   '/admin/users/:userId/password-reset',
   ...adminSecurityWrite,
@@ -167,9 +167,9 @@ adminRouter.post(
   resetTotpHandler,
 );
 
-// Offboarding: instant, total (sessions revoked, sockets cut, login refused)
-// and reversible. MANAGE_USERS, not the step-up tier: cutting access must be
-// fast in an incident, and it grants nothing.
+
+
+
 adminRouter.post(
   '/admin/users/:userId/deactivate',
   ...adminWrite,

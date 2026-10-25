@@ -40,9 +40,9 @@ describe('addMonthsWithAnchor — §8 fixed due day', () => {
   });
 
   it('is not chained — April (30 days) does not permanently clamp the anchor for May', () => {
-    // Anchor 31: Jan 31 -> Feb 28 -> Mar 31 -> Apr 30 -> May 31.
-    // A chained (non-independent) implementation would carry Apr's clamped
-    // 30 forward and never recover 31 in May.
+    
+    
+    
     const base = { year: 2026, month: 1, day: 31 };
     expect(addMonthsWithAnchor(base, 3, 31)).toEqual({ year: 2026, month: 4, day: 30 });
     expect(addMonthsWithAnchor(base, 4, 31)).toEqual({ year: 2026, month: 5, day: 31 });

@@ -4,22 +4,22 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createActiveFile, day, post, setupHarness, type Actor, type Harness } from './support/moneyHarness.js';
 
-// GET /dashboard/executive — the owner / general-manager summary. Built on
-// a fresh branch with a known portfolio so every figure of that branch can
-// be asserted exactly; the company-wide total shares the database with the
-// other suites, so it is checked through invariants instead.
+
+
+
+
 let h: Harness;
 let gm: Actor;
 let admin: Actor;
-// Branches that must not appear: one with no files at all, one whose only
-// file was cancelled.
+
+
 let emptyBranch: { id: string };
 let cancelledOnlyBranch: { id: string };
 let cancelledFile: { id: string };
-// A second, fully separate branch (own staff, customer, files) for the
-// branch-manager scope tests: nothing of it may reach h.manager's summary.
-// Closed in the top-level afterAll — a harness's close() quits the
-// process-wide redis client, so it must run after every test.
+
+
+
+
 let other: Harness | undefined;
 
 const ymd = (d: { year: number; month: number; day: number }): string =>
@@ -63,11 +63,11 @@ beforeAll(async () => {
   gm = await make('GENERAL_MANAGER', 'gm');
   admin = await make('SYSTEM_ADMIN', 'admin');
 
-  // File A: 1.200,00 = 200,00 down payment (collected at activation) + two
-  // installments of 500,00 due 40 and 10 days ago. A 300,00 payment then
-  // goes to the oldest, leaving 200,00 of it. That remainder is carried to
-  // the second installment (§8.1 Devreden Bakiye), so it is late from that
-  // installment's date: all 700,00 is 10 days late (8–30).
+  
+  
+  
+  
+  
   const a = await createActiveFile(
     h,
     '120000',
@@ -86,8 +86,8 @@ beforeAll(async () => {
   const paid = await post(h, h.agent, a.fileId, { amount: '30000' });
   expect(paid.status, JSON.stringify(paid.body)).toBe(201);
 
-  // File B: 900,00 in three installments, all in the future: in 5, 45 and
-  // 100 days.
+  
+  
   const b = await createActiveFile(h, '90000', {
     planType: 'CUSTOM',
     count: 3,
@@ -100,15 +100,15 @@ beforeAll(async () => {
     ],
   });
 
-  // A payment later cancelled (reversed): never counted as collected.
+  
   const mistaken = await post(h, h.agent, b.fileId, { amount: '10000' });
   expect(mistaken.status, JSON.stringify(mistaken.body)).toBe(201);
   const cancelled = await h.call(h.manager, 'POST', `/collections/${mistaken.body['id'] as string}/cancel`, { reason: 'posted to the wrong file' });
   expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
 
-  // File C: 100,00 due 2 days ago, paid in full → COMPLETED. Out of the
-  // active portfolio, but its cash and its due installment count in the
-  // period.
+  
+  
+  
   const c = await createActiveFile(h, '10000', { planType: 'CUSTOM', count: 1, intervalType: 'MONTHLY', firstDueDate: day(-2), customLines: [{ dueDate: day(-2), amount: '10000' }] });
   const settledC = await post(h, h.agent, c.fileId, { amount: '10000' });
   expect(settledC.status, JSON.stringify(settledC.body)).toBe(201);
@@ -153,16 +153,16 @@ describe('GET /dashboard/executive', () => {
       activeFileCount: 2,
       overdueFileCount: 1,
       totalDebt: '210000',
-      settled: '50000', // 200,00 down payment + 300,00 paid
+      settled: '50000', 
       notYetDue: '90000',
       overdue: '70000',
-      overdueByBucket: { EARLY: '0', FOLLOW_UP: '70000', SERIOUS: '0', CRITICAL: '0', LEGAL_CANDIDATE: '0' }, // 200,00 carried to the 10-days-late installment
-      collectedInPeriod: '60000', // A's 500,00 + C's 100,00; B's cancelled 100,00 excluded
-      dueInPeriod: '110000', // A's two installments + C's
+      overdueByBucket: { EARLY: '0', FOLLOW_UP: '70000', SERIOUS: '0', CRITICAL: '0', LEGAL_CANDIDATE: '0' }, 
+      collectedInPeriod: '60000', 
+      dueInPeriod: '110000', 
       paidOfDueInPeriod: '40000',
-      settledBps: 2380, // 50.000 / 210.000, floored
-      overdueShareBps: 4375, // 70.000 / 160.000
-      periodCollectionBps: 3636, // 40.000 / 110.000, floored
+      settledBps: 2380, 
+      overdueShareBps: 4375, 
+      periodCollectionBps: 3636, 
     });
   });
 
@@ -289,7 +289,7 @@ describe('GET /dashboard/executive — monthly trend figures', () => {
 });
 
 describe('GET /dashboard/executive — branch manager scope', () => {
-  let o: Harness; // = o, non-optional inside this block
+  let o: Harness; 
   let orphanManager: Actor;
 
   beforeAll(async () => {
@@ -349,8 +349,8 @@ describe('GET /dashboard/executive — branch manager scope', () => {
     const bmAfter = await summary(h.manager, '');
     const gmAfter = await summary(gm, '');
 
-    // Every byte of the branch manager's summary is unchanged: figures,
-    // monthly trend and personnel.
+    
+    
     expect(bmAfter).toEqual(bmBefore);
 
     expect(big(gmAfter.total['collectedInPeriod'] as string) - big(gmBefore.total['collectedInPeriod'] as string)).toBe(7777n);
@@ -366,7 +366,7 @@ describe('GET /dashboard/executive — branch manager scope', () => {
     const bm = await summary(h.manager);
     const ids = bm.personnelPerformance.map((p) => p.staffId);
     expect(ids).toContain(h.agent.id);
-    expect(ids).toContain(h.manager.id); // idle, still listed — at zero
+    expect(ids).toContain(h.manager.id); 
     expect(ids).not.toContain(o.agent.id);
     expect(ids).not.toContain(o.manager.id);
     expect(bm.personnelPerformance.find((p) => p.staffId === h.manager.id)).toMatchObject({ collectedInPeriod: '0', activeFiles: 0, overdueFiles: 0, overdueRateBps: null });
@@ -411,7 +411,7 @@ describe('GET /dashboard/executive — personnel performance', () => {
   it('counts the agent’s assigned active files and the overdue ones, like the branch figures', async () => {
     const s = await summary(h.manager);
     const agent = s.personnelPerformance.find((p) => p.staffId === h.agent.id);
-    // Every active file of this branch was opened (and so is assigned) by h.agent.
+    
     expect(agent).toMatchObject({ activeFiles: s.total['activeFileCount'], overdueFiles: s.total['overdueFileCount'] });
     expect(agent?.overdueRateBps).toBe(Math.floor((Number(s.total['overdueFileCount']) * 10000) / Number(s.total['activeFileCount'])));
   });

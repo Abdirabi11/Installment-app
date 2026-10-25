@@ -1,12 +1,12 @@
 import { err, ok, type Result } from '../result.js';
 import { compareLocalDate, daysInMonth, type LocalDate } from '../schedule/localDate.js';
 
-// Aylık Özet — a monthly report always covers whole calendar months: a
-// range "10 May – 15 Oct" means May through October in full, never a
-// partial first or last month whose figures would read as a slow month.
+
+
+
 export type WholeMonthRange = {
-  readonly start: LocalDate; // first day of the first month
-  readonly end: LocalDate; // last day of the last month
+  readonly start: LocalDate; 
+  readonly end: LocalDate; 
   readonly months: number;
 };
 

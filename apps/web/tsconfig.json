@@ -1,10 +1,10 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
-    // ES2017 (create-next-app's default) can't typecheck BigInt literals in
-    // packages/shared's money module — bumped to match the root config's
-    // target. This only affects tsc's type-checking pass; Next's actual
-    // browser output is governed by SWC's own target, not this field.
+    
+    
+    
+    
     "target": "ES2022",
     "lib": ["dom", "dom.iterable", "esnext"],
     "allowJs": true,

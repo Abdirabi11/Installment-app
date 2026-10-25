@@ -59,7 +59,7 @@ const clearRefreshCookie = (res: Response): void => {
   res.clearCookie(REFRESH_COOKIE_NAME, { path: REFRESH_COOKIE_PATH });
 };
 
-// Explicit DTO mapper — never res.json(entity) — §6.3.
+
 const toAuthResponse = (user: User, accessToken: string) => ({
   accessToken,
   user: {
@@ -68,8 +68,8 @@ const toAuthResponse = (user: User, accessToken: string) => ({
     fullName: user.fullName,
     role: user.role,
     branchId: user.branchId,
-    // true for an account still on its administrator-issued temporary
-    // password: every route but POST /auth/password refuses it until changed.
+    
+    
     mustChangePassword: user.mustChangePassword,
   },
 });
@@ -79,9 +79,9 @@ const sessionMetaFrom = (req: Request): { ip: string | null; userAgent: string |
   userAgent: req.header('user-agent') ?? null,
 });
 
-// mfaAt: when a second factor was verified for this login, or null for a
-// password-only login — which is only ever reached for roles outside
-// MFA_MANDATORY_ROLES without TOTP enabled (see login below).
+
+
+
 const issueSession = async (
   user: User,
   req: Request,
@@ -153,16 +153,16 @@ export const login = async (req: Request, res: Response): Promise<void> => {
   const meta = sessionMetaFrom(req);
 
   const user = await prisma.user.findUnique({ where: { email } });
-  // Every failure path pays for exactly one Argon2id verification — unknown
-  // email (against a dummy hash) and inactive account included — so response
-  // time can't be used to enumerate registered or deactivated emails.
+  
+  
+  
   const passwordMatches = user
     ? await verifyPassword(user.passwordHash, password)
     : await verifyPasswordAgainstDummy(password);
   if (!user || !user.isActive || !passwordMatches) {
-    // §14.1 "failed logins by account and IP" — recorded even when the
-    // account doesn't exist or is inactive, so a login-guessing spray is
-    // visible on the security screen the same as a wrong password would be.
+    
+    
+    
     await writeSecurityEvent({
       eventType: 'LOGIN_FAILED',
       userId: user?.id ?? null,
@@ -175,18 +175,18 @@ export const login = async (req: Request, res: Response): Promise<void> => {
     throw new UnauthorizedError('Invalid credentials');
   }
 
-  // §6.1. Anyone who has TOTP enabled is challenged — not only the
-  // mandatory roles: a branch manager who enrolled for step-up gets the
-  // same protection at login.
+  
+  
+  
   if (user.totpEnabled) {
     const mfaToken = await signMfaChallenge({ sub: user.id });
     res.status(200).json({ mfaRequired: true, mfaToken });
     return;
   }
 
-  // A mandatory-MFA role without TOTP gets no session at all — only a
-  // short-lived token whose single use is to enroll. The password alone
-  // never yields an access token for these roles.
+  
+  
+  
   if (isMfaMandatory(user.role)) {
     const enrollmentToken = await signTotpEnrollmentToken({ sub: user.id });
     res.status(200).json({ enrollmentRequired: true, enrollmentToken });
@@ -208,8 +208,8 @@ export const loginTotp = async (req: Request, res: Response): Promise<void> => {
   res.status(200).json(await issueSession(user, req, res, now));
 };
 
-// §6.1 recovery codes — the fallback second factor when the authenticator
-// app is unavailable. Single use; every use is a security event.
+
+
 export const loginRecoveryCode = async (req: Request, res: Response): Promise<void> => {
   const { mfaToken, recoveryCode } = req.body as LoginRecoveryCodeInput;
   const user = await userFromMfaChallenge(req, mfaToken);
@@ -234,16 +234,16 @@ export const loginRecoveryCode = async (req: Request, res: Response): Promise<vo
   res.status(200).json({ ...(await issueSession(user, req, res, now)), recoveryCodesRemaining: remaining });
 };
 
-// Forced enrollment for mandatory-MFA roles, authenticated only by the
-// enrollment token /auth/login issued after a correct password.
+
+
 export const loginEnrollStart = async (req: Request, res: Response): Promise<void> => {
   const { enrollmentToken } = req.body as LoginEnrollStartInput;
   const user = await userFromEnrollmentToken(enrollmentToken);
   res.status(200).json(await startTotpEnrollment(user.id));
 };
 
-// Verifying the first code both enables TOTP and completes the login — the
-// session is born MFA-verified. The recovery codes are returned exactly once.
+
+
 export const loginEnrollVerify = async (req: Request, res: Response): Promise<void> => {
   const { enrollmentToken, code } = req.body as LoginEnrollVerifyInput;
   const user = await userFromEnrollmentToken(enrollmentToken);
@@ -264,9 +264,9 @@ export const refresh = async (req: Request, res: Response): Promise<void> => {
     const { session, refreshToken, userId } = await rotateSession(token, sessionMetaFrom(req));
     const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
     const mfa = session.mfaAt !== null;
-    // A password-only session of a mandatory-MFA role (minted before
-    // enforcement existed) can never refresh into a usable token — say so
-    // here rather than hand out a token every request will refuse.
+    
+    
+    
     assertMfaSatisfied({ role: user.role, mfa });
     const accessToken = await signAccessToken({
       sub: user.id,
@@ -286,11 +286,11 @@ export const refresh = async (req: Request, res: Response): Promise<void> => {
   }
 };
 
-// No authMiddleware: the refresh cookie itself is the credential here, the
-// same as /auth/refresh — logout must still work if the access token has
-// already expired. Always 204s and clears the cookie even when the token
-// is missing/unknown/already revoked, so the client never has a reason to
-// treat "logout" as something that can fail.
+
+
+
+
+
 export const logout = async (req: Request, res: Response): Promise<void> => {
   const cookies = req.cookies as Record<string, string> | undefined;
   const token = cookies?.[REFRESH_COOKIE_NAME];
@@ -299,7 +299,7 @@ export const logout = async (req: Request, res: Response): Promise<void> => {
     const meta = sessionMetaFrom(req);
     const revoked = await revokeSessionByToken(token);
     if (revoked) {
-      // §14 "Always audited: ... session revocation".
+      
       await writeSecurityEvent({
         eventType: 'SESSION_REVOKED',
         userId: revoked.userId,
@@ -340,8 +340,8 @@ export const stepUp = async (req: Request, res: Response): Promise<void> => {
     throw new UnauthorizedError('Invalid TOTP code');
   }
 
-  // A verified step-up also proves the second factor for this session, so a
-  // session that started password-only (optional-MFA roles) becomes MFA'd.
+  
+  
   const session = await prisma.session.findUniqueOrThrow({ where: { id: req.auth.sessionId } });
   await prisma.session.update({
     where: { id: session.id },
@@ -350,10 +350,10 @@ export const stepUp = async (req: Request, res: Response): Promise<void> => {
   res.status(200).json({ stepUpAt: now.toISOString() });
 };
 
-// Voluntary enrollment by a signed-in user (any role — e.g. a branch
-// manager, whose PERM+2FA operations need step-up). Mandatory-MFA roles
-// never reach these with TOTP disabled: authMiddleware refuses their
-// tokens until the session is MFA'd, and they enroll at login instead.
+
+
+
+
 export const totpEnrollStart = async (req: Request, res: Response): Promise<void> => {
   if (!req.auth) {
     throw new UnauthorizedError('Authentication required');
@@ -372,11 +372,11 @@ export const totpEnrollVerify = async (req: Request, res: Response): Promise<voi
   res.status(200).json({ recoveryCodes });
 };
 
-// §6.1 self-service password change — and the only route an account on a
-// temporary password may use (authMiddlewareAllowingPasswordChange).
-// Deliberately not behind idempotencyMiddleware: its request hash would be
-// computed over a body holding two passwords, and a double-submit is already
-// harmless (the second fails CURRENT_PASSWORD_INCORRECT and changes nothing).
+
+
+
+
+
 export const changePasswordHandler = async (req: Request, res: Response): Promise<void> => {
   if (!req.auth) {
     throw new UnauthorizedError('Authentication required');

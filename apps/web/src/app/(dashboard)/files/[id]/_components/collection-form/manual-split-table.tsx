@@ -7,25 +7,25 @@ import { formatMinorUnits } from '@/lib/money-format';
 import { minorUnitsToInputValue } from '@/lib/money-input';
 
 type ManualSplitTableProps = {
-  rows: InstallmentRow[]; // open installments only
+  rows: InstallmentRow[]; 
   inputs: Readonly<Record<string, string>>;
   manual: ManualState;
-  amount: bigint | null; // the collection amount, when valid
+  amount: bigint | null; 
   currency: string;
   onChange: (installmentId: string, value: string) => void;
 };
 
-// MANUAL mode (§9): the agent decides exactly how much goes to which
-// installment. One input per open installment — so an installment cannot
-// be chosen twice — with the live total against the collection amount
-// (INV-2: they must be equal) and each row checked against what is still
-// owed on it (INV-3).
+
+
+
+
+
 export function ManualSplitTable({ rows, inputs, manual, amount, currency, onChange }: ManualSplitTableProps) {
   const money = (v: bigint): string => formatMinorUnits(v.toString(), currency);
   const difference = amount === null ? null : amount - manual.total;
 
-  // "Fill the rest": put whatever is still undistributed on this row, capped
-  // at what the installment still owes.
+  
+  
   const fillRest = (row: InstallmentRow): void => {
     if (difference === null) return;
     const current = manual.splits.find((s) => s.installmentId === row.id)?.amount ?? 0n;

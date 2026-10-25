@@ -8,13 +8,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MessageSender, OutboundMessage, SendResult } from '../src/comms/types.js';
 import { uniqueTestPhone } from './support/identity.js';
 
-// §17 notifications against live Postgres, with mock transports (recording
-// senders) standing in for SMTP / Twilio. What must hold: no consent → no
-// message; the İYS gate is respected; a job run twice sends once; provider
-// failures are recorded and retried; an open circuit fails fast.
+
+
+
+
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(readFileSync(fileURLToPath(new URL('../.env', import.meta.url)), 'utf-8'));
 if (!match?.[1]) throw new Error('notifications.test.ts requires DATABASE_URL in packages/api/.env');
-process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; 
 
 const TAG = `NOTIF-${Date.now()}`;
 let prisma: PrismaClient;
@@ -69,8 +69,8 @@ const makeCustomer = (o: { consent: boolean; language?: 'TR' | 'EN'; channel?: '
     },
   });
 
-// An ACTIVE file with one installment in the given status, plus a posted
-// collection on it (for receipts).
+
+
 const makeFile = async (customerId: string, installmentStatus: 'DUE_TODAY' | 'OVERDUE' | 'PAID' = 'DUE_TODAY') => {
   const file = await prisma.receivableFile.create({
     data: { fileNo: `${TAG}-F${++seq}`, customerId, branchId: branch.id, type: 'TEDAVI', currency: 'TRY', totalAmount: '300.00', status: 'ACTIVE' },
@@ -165,7 +165,7 @@ describe('delivery and idempotency', () => {
     const jobB = { kind: 'collection-receipt' as const, collectionId: b.collection.id };
     const outcomes = await Promise.all([svc.processNotification(jobB, d), svc.processNotification(jobB, d), svc.processNotification(jobB, d)]);
     expect(outcomes.filter((o) => o === 'sent')).toHaveLength(1);
-    expect(sms.sent).toHaveLength(2); // one per collection
+    expect(sms.sent).toHaveLength(2); 
   });
 
   it('a stale reminder is dropped: the installment was paid after the job was queued', async () => {
@@ -247,14 +247,14 @@ describe('provider failures and the circuit breaker', () => {
     expect(breaker.state).toBe('OPEN');
     expect(calls()).toBe(2);
 
-    // Open: fails immediately, provider untouched, the failure is on record.
+    
     const started = Date.now();
     await expect(svc.processNotification(job(2), d)).rejects.toThrow(/Circuit open/);
     expect(Date.now() - started).toBeLessThan(1_000);
     expect(calls()).toBe(2);
     expect((await logFor(`receipt-${collections[2]?.collection.id}`))?.error).toMatch(/Circuit open/);
 
-    // Provider back; after the cool-off the trial succeeds and the backlog drains.
+    
     provider.failNext = 0;
     now += 30_000;
     expect(await svc.processNotification(job(2), d)).toBe('sent');
@@ -287,7 +287,7 @@ describe('notification-dispatch', () => {
     expect(ids).toContain(`overdue-${overdue.installment.id}`);
     expect(ids).toContain(`promise-${promise.id}`);
     expect(ids).not.toContain(`due-${paid.installment.id}`);
-    expect(ids.every((id) => !id.includes(':'))).toBe(true); // BullMQ rejects ':' in job ids
+    expect(ids.every((id) => !id.includes(':'))).toBe(true); 
 
     const { deps: d } = deps({ gate: true });
     expect(await svc.processNotification({ kind: 'due-reminder', installmentId: due.installment.id }, d)).toBe('sent');

@@ -4,12 +4,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createActiveFile, createDraftFile, day, expectBooksBalance, post, readLedger, setupHarness, today, type Harness } from './support/moneyHarness.js';
 
-// POST /files/:id/cancel — a file opened by mistake (fileLifecycle.service).
+
 let h: Harness;
 
 beforeAll(async () => {
   h = await setupHarness('FCANCEL');
-  // The branch manager of this suite may close files.
+  
   await h.prisma.userPermission.create({ data: { userId: h.manager.id, permission: 'FILE_CLOSE', grantedBy: h.manager.id } });
 }, 60_000);
 
@@ -22,8 +22,8 @@ const extraBranches: string[] = [];
 
 afterAll(async () => {
   await h.prisma.userPermission.deleteMany({ where: { userId: h.manager.id, permission: 'FILE_CLOSE' } });
-  // Rows the harness does not know about: CRM rows on this suite's files,
-  // and the outsiders of the scope test.
+  
+  
   await h.prisma.paymentPromise.deleteMany({ where: { customer: { branchId: h.branch.id } } });
   const fileIds = (await h.prisma.receivableFile.findMany({ where: { branchId: h.branch.id }, select: { id: true } })).map((f) => f.id);
   await h.prisma.collectionTask.deleteMany({ where: { fileId: { in: fileIds } } });
@@ -82,7 +82,7 @@ describe('an ACTIVE file', () => {
     const reversal = ledger.find((e) => e.entryType === 'REVERSAL');
     expect(debt).toMatchObject({ debit: '90000' });
     expect(reversal).toMatchObject({ credit: '90000' });
-    expect(ledger).toHaveLength(2); // nothing deleted, one entry appended
+    expect(ledger).toHaveLength(2); 
 
     expect(await h.prisma.installmentPlan.findUniqueOrThrow({ where: { id: file.planId } })).toMatchObject({ status: 'CANCELLED' });
     expect(new Set((await h.prisma.installment.findMany({ where: { planId: file.planId } })).map((i) => i.status))).toEqual(new Set(['CANCELLED']));
@@ -90,7 +90,7 @@ describe('an ACTIVE file', () => {
     expect(await h.prisma.collectionTask.findUniqueOrThrow({ where: { id: task.body['id'] as string } })).toMatchObject({ status: 'CANCELLED' });
     await expectBooksBalance(h);
 
-    // A cancelled file takes no money.
+    
     expect((await post(h, h.agent, file.fileId, { amount: '30000' })).body.error?.code).toBe('FILE_NOT_ACTIVE');
   });
 
@@ -129,7 +129,7 @@ describe('safety', () => {
       const file = await createActiveFile(h, '90000', plan);
       const [c, p] = await Promise.all([cancel(h.manager, file.fileId), post(h, h.agent, file.fileId, { amount: '30000' })]);
       const outcome = `cancel ${c.status} ${JSON.stringify(c.body.error)} / post ${p.status} ${JSON.stringify(p.body.error)}`;
-      // Exactly one wins, and the loser fails cleanly for the right reason.
+      
       if (c.status === 200) {
         expect(p.body.error?.code, outcome).toBe('FILE_NOT_ACTIVE');
       } else {

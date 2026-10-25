@@ -58,8 +58,8 @@ const stepMonthsForInterval = (intervalType: IntervalType): number | null => {
   }
 };
 
-// Generates `count` due dates starting at firstDueDate, stepping by
-// intervalType — §8 fixed-due-day rule applies to month-based intervals.
+
+
 const generateDueDates = (
   firstDueDate: LocalDate,
   count: number,
@@ -86,9 +86,9 @@ const generateDueDates = (
   });
 };
 
-// §7.1/§10 — EQUAL: floor((total-down)/n) per line, remainder strictly on
-// the first installment. bigint division truncates toward zero, which is
-// floor() for the non-negative balances this is always called with.
+
+
+
 const splitEqualAmounts = (balance: bigint, count: number): bigint[] => {
   const base = balance / BigInt(count);
   const remainder = balance - base * BigInt(count);
@@ -118,8 +118,8 @@ const validateCustomLines = (
 
 export const scheduleTotal = (lines: readonly ScheduleLine[]): bigint => lines.reduce((sum, l) => sum + l.amount, 0n);
 
-// Pure. No I/O, no Date.now(), no Math.random() — the most heavily tested
-// code in the system after allocate(). §7, §10.
+
+
 export const generateSchedule = (input: GenerateScheduleInput): Result<ScheduleLine[], ScheduleError> => {
   if (!Number.isInteger(input.count) || input.count < 1) {
     return err({ code: 'INVALID_COUNT', message: 'count must be a positive integer' });
@@ -131,9 +131,9 @@ export const generateSchedule = (input: GenerateScheduleInput): Result<ScheduleL
     return err({ code: 'DOWN_PAYMENT_EXCEEDS_TOTAL', message: 'downPayment cannot exceed totalAmount' });
   }
 
-  // §7.2 — CUSTOM: lines verbatim, only structurally validated here. The
-  // INV-1 equality check (down + Σ lines === total) is enforced separately,
-  // at plan activation (see plan.service.ts), not by this preview-time call.
+  
+  
+  
   if (input.planType === 'CUSTOM') {
     const validated = validateCustomLines(input.customLines);
     if (!validated.ok) return validated;
@@ -154,9 +154,9 @@ export const generateSchedule = (input: GenerateScheduleInput): Result<ScheduleL
     return ok(dueDates.value.map((dueDate, i) => ({ seq: i + 1, dueDate, amount: amounts[i] as bigint })));
   }
 
-  // §7.3 — HYBRID: explicit leading lines (customLines), then EQUAL over the
-  // remaining balance. firstDueDate anchors the EQUAL tail specifically —
-  // it must not precede the last leading line.
+  
+  
+  
   const leadingValidated = validateCustomLines(input.customLines);
   if (!leadingValidated.ok) return leadingValidated;
   const leading = leadingValidated.value;

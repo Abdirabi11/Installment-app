@@ -8,13 +8,13 @@ import { lockUserSessions } from './session.service.js';
 
 type Meta = { ip: string | null; userAgent: string | null };
 
-// Self-service password change (§6.1). Also the only way out of an
-// administrator-issued temporary password (User.mustChangePassword).
-//
-// Wrong current password is a 422 (CURRENT_PASSWORD_INCORRECT), not a 401:
-// a 401 would make the web client treat the whole session as expired and
-// sign the user out for a typo. It is still recorded as a failed
-// authentication attempt, and the route is rate-limited per user.
+
+
+
+
+
+
+
 export const changePassword = async (
   userId: string,
   currentSessionId: string,
@@ -41,8 +41,8 @@ export const changePassword = async (
     });
     throw new DomainError('CURRENT_PASSWORD_INCORRECT', 'Current password is incorrect');
   }
-  // changePasswordSchema already refuses newPassword === currentPassword;
-  // restated here so the service holds the rule without relying on the route.
+  
+  
   if (newPassword === currentPassword) {
     throw new DomainError('PASSWORD_UNCHANGED', 'New password must differ from the current one');
   }
@@ -56,8 +56,8 @@ export const changePassword = async (
   const { revokedFamilies, revokedCount } = await prisma.$transaction(async (tx) => {
     await lockUserSessions(tx, userId);
     const current = await tx.session.findUniqueOrThrow({ where: { id: currentSessionId }, select: { familyId: true } });
-    // Every other session ends: if the password was compromised, whoever
-    // used it must not keep a session past the change. This one stays.
+    
+    
     const others = await tx.session.findMany({
       where: { userId, revokedAt: null, NOT: { familyId: current.familyId } },
       select: { familyId: true },

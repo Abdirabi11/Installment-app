@@ -37,13 +37,13 @@ import { runNightlyReconciliation } from './services/reconciliation.service.js';
 import { runDailyDueReminder } from './services/staffNotification.service.js';
 import { createWebhookProcessor } from './webhooks/webhook.service.js';
 
-// Separate entrypoint: BullMQ processors register here, never in server.ts —
-// a slow PDF export must not block a collection posting. Sprint 6.
-//
-// riskQueue and taskQueue are documented stubs: the real risk-scoring engine
-// and task closing belong to later sprints. Their Workers exist now so the
-// fan-out in events/fanout.ts has somewhere to land jobs without them piling
-// up unconsumed, but processing there is log-only.
+
+
+
+
+
+
+
 const riskWorker = new Worker<RiskRecomputeJob>(
   'risk',
   async (job: Job<RiskRecomputeJob>) => {
@@ -55,8 +55,8 @@ const riskWorker = new Worker<RiskRecomputeJob>(
   { connection: bullConnection },
 );
 
-// §17 — real delivery. Senders are built once per process (each with its
-// own circuit breaker); the legal gate comes from env.
+
+
 const notificationDeps: NotificationDeps = {
   senders: createSenders(env),
   automatedDebtorSmsEnabled: env.AUTOMATED_DEBTOR_SMS_ENABLED,
@@ -73,10 +73,10 @@ const notificationWorker = new Worker<NotificationJob>(
   { connection: bullConnection },
 );
 
-// §19 — outbound webhooks: `dispatch` fans an event out to its subscribers,
-// `deliver` makes the signed POST and records the attempt (see
-// webhooks/webhook.service.ts for the retry schedule). Concurrency 5: one
-// subscriber timing out must not stall everyone else's deliveries.
+
+
+
+
 const processWebhook = createWebhookProcessor({
   allowLocalTargets: env.WEBHOOK_ALLOW_LOCAL_TARGETS,
   timeoutMs: env.WEBHOOK_TIMEOUT_MS,
@@ -92,9 +92,9 @@ const webhookWorker = new Worker<WebhookJob, unknown, WebhookJobName>(
   { connection: bullConnection, concurrency: 5 },
 );
 
-// Real logic (Step 4): a fresh payment can settle a customer's pending
-// promise immediately rather than waiting for the 00:20 nightly sweep — the
-// same evaluatePromises() the sweep uses, just scoped to this one customer.
+
+
+
 const promiseWorker = new Worker<PromiseReevaluateJob>(
   'promise',
   async (job: Job<PromiseReevaluateJob>) => {
@@ -105,9 +105,9 @@ const promiseWorker = new Worker<PromiseReevaluateJob>(
   { connection: bullConnection },
 );
 
-// close-resolved (closing open CollectionTasks once the installments they
-// were raised for are paid off) is out of Sprint 6's scope — none of its 5
-// steps ask for it — so this stays a documented stub.
+
+
+
 const taskWorker = new Worker<TaskCloseResolvedJob>(
   'task',
   async (job: Job<TaskCloseResolvedJob>) => {
@@ -119,15 +119,15 @@ const taskWorker = new Worker<TaskCloseResolvedJob>(
   { connection: bullConnection },
 );
 
-// §12.2's nightly schedule — repeatable jobs on one queue/worker rather than
-// node-cron, so the schedule is shared across API instances instead of each
-// one racing to fire its own timer — §12.1.
+
+
+
 const sweepWorker = new Worker<SweepJob>(
   'sweep',
   async (job: Job<SweepJob>) => {
     const now = new Date();
-    // The İstanbul calendar day (§4.2) — never the UTC one, which is still
-    // yesterday until 03:00 İstanbul time.
+    
+    
     const today = istanbulDate(now);
 
     switch (job.name) {
@@ -147,16 +147,16 @@ const sweepWorker = new Worker<SweepJob>(
         return;
       }
       case 'nightly-reconciliation': {
-        // §12.3 — the ultimate safety net. Logged inside the function at
-        // 'fatal' when mismatches are found; this line just records that the
-        // job itself ran to completion.
+        
+        
+        
         const result = await runNightlyReconciliation(now);
         logWithContext('info', 'nightly reconciliation job finished', { jobId: job.id, totalMismatches: result.totalMismatches });
-        // §12.4 — a forensic report for every finding still without one
-        // (tonight's and any the hook missed before). jobId per finding, so
-        // a finding is queued once however often this runs. A failure here
-        // must not fail this job: its retry would run every check again and
-        // record each finding twice. The next night picks up what was missed.
+        
+        
+        
+        
+        
         try {
           const queued = await enqueueForensicForOpenFindings(async (findingId) => {
             await forensicQueue.add('investigate', { findingId }, { jobId: `forensic-${findingId}` });
@@ -171,7 +171,7 @@ const sweepWorker = new Worker<SweepJob>(
         return;
       }
       case 'notification-dispatch': {
-        // §12.2 hourly — due today, overdue, promise today. jobId = dedupe key.
+        
         const result = await dispatchDueNotifications(today, async (data, jobId) => {
           await notificationQueue.add(data.kind, data, { jobId });
         });
@@ -179,16 +179,16 @@ const sweepWorker = new Worker<SweepJob>(
         return;
       }
       case 'daily-due-reminder': {
-        // 10:00 İstanbul — each agent's and branch manager's in-app digest of
-        // what falls due today (effective due date, §8.1), pushed over
-        // Socket.IO. One row per (day, user): a retry notifies nobody twice.
+        
+        
+        
         const result = await runDailyDueReminder(today);
         logWithContext('info', 'daily due reminder complete', { jobId: job.id, ...result });
         return;
       }
       case 'idempotency-gc': {
-        // §12.2 03:00 — expired Idempotency-Key records (24 h TTL) would
-        // otherwise accumulate forever.
+        
+        
         const purged = await purgeExpiredIdempotencyRecords(now);
         logWithContext('info', 'idempotency gc complete', { jobId: job.id, purged });
         return;
@@ -200,17 +200,17 @@ const sweepWorker = new Worker<SweepJob>(
   { connection: bullConnection },
 );
 
-// §16 — the export worker. Generates with ExcelJS/PDFKit, uploads to S3,
-// signs a download URL, and returns it as the job's result so
-// export.service.ts's getExportStatus() (an HTTP polling endpoint) can read
-// job.returnvalue directly — no separate ExportJob DB table needed, BullMQ
-// already tracks job state and result.
-//
-// export:ready goes out via realtime/emitter.ts's Redis-backed Emitter, not
-// a live Socket.IO Server — this Worker runs in a separate OS process from
-// the one holding the actual browser connection (server.ts), and the
-// Emitter is exactly the mechanism that lets a process with no sockets of
-// its own still deliver into a room another process is serving.
+
+
+
+
+
+
+
+
+
+
+
 const exportWorker = new Worker<ExportJobData, ExportJobResult>(
   'report-export',
   async (job: Job<ExportJobData, ExportJobResult>): Promise<ExportJobResult> => {
@@ -221,9 +221,9 @@ const exportWorker = new Worker<ExportJobData, ExportJobResult>(
   { connection: bullConnection },
 );
 
-// §12.4 Adli Muhasebe. The AI step only with AI_FORENSICS_ENABLED (KVKK,
-// Q9); the deterministic rules always run. Concurrency 1: findings are few
-// and each AI run is a paid, multi-step model conversation.
+
+
+
 const forensicAi: ForensicAgentConfig | null =
   env.AI_FORENSICS_ENABLED && env.ANTHROPIC_API_KEY
     ? {
@@ -239,7 +239,7 @@ const forensicWorker = new Worker<ForensicJobData>(
     const result = await runForensicForFinding(job.data.findingId, {
       ai: forensicAi,
       repostWindowMinutes: env.FORENSIC_REPOST_WINDOW_MINUTES,
-      // attemptsMade counts the attempts already failed before this one.
+      
       isFinalAttempt: job.attemptsMade + 1 >= (job.opts.attempts ?? 1),
     });
     logWithContext('info', 'forensic job complete', { jobId: job.id, findingId: job.data.findingId, ...result });
@@ -250,11 +250,11 @@ const forensicWorker = new Worker<ForensicJobData>(
 
 const workers = [riskWorker, notificationWorker, webhookWorker, promiseWorker, taskWorker, sweepWorker, exportWorker, forensicWorker];
 
-// §12.2 retry policy: every failed attempt is counted (job_failures_total);
-// a job that has used all its attempts is copied to the dead-letter queue
-// and alerted (jobs_dead_lettered_total, fatal log). See jobs/failures.ts.
-// (One call per worker rather than a loop over `workers`: each Worker has
-// its own job-data type, which a single generic call can't take as a union.)
+
+
+
+
+
 attachFailureHandling(riskWorker, deadLetterQueue);
 attachFailureHandling(notificationWorker, deadLetterQueue);
 attachFailureHandling(webhookWorker, deadLetterQueue);
@@ -264,10 +264,10 @@ attachFailureHandling(sweepWorker, deadLetterQueue);
 attachFailureHandling(exportWorker, deadLetterQueue);
 attachFailureHandling(forensicWorker, deadLetterQueue);
 
-// Registers the §12.2 schedule entries in jobs/schedule.ts (the rest —
-// legal-candidate-flagger, risk-recompute-all, etc. — belong to later
-// sprints) as İstanbul-time job schedulers, removing any stale ones
-// (syncSweepSchedule). Idempotent across worker restarts and replicas.
+
+
+
+
 const registerSweepSchedule = async (): Promise<void> => {
   const { removed } = await syncSweepSchedule(sweepQueue);
   if (removed.length > 0) {
@@ -275,8 +275,8 @@ const registerSweepSchedule = async (): Promise<void> => {
   }
 };
 
-// §20 — internal Prometheus endpoint (reconciliation_mismatches_total and
-// friends live in this process, where the jobs run).
+
+
 const metricsServer = startMetricsServer(env.METRICS_PORT);
 
 registerSweepSchedule()
@@ -291,13 +291,13 @@ registerSweepSchedule()
     });
   });
 
-// §22 hardening — graceful shutdown. Worker.close() (no `force` argument)
-// stops pulling new jobs from Redis and waits for whatever job is currently
-// active on that worker to finish before resolving — an in-progress export
-// or reconciliation run is allowed to complete rather than being cut off
-// mid-write. Only once every worker has drained do the shared connections
-// (BullMQ's Redis client, Prisma, the realtime emitter's Redis client) get
-// released.
+
+
+
+
+
+
+
 let shuttingDown = false;
 
 const shutdown = async (signal: NodeJS.Signals): Promise<void> => {

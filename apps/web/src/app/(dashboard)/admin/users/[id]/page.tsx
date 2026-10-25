@@ -47,8 +47,8 @@ function UserDetail() {
   const sessions = useQuery({ queryKey: adminUserKeys.sessions(userId), queryFn: () => listSessions(userId) });
   const branches = useQuery({ queryKey: ['admin-branches'], queryFn: listBranches, staleTime: 5 * 60_000 });
 
-  // A change to one user can alter the list (status, 2FA column) as well as
-  // this page's detail and sessions — refresh everything under admin-users.
+  
+  
   const refresh = (updated?: AdminUser): void => {
     if (updated) queryClient.setQueryData(adminUserKeys.detail(userId), updated);
     void queryClient.invalidateQueries({ queryKey: adminUserKeys.all });
@@ -121,7 +121,7 @@ function UserDetail() {
           <EditDetailsAction
             user={u}
             onSuccess={(updated) => {
-              // Editing yourself: the header reads the signed-in user from the auth store.
+              
               if (isSelf) useAuthStore.setState((st) => (st.user ? { user: { ...st.user, fullName: updated.fullName, email: updated.email } } : st));
               done('Kullanıcı bilgileri güncellendi.', updated);
             }}

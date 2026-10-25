@@ -12,7 +12,7 @@ import { globalApiRateLimiter, writeRateLimiter } from '../middlewares/rateLimit
 import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
 
-// §39 the header bell — the caller's own in-app notifications only.
+
 export const staffNotificationRouter: RouterType = Router();
 
 staffNotificationRouter.get(
@@ -24,7 +24,7 @@ staffNotificationRouter.get(
   listStaffNotificationsHandler,
 );
 
-// Registered before /:id/read so "read-all" is never taken for an id.
+
 staffNotificationRouter.post(
   '/notifications/read-all',
   authMiddleware,

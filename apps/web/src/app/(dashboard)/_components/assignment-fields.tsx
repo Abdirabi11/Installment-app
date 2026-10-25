@@ -4,24 +4,24 @@ import type { UseFormRegisterReturn } from 'react-hook-form';
 
 import { useBranchOptions, useStaffOptions } from '@/lib/lookup-api';
 
-// Branch + responsible-staff pickers by name (value = id) for customer and
-// file forms. The server allows only an active agent or branch manager of
-// the record's own branch (assignee.util.ts); the staff list follows the
-// chosen branch. Rendered only once both name lists have loaded: a native
-// <select> takes its registered default at mount, before which the option
-// would not exist and the form would show (and submit) the wrong value.
+
+
+
+
+
+
 type AssignmentFieldsProps = {
   branch: UseFormRegisterReturn;
   assignee: UseFormRegisterReturn;
   selectedBranchId: string;
-  // Called after the branch changes — the caller clears the assignee.
+  
   onBranchChanged: () => void;
-  // Agents and branch managers work in their own branch only.
+  
   lockedBranchId?: string | null | undefined;
-  // Edit form: keep today's assignee visible even if they are no longer in
-  // the list (deactivated, moved), so saving never silently changes it.
+  
+  
   currentAssigneeId?: string | null | undefined;
-  // Offer "no one" (create form). On edit an empty choice means "unchanged".
+  
   allowUnassigned: boolean;
   branchError?: string | undefined;
   assigneeError?: string | undefined;

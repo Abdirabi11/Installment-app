@@ -20,10 +20,10 @@ type PermissionMatrixProps = {
   onChanged: (user: AdminUser) => void;
 };
 
-// §13.2's PERM column for one user. Grant/revoke are MANAGE_USER_SECURITY
-// (fresh TOTP step-up). Eligibility is shown from the shared table the API
-// enforces (PERMISSION_ELIGIBLE_ROLES, kept equal to rbac.ts by a test) —
-// an ineligible permission is not offered rather than offered and refused.
+
+
+
+
 export function PermissionMatrix({ user, isSelf, requestStepUp, onChanged }: PermissionMatrixProps) {
   const [granting, setGranting] = useState<PermissionInput | null>(null);
   const granted = new Map(user.permissions.map((p) => [p.permission, p]));
@@ -152,8 +152,8 @@ type GrantDialogProps = {
   onGranted: (user: AdminUser) => void;
 };
 
-// Grant takes an optional expiry (a temporary grant, e.g. cover for a
-// holiday) as well as the reason — so it has its own dialog.
+
+
 function GrantDialog({ user, permission, requestStepUp, onClose, onGranted }: GrantDialogProps) {
   const { key, renew } = useIdempotencyKey();
   const [reason, setReason] = useState('');
@@ -171,7 +171,7 @@ function GrantDialog({ user, permission, requestStepUp, onClose, onGranted }: Gr
   });
 
   const submit = (): void => {
-    // The browser gives a local date-time; the API wants an instant.
+    
     const candidate = { permission, reason, ...(expiresAt ? { expiresAt: new Date(expiresAt) } : {}) };
     const parsed = grantPermissionSchema.safeParse(candidate);
     const next: typeof issues = {};

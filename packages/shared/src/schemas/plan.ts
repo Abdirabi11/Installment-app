@@ -19,9 +19,9 @@ const isValidCalendarDate = (year: number, month: number, day: number): boolean 
   return day <= max;
 };
 
-// Mirrors packages/domain's LocalDate shape exactly — shared cannot import
-// from domain (zero deps beyond zod), so this is a deliberate, small
-// duplication rather than a wrong-direction dependency.
+
+
+
 export const localDateSchema = z
   .object({
     year: z.number().int().min(2000).max(2100),
@@ -43,8 +43,8 @@ export const createPlanSchema = z.object({
 });
 export type CreatePlanInput = z.infer<typeof createPlanSchema>;
 
-// Only required when the file's downPayment > 0 — enforced in the service,
-// since Zod can't see DB state to make the field conditionally required.
+
+
 export const activatePlanSchema = z.object({
   downPaymentMethod: paymentMethodSchema.optional(),
   downPaymentAccountId: z.string().uuid().optional(),

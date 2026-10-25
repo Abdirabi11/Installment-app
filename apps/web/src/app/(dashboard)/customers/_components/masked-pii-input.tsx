@@ -12,11 +12,11 @@ type MaskedPiiInputProps = {
   required?: boolean;
 };
 
-// TCKN/Passport/Tax No are §6.2 "encrypted at rest ... searchable via a
-// blind index" PII — masked by default like a password field so it isn't
-// left in plaintext on screen (shoulder-surfing, screen-share, session
-// recording), with autoComplete off so the browser never offers to save or
-// autofill it.
+
+
+
+
+
 export function MaskedPiiInput({ label, registration, error, placeholder, maxLength, required = false }: MaskedPiiInputProps) {
   const [visible, setVisible] = useState(false);
 

@@ -6,14 +6,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { uniqueTestPhone } from './support/identity.js';
 
-// The DEBT backfill migration (20260928170000_backfill_debt_ledger), run
-// against files shaped like pre-fix data: live files with ledger activity
-// but no DEBT line. Executes the migration's own SQL file — the same bytes
-// `prisma migrate deploy` ran — twice.
+
+
+
+
 const envPath = fileURLToPath(new URL('../.env', import.meta.url));
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(readFileSync(envPath, 'utf-8'));
 if (!match?.[1]) throw new Error('debt-backfill.test.ts requires DATABASE_URL in packages/api/.env');
-process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; 
 
 const MIGRATION_SQL = readFileSync(
   fileURLToPath(new URL('../prisma/migrations/20260928170000_backfill_debt_ledger/migration.sql', import.meta.url)),
@@ -73,25 +73,25 @@ afterAll(async () => {
   await prisma.receivableFile.deleteMany({ where: { id: { in: fileIds } } });
   await prisma.customer.delete({ where: { id: customer.id } });
   await prisma.branch.delete({ where: { id: branch.id } });
-  // audit_logs rows stay: append-only by design (INV-9), like every suite's.
+  
   await prisma.$disconnect();
 });
 
 describe('DEBT backfill migration', () => {
   it('gives every live file without one exactly one DEBT line, dated to activation and ordered first; leaves DRAFT/CANCELLED alone; safe to re-run', async () => {
     const activated = new Date(Date.UTC(2026, 6, 10, 9, 0, 0));
-    const paid = new Date(activated.getTime()); // a payment booked in the very same instant as activation
+    const paid = new Date(activated.getTime()); 
     const active = await file('ACTIVE', '1000.00', activated);
     await collectionLine(active.id, '400.00', paid);
     const completed = await file('COMPLETED', '500.00', activated);
     await collectionLine(completed.id, '500.00', new Date(activated.getTime() + 86_400_000));
     const writtenOff = await file('WRITTEN_OFF', '300.00', activated);
-    const noPlanDate = await file('ACTIVE', '200.00', null); // no activatedAt → openedAt
+    const noPlanDate = await file('ACTIVE', '200.00', null); 
     const draft = await file('DRAFT', '900.00', null);
     const cancelled = await file('CANCELLED', '800.00', null);
 
     await prisma.$executeRawUnsafe(MIGRATION_SQL);
-    await prisma.$executeRawUnsafe(MIGRATION_SQL); // idempotent
+    await prisma.$executeRawUnsafe(MIGRATION_SQL); 
 
     const debtOf = async (id: string) => (await ledgerOf(id)).filter((e) => e.entryType === 'DEBT');
     for (const [f, amount] of [[active, '1000'], [completed, '500'], [writtenOff, '300'], [noPlanDate, '200']] as const) {
@@ -103,21 +103,21 @@ describe('DEBT backfill migration', () => {
     expect(await debtOf(draft.id)).toHaveLength(0);
     expect(await debtOf(cancelled.id)).toHaveLength(0);
 
-    // Dated to activation (else openedAt), and first in the file's history
-    // even against a payment stamped the same instant.
+    
+    
     const activeLedger = await ledgerOf(active.id);
     expect(activeLedger.map((e) => e.entryType)).toEqual(['DEBT', 'COLLECTION']);
     expect(activeLedger[0]?.entryDate.toISOString().slice(0, 10)).toBe('2026-07-10');
     expect((await debtOf(noPlanDate.id))[0]?.entryDate.toISOString().slice(0, 10)).toBe('2026-06-01');
 
-    // The statement now reads as the debt: 1000 owed, 600 after the 400.
-    // Exact decimals, never floats (money rule).
+    
+    
     const net = (rows: Array<{ debit: Prisma.Decimal; credit: Prisma.Decimal }>) =>
       rows.reduce((s, e) => s.plus(e.debit).minus(e.credit), new Prisma.Decimal(0)).toFixed(2);
     expect(net(activeLedger)).toBe('600.00');
     expect(net(await ledgerOf(completed.id))).toBe('0.00');
 
-    // One audit row per backfilled file, however often the migration runs.
+    
     const audits = await prisma.auditLog.findMany({ where: { action: 'ledger.debt_backfill', entityId: { in: fileIds } } });
     expect(audits.map((a) => a.entityId).sort()).toEqual([active.id, completed.id, writtenOff.id, noPlanDate.id].sort());
   });

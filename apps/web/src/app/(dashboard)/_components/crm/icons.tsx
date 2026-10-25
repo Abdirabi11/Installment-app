@@ -1,8 +1,8 @@
 import type { ChannelInput, TaskTypeInput } from '@alacak-takip/shared';
 import type { ReactNode, SVGProps } from 'react';
 
-// A handful of 24×24 stroke icons (outline style), inline so the app needs
-// no icon package. Decorative: aria-hidden unless given a title.
+
+
 type IconProps = SVGProps<SVGSVGElement> & { title?: string };
 
 const Svg = ({ title, children, className = 'h-4 w-4', ...rest }: IconProps & { children: ReactNode }) => (

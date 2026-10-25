@@ -2,14 +2,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createActiveFile, day, post, setupHarness, type Harness } from './support/moneyHarness.js';
 
-// The dashboard's click-through filters: /files health / agingBucket /
-// staffId and /collections staffId. A chart segment must open a list of
-// exactly the records it counts, so the list is checked against the
-// executive summary itself.
+
+
+
+
 let h: Harness;
-let overdueFile: string; // installments 40 and 10 days late → SERIOUS and FOLLOW_UP
-let onTimeFile: string; // all installments in the future
-let completedFile: string; // paid off → not active
+let overdueFile: string; 
+let onTimeFile: string; 
+let completedFile: string; 
 
 beforeAll(async () => {
   h = await setupHarness('DRILL');
@@ -63,8 +63,8 @@ describe('/files health and agingBucket', () => {
   });
 
   it('agingBucket lists the files with an overdue installment in that bucket', async () => {
-    expect(await files('agingBucket=FOLLOW_UP')).toEqual([overdueFile]); // 10 days late
-    expect(await files('agingBucket=SERIOUS')).toEqual([overdueFile]); // 40 days late
+    expect(await files('agingBucket=FOLLOW_UP')).toEqual([overdueFile]); 
+    expect(await files('agingBucket=SERIOUS')).toEqual([overdueFile]); 
     expect(await files('agingBucket=EARLY')).toEqual([]);
     expect(await files('agingBucket=CRITICAL')).toEqual([]);
     expect(await files('agingBucket=LEGAL_CANDIDATE')).toEqual([]);

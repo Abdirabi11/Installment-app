@@ -5,8 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { evaluateRbac, rolesEligibleForPermission, STEP_UP_WINDOW_MS, type OperationKey } from '../src/security/rbac.js';
 
 const NOW = new Date('2026-09-17T12:00:00Z');
-const FRESH_STEP_UP = new Date(NOW.getTime() - 60_000); // 1 min ago
-const STALE_STEP_UP = new Date(NOW.getTime() - (STEP_UP_WINDOW_MS + 60_000)); // 6 min ago
+const FRESH_STEP_UP = new Date(NOW.getTime() - 60_000); 
+const STALE_STEP_UP = new Date(NOW.getTime() - (STEP_UP_WINDOW_MS + 60_000)); 
 
 const ALL_ROLES = Object.values(Role);
 
@@ -65,7 +65,7 @@ describe('§13.2 — PERM operations (no step-up required)', () => {
         reason: 'PERMISSION_MISSING',
       });
     }
-    // A role outside the matrix is denied on role eligibility even with the permission granted.
+    
     expect(evaluateRbac(operation, { role: Role.COLLECTION_AGENT, hasPermission: true, stepUpAt: null }, NOW)).toEqual({
       allowed: false,
       reason: 'ROLE_NOT_ELIGIBLE',
@@ -181,8 +181,8 @@ describe('user management', () => {
     }
   });
 
-  // The admin screen's copy (packages/shared) must say exactly what the API
-  // enforces — for every permission, including any added later.
+  
+  
   it('PERMISSION_ELIGIBLE_ROLES in @alacak-takip/shared matches rolesEligibleForPermission', () => {
     expect(Object.keys(PERMISSION_ELIGIBLE_ROLES).sort()).toEqual(Object.values(Permission).sort());
     for (const permission of Object.values(Permission)) {

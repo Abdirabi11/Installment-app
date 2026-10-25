@@ -103,7 +103,7 @@ describe('overdueDays', () => {
 
   it('composes with bucketFor end-to-end', () => {
     const dueDate = { year: 2026, month: 5, day: 1 };
-    const today = { year: 2026, month: 5, day: 9 }; // 8 days overdue
+    const today = { year: 2026, month: 5, day: 9 }; 
     expect(bucketFor(overdueDays(dueDate, today), DEFAULT_AGING_BUCKETS)).toBe('FOLLOW_UP');
   });
 });
@@ -114,7 +114,7 @@ describe('bucketDueDateRange', () => {
   it('turns each bucket into the due dates it covers on a given day', () => {
     expect(bucketDueDateRange('EARLY', today)).toEqual({ from: { year: 2026, month: 9, day: 25 }, to: { year: 2026, month: 10, day: 1 } });
     expect(bucketDueDateRange('FOLLOW_UP', today)).toEqual({ from: { year: 2026, month: 9, day: 2 }, to: { year: 2026, month: 9, day: 24 } });
-    expect(bucketDueDateRange('LEGAL_CANDIDATE', today)).toEqual({ to: { year: 2026, month: 7, day: 3 } }); // open-ended: 91+ days
+    expect(bucketDueDateRange('LEGAL_CANDIDATE', today)).toEqual({ to: { year: 2026, month: 7, day: 3 } }); 
     expect(bucketDueDateRange('NOPE', today)).toBeUndefined();
   });
 

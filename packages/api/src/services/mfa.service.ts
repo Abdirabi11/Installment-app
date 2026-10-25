@@ -11,10 +11,10 @@ import {
 import { generateTotpSecret, matchTotpStep, totpKeyUri } from '../security/totp.js';
 import { writeAuditLog, writeSecurityEvent } from './audit.service.js';
 
-// ══════════ §6.1 TOTP enrollment, verification and recovery codes ══════════
-// User.totpSecret holds a *pending* secret between start and verify; it is
-// only ever honoured once totpEnabled is true. Every check below reads both,
-// never the secret alone.
+
+
+
+
 
 type Meta = { ip: string | null; userAgent: string | null };
 
@@ -28,10 +28,10 @@ const loadActiveUser = async (userId: string) => {
   return user;
 };
 
-// Generates a fresh secret (replacing any earlier pending one) and returns
-// it once, for the authenticator app. Refused once TOTP is enabled: an
-// attacker holding a session must not be able to swap the secret for their
-// own. Resetting an enrolled user's TOTP is an audited admin operation.
+
+
+
+
 export const startTotpEnrollment = async (userId: string): Promise<TotpEnrollmentStart> => {
   const user = await loadActiveUser(userId);
   const secret = generateTotpSecret();
@@ -45,10 +45,10 @@ export const startTotpEnrollment = async (userId: string): Promise<TotpEnrollmen
   return { secret, otpauthUrl: totpKeyUri(secret, user.email) };
 };
 
-// Proves the user's authenticator holds the pending secret, then — in one
-// transaction — enables TOTP, replaces any unused recovery codes and writes
-// the audit row (§14 "2FA events", INV-8). The plaintext codes exist only in
-// this return value; only their hashes are stored.
+
+
+
+
 export const completeTotpEnrollment = async (
   userId: string,
   code: string,
@@ -81,10 +81,10 @@ export const completeTotpEnrollment = async (
   const codes = Array.from({ length: RECOVERY_CODE_COUNT }, generateRecoveryCode);
 
   await prisma.$transaction(async (tx) => {
-    // Compare-and-swap on the exact pending secret the code was checked
-    // against: a concurrent start (new secret) or verify (already enabled)
-    // makes this match nothing, instead of enabling a secret the user's
-    // app never saw or issuing a second set of codes.
+    
+    
+    
+    
     const enabled = await tx.user.updateMany({
       where: { id: userId, totpEnabled: false, totpSecret: user.totpSecret },
       data: { totpEnabled: true, totpLastStep: step },
@@ -108,9 +108,9 @@ export const completeTotpEnrollment = async (
   return { recoveryCodes: codes.map(formatRecoveryCode) };
 };
 
-// Login-challenge and step-up verification. Accepts a code only for an
-// enabled secret, and only if its time step is later than the last accepted
-// one — atomically, so two concurrent requests can't both spend one code.
+
+
+
 export const verifyTotpForUser = async (userId: string, code: string, now: Date): Promise<boolean> => {
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user?.isActive || !user.totpEnabled || !user.totpSecret) {
@@ -127,8 +127,8 @@ export const verifyTotpForUser = async (userId: string, code: string, now: Date)
   return accepted.count === 1;
 };
 
-// Single use by construction: the UPDATE only matches a code that is still
-// unused, so of two concurrent attempts with the same code exactly one wins.
+
+
 export const consumeRecoveryCode = async (userId: string, recoveryCode: string, now: Date): Promise<boolean> => {
   const consumed = await prisma.recoveryCode.updateMany({
     where: { userId, codeHash: hashRecoveryCode(recoveryCode), usedAt: null, user: { totpEnabled: true, isActive: true } },

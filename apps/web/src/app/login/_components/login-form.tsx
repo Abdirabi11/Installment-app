@@ -16,10 +16,10 @@ type LoginFormProps = {
   onLoginSuccess: () => void;
 };
 
-// loginSchema comes straight from @alacak-takip/shared — the same schema
-// packages/api/src/handlers/auth.handlers.ts validates the request body
-// against, so client and server can never disagree about what a valid
-// login payload looks like.
+
+
+
+
 export function LoginForm({ onMfaRequired, onEnrollmentRequired, onLoginSuccess }: LoginFormProps) {
   const setSession = useAuthStore((s) => s.setSession);
 

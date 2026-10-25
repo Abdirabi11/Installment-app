@@ -46,11 +46,11 @@ export type RefundDto = {
   method: string;
 };
 
-// §13.2 (Issue refund, PERM+2FA REFUND_ISSUE) / §11 event catalogue
-// (RefundIssued). Draws down the customer's available CustomerAdvance
-// balance — the only claimable-balance mechanism the schema supports (see
-// collection.service.ts's createAdvanceFromRemainder, which is what feeds
-// this pool from both ADVANCE and REFUND remainder dispositions).
+
+
+
+
+
 export const issueRefund = async (
   auth: AuthContext,
   input: IssueRefundInput,
@@ -62,22 +62,22 @@ export const issueRefund = async (
 
   const result = await prisma.$transaction(
     async (tx) => {
-      // Serialise concurrent refunds/advance-applications against the same
-      // customer's advance pool.
+      
+      
       await tx.$queryRaw`SELECT id FROM "CustomerAdvance" WHERE "customerId" = ${input.customerId}::uuid AND "voidedAt" IS NULL FOR UPDATE`;
 
       const file = await tx.receivableFile.findUnique({ where: { id: input.fileId } });
       if (!file || file.customerId !== input.customerId) {
         throw new NotFoundError('Receivable file not found for this customer');
       }
-      // §13.1. ISSUE_REFUND is ACCOUNTING/GENERAL_MANAGER only today — both
-      // all-branch — so this never denies yet; it is here so the rule holds
-      // if the operation matrix ever grants a branch-scoped role.
+      
+      
+      
       await assertFileInScope(tx, auth, input.fileId);
 
       const advances = await tx.customerAdvance.findMany({
-        // Voided advances (their source payment was cancelled) are not money
-        // the customer has; they are never refunded.
+        
+        
         where: { customerId: input.customerId, currency: input.currency, voidedAt: null },
         orderBy: { createdAt: 'asc' },
       });
@@ -89,7 +89,7 @@ export const issueRefund = async (
         );
       }
 
-      // Draw down oldest advances first (FIFO).
+      
       let remaining = input.amount;
       for (const advance of advances) {
         if (remaining <= 0n) break;
@@ -187,12 +187,12 @@ export type ApplyAdvanceDto = {
   allocations: Array<{ installmentId: string; amount: string }>;
 };
 
-// Applies a stored CustomerAdvance to an open file's installments, via the
-// same pure allocate() engine collection posting uses. CollectionAllocation
-// rows require a real Collection row to attach to (the schema has no
-// alternative), so this records the application as a Collection whose
-// funding source is the advance rather than fresh cash — see the doc
-// comment on this file's issueRefund for the same schema constraint.
+
+
+
+
+
+
 export const applyAdvance = async (
   auth: AuthContext,
   input: ApplyAdvanceInput,
@@ -204,11 +204,11 @@ export const applyAdvance = async (
 
   return prisma.$transaction(
     async (tx) => {
-      // Lock order is the global one — file → plan → (collection) → advance —
-      // shared with posting and cancellation, which locks an advance only
-      // after the file and collection it came from.
+      
+      
+      
       await lockFileForFinancialMutation(tx, input.fileId);
-      // §13.1 — after the lock, so the scope checked is the scope that commits.
+      
       await assertFileInScope(tx, auth, input.fileId);
       await tx.$queryRaw`SELECT id FROM "CustomerAdvance" WHERE id = ${input.advanceId}::uuid FOR UPDATE`;
 

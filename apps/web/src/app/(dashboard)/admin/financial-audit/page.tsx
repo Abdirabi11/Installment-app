@@ -37,7 +37,7 @@ const ACTION_STYLES: Record<FinancialAuditAction, string> = {
   'ledger.debt_backfill': 'bg-slate-100 text-slate-600',
 };
 
-// Money leaving or a debt/posting being undone: shown with a minus sign.
+
 const OUTFLOW: ReadonlySet<FinancialAuditAction> = new Set(['collection.cancel', 'file.cancel', 'refund.issue']);
 
 const MODE_LABELS: Record<string, string> = { AUTO: 'otomatik dağıtım', TARGETED: 'seçili taksite', MANUAL: 'elle dağıtım' };
@@ -62,7 +62,7 @@ const dateTimeFormat = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'short', ti
 export default function FinancialAuditPage() {
   const role = useAuthStore((s) => s.user?.role);
   const allowed = role === 'SYSTEM_ADMIN' || role === 'GENERAL_MANAGER';
-  // File pages are open to the GENERAL_MANAGER, not to SYSTEM_ADMIN (§13.2).
+  
   const canOpenFiles = role === 'GENERAL_MANAGER';
 
   const [action, setAction] = useState<FinancialAuditAction | ''>('');

@@ -19,23 +19,23 @@ import {
 import { NotFoundError } from '../security/errors.js';
 import { loadForensicCase } from './forensicCase.js';
 
-// ══════════ Adli Muhasebe — one report per reconciliation finding (§12.4) ══════════
-// Deterministic rules first, always; the AI narrative only when a model is
-// configured (AI_FORENSICS_ENABLED). Reads, then one insert: nothing here
-// repairs, posts or edits — a person resolves the finding.
+
+
+
+
 
 export type ForensicRunDeps = {
-  // null while AI_FORENSICS_ENABLED=false.
+  
   ai: ForensicAgentConfig | null;
   repostWindowMinutes: number;
-  // The BullMQ attempt about to be used up is the last one: a transient
-  // provider failure is then recorded rather than retried.
+  
+  
   isFinalAttempt: boolean;
 };
 
 export type ForensicRunResult = { reportId: string; aiStatus: string; created: boolean };
 
-// Thrown so BullMQ retries the job; nothing is written for that attempt.
+
 export class ForensicRetryableError extends Error {
   constructor(reason: string) {
     super(`forensic AI step failed transiently: ${reason}`);
@@ -61,7 +61,7 @@ const aiColumns = (outcome: ForensicAgentOutcome): Partial<ForensicReportInsert>
 };
 
 export const runForensicForFinding = async (findingId: string, deps: ForensicRunDeps): Promise<ForensicRunResult> => {
-  // Idempotent: a finding is investigated, and a model paid for, once.
+  
   const existing = await findForensicReportByFinding(findingId);
   if (existing) {
     return { reportId: existing.id, aiStatus: existing.aiStatus, created: false };
@@ -75,8 +75,8 @@ export const runForensicForFinding = async (findingId: string, deps: ForensicRun
   if (deps.ai === null) {
     ai = { aiStatus: 'DISABLED' };
   } else if (forensicCase.checkName === 'INSTALLMENT_STATUS' || forensicCase.scope === null) {
-    // A status finding is cache staleness §12.3 already repaired; a finding
-    // with no scope has nothing a tool could show.
+    
+    
     ai = { aiStatus: 'SKIPPED' };
   } else {
     const executor = createForensicToolExecutor(forensicCase, hits, { findAuditRows: findScopeAuditRows });
@@ -104,9 +104,9 @@ export const runForensicForFinding = async (findingId: string, deps: ForensicRun
   return { reportId: result.id, aiStatus: result.aiStatus, created: result.created };
 };
 
-// After nightly-reconciliation: one job per finding still without a report.
-// The jobId (forensic-<findingId>) is set by the caller's enqueue, so a
-// finding is queued once however often this runs.
+
+
+
 export const FORENSIC_ENQUEUE_BATCH = 500;
 
 export const enqueueForensicForOpenFindings = async (enqueue: (findingId: string) => Promise<void>): Promise<number> => {
@@ -115,7 +115,7 @@ export const enqueueForensicForOpenFindings = async (enqueue: (findingId: string
   return ids.length;
 };
 
-// GET /reconciliation/findings/:findingId/forensic-report
+
 export const getForensicReport = async (findingId: string): Promise<ForensicReportView> => {
   const report = await findForensicReportByFinding(findingId);
   if (!report) {

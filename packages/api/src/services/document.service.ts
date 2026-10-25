@@ -31,11 +31,11 @@ const assertDocumentAccess = (auth: AuthContext): void => {
   }
 };
 
-// The storage key is always rooted at the customer — §18. If the caller only
-// gave a fileId, the owning customer is resolved from the receivable file.
-// §13.1: the owner must be in the caller's scope — the file's scope when a
-// fileId is given (stricter than the customer's: a customer's other files may
-// be assigned elsewhere), otherwise the customer's.
+
+
+
+
+
 const resolveOwnerInScope = async (
   auth: AuthContext,
   input: { customerId?: string | undefined; fileId?: string | undefined },
@@ -67,8 +67,8 @@ export type DocumentDto = {
   uploadedAt: Date;
 };
 
-// Never includes storageKey — a private bucket key is not something a caller
-// needs; downloads go through getDownloadUrl by id (§18).
+
+
 const documentDtoSelect = {
   id: true,
   fileId: true,
@@ -82,21 +82,21 @@ const documentDtoSelect = {
   uploadedAt: true,
 } as const satisfies Prisma.DocumentSelect;
 
-// ══════════ Upload — §18, §37, §6.3 ══════════
-// The only way a document enters the system. In order:
-//   1. the owner (customer, or file) must be in the caller's scope — checked
-//      before a single byte of the body is read;
-//   2. the body is read with a hard cap (readBody: 413 beyond it), hashed as
-//      it streams;
-//   3. the extension must be an accepted type, the declared Content-Type
-//      must match it, and the file's own leading bytes must say the same
-//      (422 otherwise — a renamed .exe is not a PDF);
-//   4. the client's SHA-256 must equal the one computed here (422);
-//   5. the bytes go to storage under a server-built key
-//      ({customerId}/{documentId}.{ext}, never the user's file name);
-//   6. only then are the Document row and its audit entry written, in one
-//      transaction — and if that fails the stored object is removed, so
-//      storage never holds a file the database doesn't know about.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 export const uploadDocument = async (
   auth: AuthContext,
   input: UploadDocumentQueryInput,
@@ -171,7 +171,7 @@ export const uploadDocument = async (
     });
   } catch (err) {
     await objectStorage.remove(storageKey).catch((removeErr: unknown) => {
-      // The row was not written; an orphaned object is harmless but noted.
+      
       logWithContext('error', 'failed to remove orphaned document object', {
         storageKey,
         error: removeErr instanceof Error ? removeErr.message : removeErr,
@@ -183,12 +183,12 @@ export const uploadDocument = async (
 
 export type DocumentSearchResult = { items: DocumentDto[]; total: number; page: number; pageSize: number };
 
-// Never returns storageKey — that's a private S3 key, not something the
-// list view needs; a caller downloads via getDownloadUrl by documentId,
-// which is the only place a storage key ever gets turned into a URL (§18).
-// Scoped through whichever of customerId/fileId was given (searchDocumentSchema
-// requires at least one) — unlike requestUploadUrl/registerDocument/
-// getDownloadUrl above, which don't scope-check by branch at all.
+
+
+
+
+
+
 export const searchDocuments = async (auth: AuthContext, query: SearchDocumentInput): Promise<DocumentSearchResult> => {
   assertDocumentAccess(auth);
 
@@ -226,9 +226,9 @@ export const searchDocuments = async (auth: AuthContext, query: SearchDocumentIn
 
 export type DownloadUrlResult = { downloadUrl: string; expiresInSeconds: number };
 
-// CRITICAL (§18, §37): every issuance of a download URL writes a
-// DocumentAccess row and an audit entry, in the same transaction, before the
-// URL is returned to the caller.
+
+
+
 export const getDownloadUrl = async (
   auth: AuthContext,
   documentId: string,
@@ -241,9 +241,9 @@ export const getDownloadUrl = async (
   if (!document) {
     throw new NotFoundError('Document not found');
   }
-  // §13.1 — before any URL is signed or DocumentAccess row written. File
-  // scope when the document hangs off a file, else its customer's; a
-  // document with neither owner is visible only to all-branch roles.
+  
+  
+  
   if (document.fileId) {
     await assertFileInScope(prisma, auth, document.fileId);
   } else if (document.customerId) {

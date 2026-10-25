@@ -1,9 +1,9 @@
 import type { MessageSender, OutboundMessage, SendResult } from './types.js';
 
-// Twilio Messages API over plain fetch — one form-encoded POST; no SDK.
-// POST {base}/2010-04-01/Accounts/{sid}/Messages.json → { sid, ... }.
-// `apiBase` is configurable (TWILIO_API_BASE) so tests can point this exact
-// code at a local mock server.
+
+
+
+
 export type TwilioOptions = { accountSid: string; authToken: string; from: string; apiBase: string; timeoutMs?: number };
 
 export class TwilioSmsSender implements MessageSender {

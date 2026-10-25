@@ -4,8 +4,8 @@ import { currencySchema } from '../money/index.js';
 import { minorUnitsSchema } from './file.js';
 import { paymentMethodSchema } from './plan.js';
 
-// §13.2 / REFUND_ISSUE — the amount is validated against the customer's
-// available CustomerAdvance balance in the service layer, not here.
+
+
 export const issueRefundSchema = z.object({
   customerId: z.string().uuid(),
   fileId: z.string().uuid(),

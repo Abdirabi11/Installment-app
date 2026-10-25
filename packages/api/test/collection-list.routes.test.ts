@@ -2,9 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createActiveFile, day, post, setupHarness, type Harness } from './support/moneyHarness.js';
 
-// GET /collections?cancelled=… — a query-string boolean is exactly "true"
-// or "false". It used to be z.coerce.boolean(), i.e. Boolean("false") ===
-// true: asking for live collections returned the cancelled ones.
+
+
+
 let h: Harness;
 let fileId: string;
 let liveId: string;

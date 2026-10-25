@@ -24,7 +24,7 @@ describe('generateSchedule — EQUAL', () => {
   });
 
   it('floors and puts the entire remainder on the first installment', () => {
-    // 10 / 3 = 3.33..., floor = 3, remainder = 1 → first line gets 3+1=4.
+    
     const result = generateSchedule(baseInput({ totalAmount: 10n, count: 3 }));
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -231,8 +231,8 @@ describe('generateSchedule — HYBRID', () => {
       { seq: 1, dueDate: d(2026, 1, 15), amount: 1_000n },
       { seq: 2, dueDate: d(2026, 2, 15), amount: 1_000n },
     ]);
-    // Remaining balance = 10,000 - 2,000 = 8,000 over 3 EQUAL lines:
-    // floor(8000/3) = 2666, remainder 2 goes entirely to the first tail line.
+    
+    
     const tail = result.value.slice(2);
     expect(tail.map((l) => l.amount)).toEqual([2_668n, 2_666n, 2_666n]);
     expect(tail.map((l) => l.dueDate)).toEqual([d(2026, 3, 15), d(2026, 4, 15), d(2026, 5, 15)]);
@@ -252,7 +252,7 @@ describe('generateSchedule — HYBRID', () => {
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    // 10,000 - 1,000 (down) - 2,000 (leading) = 7,000 over 2 EQUAL lines.
+    
     expect(result.value.slice(2).map((l) => l.amount)).toEqual([3_500n, 3_500n]);
   });
 

@@ -34,12 +34,12 @@ const byUser = (digests: ReturnType<typeof buildDailyDueDigests>) => new Map(dig
 describe('buildDailyDueDigests — who hears what (§13.1)', () => {
   const installments = [
     inst('c1', BR_A, 'agent-1', 10_000),
-    inst('c1', BR_A, 'agent-1', 5_000), // same patient, second file/installment
+    inst('c1', BR_A, 'agent-1', 5_000), 
     inst('c2', BR_A, 'agent-1', 30_000),
     inst('c3', BR_A, 'agent-2', 7_500),
-    inst('c4', BR_A, null, 2_000), // unassigned
-    inst('c5', BR_A, 'agent-b', 1_000), // assigned to another branch's agent: not on agent-b's screen
-    inst('c6', BR_A, 'manager-a', 3_000), // assigned to a manager
+    inst('c4', BR_A, null, 2_000), 
+    inst('c5', BR_A, 'agent-b', 1_000), 
+    inst('c6', BR_A, 'manager-a', 3_000), 
   ];
   const d = byUser(buildDailyDueDigests({ today: TODAY, installments, staff }));
 
@@ -70,7 +70,7 @@ describe('buildDailyDueDigests — who hears what (§13.1)', () => {
         branchId: BR_A,
         patientCount: 6,
         installmentCount: 7,
-        unassignedPatientCount: 3, // c4 unassigned, c5 foreign agent, c6 a manager
+        unassignedPatientCount: 3, 
         totals: [{ currency: 'TRY', amount: TL(58_500).toString() }],
       });
     }

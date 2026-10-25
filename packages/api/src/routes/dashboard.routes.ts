@@ -24,8 +24,8 @@ dashboardRouter.get(
   getDashboardHandler,
 );
 
-// Owner / general-manager summary: every branch for GENERAL_MANAGER and
-// ACCOUNTING, their own branch only for BRANCH_MANAGER (executive.service.ts, §13.1).
+
+
 dashboardRouter.get(
   '/dashboard/executive',
   authMiddleware,
@@ -35,8 +35,8 @@ dashboardRouter.get(
   getExecutiveSummaryHandler,
 );
 
-// Banko Ekranı — the three front-desk lists. Same tier as the dashboard;
-// what each caller sees is their §13.1 scope (an agent: their own files).
+
+
 const frontDeskRoutes = [
   ['/dashboard/front-desk/expected', getFrontDeskExpectedHandler],
   ['/dashboard/front-desk/collected', getFrontDeskCollectedHandler],

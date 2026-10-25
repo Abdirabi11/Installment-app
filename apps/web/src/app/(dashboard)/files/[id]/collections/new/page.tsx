@@ -21,12 +21,12 @@ import { getActivePlan } from '@/lib/plan-api';
 
 type Receipt = { collection: CollectionDto; rows: InstallmentRow[]; disposition: 'ADVANCE' | 'OFFSET' | 'REFUND' | null };
 
-// §9 / Sprint 4 — posting a collection (the form itself: collection-form/).
-//
-// One Idempotency-Key per intended posting (INV-13): reused for every retry
-// of it — a double-click, a network retry, the resubmit after the TARGETED
-// acknowledgement or after choosing a remainder disposition — and renewed
-// only once the posting has succeeded, for "Yeni Tahsilat".
+
+
+
+
+
+
 export default function NewCollectionPage() {
   const { id: fileId } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
@@ -59,9 +59,9 @@ export default function NewCollectionPage() {
     </div>
   );
 
-  // The receipt outranks every state check below: a posting that pays the
-  // file off makes it COMPLETED — the refetch after success must not
-  // replace the receipt with "not active".
+  
+  
+  
   if (receipt) {
     return (
       <div className="mx-auto flex max-w-3xl flex-col gap-4">
@@ -73,7 +73,7 @@ export default function NewCollectionPage() {
           fileId={fileId}
           onAnother={() => {
             setReceipt(null);
-            setFormInstance((n) => n + 1); // a fresh, empty form
+            setFormInstance((n) => n + 1); 
           }}
         />
       </div>

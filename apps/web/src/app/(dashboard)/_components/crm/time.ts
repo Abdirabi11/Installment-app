@@ -1,4 +1,4 @@
-// Turkish relative time and day grouping for the CRM screens.
+
 const rtf = new Intl.RelativeTimeFormat('tr-TR', { numeric: 'auto' });
 
 export const relativeTime = (iso: string, now: Date = new Date()): string => {
@@ -19,7 +19,7 @@ export const timeLabel = (iso: string): string => new Date(iso).toLocaleTimeStri
 
 const startOfDay = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
-// "Bugün", "Dün", or "12 Eylül 2026, Cumartesi" — in the user's own day.
+
 export const dayLabel = (iso: string, now: Date = new Date()): string => {
   const days = Math.round((startOfDay(now) - startOfDay(new Date(iso))) / 86_400_000);
   if (days === 0) return 'Bugün';
@@ -32,8 +32,8 @@ export const dayKey = (iso: string): string => {
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 };
 
-// Whole days from today (user's calendar) to a DATE-only value (UTC midnight
-// from the API): negative = in the past.
+
+
 export const daysUntil = (dateOnlyIso: string, now: Date = new Date()): number => {
   const [y, m, d] = dateOnlyIso.slice(0, 10).split('-').map(Number);
   const target = new Date(y ?? 0, (m ?? 1) - 1, d ?? 1).getTime();

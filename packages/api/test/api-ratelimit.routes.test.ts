@@ -2,20 +2,20 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { setupHarness, type Actor, type Harness } from './support/moneyHarness.js';
 
-// §6.4 — the general API tier. Authenticated traffic is limited per user
-// (300/min), never per IP: every request here comes from 127.0.0.1, which
-// stands in for one branch office's shared public IP. Traffic without a
-// valid access token falls into a per-IP bucket (300/min) instead.
+
+
+
+
 let h: Harness;
 let PER_USER: number;
 let PER_IP: number;
 
 const PATH = '/lookups/branches';
-// Signature fails verification: this is unauthenticated traffic.
+
 const forged: Actor = { id: 'forged', sessionId: 'forged', token: 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.bm90LWEtc2lnbmF0dXJl' };
 
-// Status only: the limiter's 429 body is plain text, not JSON, so these go
-// around h.call (which parses every body).
+
+
 const get = async (actor: Actor): Promise<number> => {
   const res = await fetch(`${h.baseUrl}${PATH}`, { headers: { authorization: `Bearer ${actor.token}` } });
   await res.arrayBuffer();
@@ -24,7 +24,7 @@ const get = async (actor: Actor): Promise<number> => {
 
 const burst = async (actor: Actor, count: number): Promise<number[]> => {
   const statuses: number[] = [];
-  // Batches of 25 in parallel: like an SPA page firing several fetches at once.
+  
   for (let done = 0; done < count; done += 25) {
     statuses.push(...(await Promise.all(Array.from({ length: Math.min(25, count - done) }, () => get(actor)))));
   }
@@ -49,7 +49,7 @@ afterAll(async () => {
 describe('§6.4 general API: 300 per minute per user, not per IP', () => {
   it('colleagues behind one shared IP do not use up each other’s budget', async () => {
     expect(PER_USER).toBe(300);
-    // 3 × 250 = 750 requests from one IP — far past any single 300 bucket.
+    
     const statuses = (await Promise.all([burst(h.agent, 250), burst(h.manager, 250), burst(h.accounting, 250)])).flat();
     expect(statuses).toHaveLength(750);
     expect(statuses.filter((s) => s === 429)).toHaveLength(0);

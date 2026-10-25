@@ -5,10 +5,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createActiveFile, day, post, setupHarness, type Actor, type Harness } from './support/moneyHarness.js';
 import { uniqueTestPhone } from './support/identity.js';
 
-// Banko Ekranı: GET /dashboard/front-desk/{expected,collected,missed}
-// through the real app. The point of these tests is §13.1: an agent sees
-// only their own files, a branch manager their branch, nobody another
-// branch — whatever they put in the query string.
+
+
+
+
 
 let h: Harness;
 let otherAgent: Actor;
@@ -37,14 +37,14 @@ beforeAll(async () => {
   otherAgent = await make('COLLECTION_AGENT', 'other', h.branch.id);
   admin = await make('SYSTEM_ADMIN', 'admin', null);
 
-  // Mine (h.agent): 3 000,00 ₺ in three weekly installments due 10 and 3
-  // days ago and in 4 days; 500,00 ₺ collected today goes to the oldest.
+  
+  
   const mine = await createActiveFile(h, '300000', { planType: 'EQUAL', count: 3, intervalType: 'WEEKLY', firstDueDate: day(-10) });
   myFileId = mine.fileId;
   expect((await post(h, h.agent, myFileId, { amount: '50000' })).status).toBe(201);
 
-  // A colleague's file in the same branch, and a file in another branch —
-  // each with one unpaid installment due yesterday.
+  
+  
   const seed = async (branchId: string, assignedUserId: string | null, suffix: string, type: 'TEDAVI' | 'ORTODONTI' = 'TEDAVI'): Promise<string> => {
     const customer = await h.prisma.customer.create({
       data: { customerNo: `${h.tag}-${suffix}`, type: 'INDIVIDUAL', fullName: `${h.tag} Hasta ${suffix}`, phone: uniqueTestPhone(), branchId, assignedUserId },
@@ -87,10 +87,10 @@ describe('Banko Ekranı — agent (own portfolio)', () => {
   it('missed: both past-due installments, most recent first, with what is still owed', async () => {
     const missed = await get(h.agent, 'missed');
     expect(missed.total).toBe(2);
-    expect(missed.totalAmount).toBe('150000'); // 1 000 − 500 + 1 000
-    // The first installment's 500,00 shortfall is carried to the second
-    // (§8.1 Devreden Bakiye): both are owed on the second's date, 3 days
-    // ago, and listed in installment order.
+    expect(missed.totalAmount).toBe('150000'); 
+    
+    
+    
     expect(missed.items.map((i) => i['remainingAmount'])).toEqual(['50000', '100000']);
     expect(missed.items.map((i) => i['daysOverdue'])).toEqual([3, 3]);
     expect(missed.items[0]).toMatchObject({ fileId: myFileId, customerId: h.customer.id, customerName: expect.stringContaining(h.tag) });
@@ -131,7 +131,7 @@ describe('Banko Ekranı — branch manager (whole branch)', () => {
     expect(fileNos(missed)).not.toContain(foreignFileNo);
     expect(missed.total).toBe(3);
     expect(missed.totalAmount).toBe('350000');
-    // Each row carries its file's Alacak Türü, for the Tedavi / Ortodonti badge.
+    
     const typeOf = (fileNo: string) => missed.items.find((i) => i['fileNo'] === fileNo)?.['fileType'];
     expect(typeOf(otherFileNo)).toBe('ORTODONTI');
     expect(missed.items.filter((i) => i['fileId'] === myFileId).map((i) => i['fileType'])).toEqual(['TEDAVI', 'TEDAVI']);

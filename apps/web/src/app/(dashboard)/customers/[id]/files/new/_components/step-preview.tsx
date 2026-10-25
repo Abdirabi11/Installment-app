@@ -40,18 +40,18 @@ export function StepPreview({ customerId, fileValues, planValues, onBack }: Step
   const queryClient = useQueryClient();
   const [downPaymentMethod, setDownPaymentMethod] = useState<PaymentMethodInput | ''>('');
 
-  // Retrying after a failed activation (e.g. DOWN_PAYMENT_METHOD_REQUIRED)
-  // must not re-POST /files and /files/:fileId/plans again — those are real
-  // mutations, not a stateless preview. Once created, their ids are reused.
+  
+  
+  
   const [createdFile, setCreatedFile] = useState<ReceivableFileItem | null>(null);
   const [createdPlan, setCreatedPlan] = useState<Plan | null>(null);
 
   const totalAmount = parseMajorAmountToMinorUnits(fileValues.totalAmount) ?? 0n;
   const downPayment = parseMajorAmountToMinorUnits(fileValues.downPayment) ?? 0n;
 
-  // The exact same pure function plan.service.ts calls server-side
-  // (packages/api/src/services/plan.service.ts) — this preview cannot drift
-  // from what POST /files/:fileId/plans will actually persist.
+  
+  
+  
   const scheduleResult = useMemo(() => {
     const customLines: CustomLineInput[] = planValues.customLines.map((line) => ({
       dueDate: dateInputToLocalDate(line.dueDate),
@@ -74,9 +74,9 @@ export function StepPreview({ customerId, fileValues, planValues, onBack }: Step
   const inv1Satisfied = scheduleResult.ok && downPayment + installmentTotal === totalAmount;
   const needsDownPaymentMethod = downPayment > 0n;
 
-  // One key per wizard step for this wizard's lifetime (INV-13): retrying
-  // "Activate" after a network failure re-sends each step with the same key,
-  // so the server replays rather than creating a second file or plan.
+  
+  
+  
   const [idempotencyKeys] = useState(() => ({ file: newIdempotencyKey(), plan: newIdempotencyKey(), activate: newIdempotencyKey() }));
 
   const activationMutation = useMutation({

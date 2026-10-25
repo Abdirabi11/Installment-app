@@ -8,16 +8,16 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { uniqueTestPhone } from './support/identity.js';
 
-// Real-database integration suite — see reports.repository.test.ts for the
-// full rationale (§16). Reconciliation is raw SQL comparing independently
-// computed aggregates; nothing here can be verified against a mock.
+
+
+
 const envPath = fileURLToPath(new URL('../.env', import.meta.url));
 const envContent = readFileSync(envPath, 'utf-8');
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(envContent);
 if (!match?.[1]) {
   throw new Error('reconciliation.service.test.ts requires a real DATABASE_URL in packages/api/.env to run against');
 }
-process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; 
 
 let prisma: PrismaClient;
 let reconciliation: typeof import('../src/services/reconciliation.service.js');
@@ -68,8 +68,8 @@ describe('reconciliation.service — checkInstallmentPaidAmount', () => {
   it('flags an installment whose cached paidAmount disagrees with the sum of its allocations', async () => {
     const file = await createFile('500.00');
     const plan = await createActivePlan(file.id);
-    // paidAmount says 100.00 was paid, but no CollectionAllocation exists at
-    // all — simulates cache drift the nightly job exists to catch.
+    
+    
     const installment = await prisma.installment.create({
       data: { planId: plan.id, seq: 1, dueDate: new Date(), amount: '500.00', paidAmount: '100.00', status: 'PARTIAL' },
     });
@@ -81,8 +81,8 @@ describe('reconciliation.service — checkInstallmentPaidAmount', () => {
       where: { checkName: 'INSTALLMENT_PAID_AMOUNT', entityId: installment.id },
     });
     expect(finding).not.toBeNull();
-    expect(finding?.expected).toBe('10000'); // 100.00 TRY cached
-    expect(finding?.actual).toBe('0'); // nothing actually allocated
+    expect(finding?.expected).toBe('10000'); 
+    expect(finding?.actual).toBe('0'); 
 
     await prisma.reconciliationFinding.deleteMany({ where: { entityId: installment.id } });
     await prisma.installment.delete({ where: { id: installment.id } });
@@ -128,7 +128,7 @@ describe('reconciliation.service — checkCollectionAllocationSum', () => {
         createdById: (await ensureUser()).id,
       },
     });
-    // Only 150 of the 200 collected was actually allocated — INV-2 violation.
+    
     await prisma.collectionAllocation.create({
       data: { collectionId: collection.id, installmentId: installment.id, amount: '150.00' },
     });
@@ -139,8 +139,8 @@ describe('reconciliation.service — checkCollectionAllocationSum', () => {
     const finding = await prisma.reconciliationFinding.findFirst({
       where: { checkName: 'COLLECTION_ALLOCATION_SUM', entityId: collection.id },
     });
-    expect(finding?.expected).toBe('20000'); // collection.amount = 200.00
-    expect(finding?.actual).toBe('15000'); // only 150.00 allocated
+    expect(finding?.expected).toBe('20000'); 
+    expect(finding?.actual).toBe('15000'); 
 
     await prisma.reconciliationFinding.deleteMany({ where: { entityId: collection.id } });
     await prisma.collectionAllocation.deleteMany({ where: { collectionId: collection.id } });
@@ -169,7 +169,7 @@ describe('reconciliation.service — checkCollectionAllocationSum', () => {
         cancelledAt: new Date(),
       },
     });
-    // Original + reversal, net zero — a cancelled collection's normal shape.
+    
     await prisma.collectionAllocation.create({ data: { collectionId: collection.id, installmentId: installment.id, amount: '200.00' } });
     await prisma.collectionAllocation.create({ data: { collectionId: collection.id, installmentId: installment.id, amount: '-200.00', isReversal: true } });
 
@@ -187,7 +187,7 @@ describe('reconciliation.service — checkCollectionAllocationSum', () => {
   });
 });
 
-// What plan activation books for a file (§5): its DEBT, the whole total.
+
 const bookDebt = (file: { id: string; totalAmount: { toString(): string } }) =>
   prisma.ledgerEntry.create({
     data: {
@@ -211,8 +211,8 @@ describe('reconciliation.service — checkFileLedgerBalance', () => {
     const installment = await prisma.installment.create({
       data: { planId: plan.id, seq: 1, dueDate: new Date(), amount: '1000.00', paidAmount: '0.00', status: 'PENDING' },
     });
-    // A phantom COLLECTION ledger credit with no matching installment
-    // paydown — the ledger says 400 came in, the installments say nothing did.
+    
+    
     await prisma.ledgerEntry.create({
       data: {
         customerId: customer.id,
@@ -233,8 +233,8 @@ describe('reconciliation.service — checkFileLedgerBalance', () => {
     const finding = await prisma.reconciliationFinding.findFirst({
       where: { checkName: 'FILE_LEDGER_BALANCE', entityId: file.id },
     });
-    expect(finding?.expected).toBe('100000'); // derived (installment) balance: 1000.00
-    expect(finding?.actual).toBe('60000'); // ledger-implied balance: 1000 - 400 = 600.00
+    expect(finding?.expected).toBe('100000'); 
+    expect(finding?.actual).toBe('60000'); 
 
     await prisma.reconciliationFinding.deleteMany({ where: { entityId: file.id } });
     await prisma.ledgerEntry.deleteMany({ where: { fileId: file.id } });
@@ -263,8 +263,8 @@ describe('reconciliation.service — checkFileLedgerBalance', () => {
 });
 
 describe('reconciliation.service — checkFileLedgerBalance: the DEBT line itself', () => {
-  // The ledger alone must say what a file owes (§12.3). An ACTIVE file with
-  // no DEBT line — activated before the fix and never backfilled — cannot.
+  
+  
   it('flags an ACTIVE file whose ledger has no DEBT line', async () => {
     const file = await createFile('300.00');
     const plan = await createActivePlan(file.id);
@@ -287,7 +287,7 @@ describe('reconciliation.service — checkPlanInv1', () => {
   it('flags an ACTIVE plan whose downPayment + installments does not equal the file total', async () => {
     const file = await createFile('500.00', '0.00');
     const plan = await createActivePlan(file.id);
-    // Installments only sum to 400, not 500 — INV-1 violated.
+    
     const installment = await prisma.installment.create({
       data: { planId: plan.id, seq: 1, dueDate: new Date(), amount: '400.00', paidAmount: '0.00', status: 'PENDING' },
     });
@@ -296,8 +296,8 @@ describe('reconciliation.service — checkPlanInv1', () => {
     expect(count).toBeGreaterThanOrEqual(1);
 
     const finding = await prisma.reconciliationFinding.findFirst({ where: { checkName: 'PLAN_INV1', entityId: plan.id } });
-    expect(finding?.expected).toBe('50000'); // file.totalAmount = 500.00
-    expect(finding?.actual).toBe('40000'); // downPayment(0) + installments(400.00)
+    expect(finding?.expected).toBe('50000'); 
+    expect(finding?.actual).toBe('40000'); 
 
     await prisma.reconciliationFinding.deleteMany({ where: { entityId: plan.id } });
     await prisma.installment.delete({ where: { id: installment.id } });
@@ -388,8 +388,8 @@ describe('reconciliation.service — down payments (no false alarms)', () => {
     const now = new Date();
     await activatePlan(auth, file.id, plan.id, { downPaymentMethod: 'CASH' }, undefined, meta, now);
 
-    // The shape that used to raise a false alarm every night: a live
-    // down-payment collection with zero allocations.
+    
+    
     const downPayment = await prisma.collection.findFirstOrThrow({ where: { fileId: file.id, isDownPayment: true } });
     expect(downPayment.amount.toString()).toBe('200');
     expect(await prisma.collectionAllocation.count({ where: { collectionId: downPayment.id } })).toBe(0);
@@ -449,7 +449,7 @@ describe('reconciliation.service — checkActivePlanCount (INV-5)', () => {
   const findingFor = (fileId: string) => prisma.reconciliationFinding.findFirst({ where: { checkName: 'ACTIVE_PLAN_COUNT', entityId: fileId } });
 
   it('flags an ACTIVE file with no ACTIVE plan, and a DRAFT file that has one', async () => {
-    const orphan = await createFile('500.00'); // ACTIVE, no plan at all
+    const orphan = await createFile('500.00'); 
     const draft = await prisma.receivableFile.update({ where: { id: (await createFile('500.00')).id }, data: { status: 'DRAFT' } });
     const draftPlan = await createActivePlan(draft.id);
 
@@ -507,11 +507,11 @@ describe('reconciliation.service — checkInstallmentStatus', () => {
     const file = await createFile('900.00');
     const plan = await createActivePlan(file.id);
 
-    // Unpaid, due 5 days ago, still says PENDING: the daily sweep missed it.
+    
     const stale = await prisma.installment.create({
       data: { planId: plan.id, seq: 1, dueDate: day(-5), amount: '300.00', paidAmount: '0.00', status: 'PENDING' },
     });
-    // Fully paid 10 days before its due date, but recorded as plain PAID.
+    
     const early = await prisma.installment.create({
       data: { planId: plan.id, seq: 2, dueDate: day(20), amount: '300.00', paidAmount: '300.00', status: 'PAID' },
     });
@@ -528,7 +528,7 @@ describe('reconciliation.service — checkInstallmentStatus', () => {
       },
     });
     await prisma.collectionAllocation.create({ data: { collectionId: collection.id, installmentId: early.id, amount: '300.00' } });
-    // Correct as stored.
+    
     const fine = await prisma.installment.create({
       data: { planId: plan.id, seq: 3, dueDate: day(40), amount: '300.00', paidAmount: '0.00', status: 'PENDING' },
     });
@@ -544,10 +544,10 @@ describe('reconciliation.service — checkInstallmentStatus', () => {
     expect(earlyFinding?.actual).toBe('PAID');
     expect(await prisma.reconciliationFinding.findFirst({ where: { checkName: 'INSTALLMENT_STATUS', entityId: fine.id } })).toBeNull();
 
-    // Repaired in place (§12.3's one exception to "never auto-repair")…
+    
     expect((await prisma.installment.findUniqueOrThrow({ where: { id: stale.id } })).status).toBe('OVERDUE');
     expect((await prisma.installment.findUniqueOrThrow({ where: { id: early.id } })).status).toBe('PAID_EARLY');
-    // …so the next run finds nothing more to say about them.
+    
     await prisma.reconciliationFinding.deleteMany({ where: { entityId: { in: [stale.id, early.id] } } });
     await reconciliation.checkInstallmentStatus(today);
     expect(await prisma.reconciliationFinding.count({ where: { entityId: { in: [stale.id, early.id] } } })).toBe(0);
@@ -586,7 +586,7 @@ describe('reconciliation.service — runNightlyReconciliation: metric and alert'
     const valueFor = async (check: string): Promise<number> =>
       (await reconciliationMismatchesTotal.get()).values.find((v) => v.labels['check'] === check)?.value ?? 0;
 
-    // A guaranteed mismatch, so the alert path is exercised deterministically.
+    
     const orphan = await createFile('500.00');
     const before = await valueFor('ACTIVE_PLAN_COUNT');
     const fatal = vi.spyOn(logger, 'fatal');

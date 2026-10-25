@@ -7,16 +7,16 @@ import { DomainError } from '../../security/errors.js';
 import { decimalToMinorUnits } from '../../services/money.util.js';
 import { assertCustomerInScope, assertFileInScope, scopedFileIdsForCustomer } from '../../services/scopeGuard.js';
 
-// Prisma maps NUMERIC/DECIMAL columns coming back from $queryRaw to
-// Prisma.Decimal instances, not plain strings or numbers — decimal.js
-// objects that stringify exactly via toString(), never through a float.
+
+
+
 const decimalLikeSchema = z.custom<Prisma.Decimal | string | number>(
   (val) => val instanceof Prisma.Decimal || typeof val === 'string' || typeof val === 'number',
   { message: 'Expected a Decimal-like value' },
 ).transform((val) => new Prisma.Decimal(String(val)));
 
-// The raw row shape, as it comes back from Postgres. Strict Zod schema per
-// the brief: every column name and type is asserted, not assumed.
+
+
 const rawStatementRowSchema = z.object({
   id: z.string().uuid(),
   entryDate: z.coerce.date(),
@@ -45,27 +45,27 @@ export type StatementLine = {
   entryDate: Date;
   entryType: string;
   description: string;
-  debit: string; // minor units
-  credit: string; // minor units
-  runningBalance: string; // minor units, signed (debit - credit, cumulative)
+  debit: string; 
+  credit: string; 
+  runningBalance: string; 
   fileId: string | null;
   sourceType: string;
   sourceId: string;
   reversesId: string | null;
 };
 
-// §12.3/§19 — statement lines from LedgerEntry ordered by (entryDate,
-// createdAt), running balance computed in the database via a window
-// function so the arithmetic never leaves Postgres's exact NUMERIC domain.
-// Cancelled collections' REVERSAL entries are never filtered out here —
-// hiding them would make the statement disagree with the audit trail.
-//
-// §13.1 scope: the customer must be in the caller's scope, and so must the
-// file when one is asked for. A customer-wide statement for a branch-scoped
-// role (agent / branch manager) shows only lines for files that role can see,
-// plus customer-level lines with no file — the customer's files in other
-// branches or assigned to other agents are excluded, and the running balance
-// is computed over exactly the lines returned.
+
+
+
+
+
+
+
+
+
+
+
+
 export const getAccountStatement = async (
   auth: AuthContext,
   customerId: string,

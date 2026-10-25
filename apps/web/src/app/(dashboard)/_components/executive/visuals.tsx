@@ -4,15 +4,15 @@ import type { MouseEvent } from 'react';
 
 import { formatBps, formatMinorUnitsWhole } from '@/lib/money-format';
 
-// Chart primitives for the executive summary — plain Tailwind/CSS, no
-// chart library. Every width is an exact bigint share (ratioBps), so a bar
-// never disagrees with the amount printed next to it.
 
-// href: where clicking this segment goes (the list of what it counts).
+
+
+
+
 export type Segment = { key: string; label: string; amount: string; colorClass: string; href?: string };
 
-// Shared look for every clickable chart part: pointer, a hover cue and a
-// visible keyboard focus ring.
+
+
 export const CLICKABLE = 'cursor-pointer transition hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500';
 
 export const tl = (minor: string): string => formatMinorUnitsWhole(minor, 'TRY');
@@ -21,14 +21,14 @@ const pct = (bps: number | null): string => `${(bps ?? 0) / 100}%`;
 
 export const shareBps = (part: string, whole: bigint): number | null => ratioBps(BigInt(part), whole);
 
-// A single horizontal bar split into proportional coloured segments.
+
 export function StackedBar({ segments, height = 'h-4', label }: { segments: Segment[]; height?: string; label: string }) {
   const total = segments.reduce((acc, s) => acc + BigInt(s.amount), 0n);
   const description = segments.map((s) => `${s.label}: ${tl(s.amount)} (${formatBps(shareBps(s.amount, total))})`).join(', ');
   const interactive = segments.some((s) => s.href !== undefined);
   return (
-    // Links inside role="img" would be hidden from screen readers; a bar
-    // with clickable segments is a group of labelled links instead.
+    
+    
     <div role={interactive ? 'group' : 'img'} aria-label={`${label} — ${description}`} className={`flex w-full overflow-hidden rounded-full bg-slate-100 ${height}`}>
       {total > 0n &&
         segments.map((s) => {
@@ -45,7 +45,7 @@ export function StackedBar({ segments, height = 'h-4', label }: { segments: Segm
   );
 }
 
-// Legend rows under a stacked bar: colour dot, label, amount, share.
+
 export function SegmentLegend({ segments, tone = 'light' }: { segments: Segment[]; tone?: 'light' | 'dark' }) {
   const total = segments.reduce((acc, s) => acc + BigInt(s.amount), 0n);
   const muted = tone === 'dark' ? 'text-slate-300' : 'text-slate-500';
@@ -80,7 +80,7 @@ export function SegmentLegend({ segments, tone = 'light' }: { segments: Segment[
   );
 }
 
-// A labelled 0–100% progress bar.
+
 export function ProgressBar({ bps, colorClass, label, size = 'h-2.5' }: { bps: number | null; colorClass: string; label: string; size?: string }) {
   const clamped = bps === null ? 0 : Math.min(bps, 10_000);
   return (
@@ -98,11 +98,11 @@ export function ProgressBar({ bps, colorClass, label, size = 'h-2.5' }: { bps: n
   );
 }
 
-// Two-part ring (conic-gradient) with the headline share in the middle.
-// onPick: a click on the ring reports which part it hit, from the click's
-// angle (clockwise from the top, the way the gradient is drawn); clicks on
-// the white centre are ignored. The legend beside it carries the same
-// links for the keyboard.
+
+
+
+
+
 export function Donut({
   bps,
   fill,
@@ -126,7 +126,7 @@ export function Donut({
     const r = e.currentTarget.getBoundingClientRect();
     const dx = e.clientX - (r.left + r.width / 2);
     const dy = e.clientY - (r.top + r.height / 2);
-    if (Math.hypot(dx, dy) < r.width / 2 - 16) return; // the white centre (inset-4)
+    if (Math.hypot(dx, dy) < r.width / 2 - 16) return; 
     const angle = (Math.atan2(dx, -dy) * 180) / Math.PI;
     onPick((angle + 360) % 360 < deg ? 'fill' : 'rest');
   };
@@ -147,7 +147,7 @@ export function Donut({
   );
 }
 
-// `action` sits on the subtitle line, e.g. a reset button for a selection.
+
 export function Card({
   title,
   subtitle,

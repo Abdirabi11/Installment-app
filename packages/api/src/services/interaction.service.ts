@@ -8,12 +8,12 @@ import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.j
 import { customerScopeFilter } from './customer.service.js';
 import { fileScopeFilter } from './file.service.js';
 
-// ══════════ Interactions — §21/§22 contact log ══════════
-// Who contacted the customer, how, when, and what came of it. Front-line
-// data (§13.2 "Add interaction / promise"): any business role may log one
-// for a customer in their scope. The author is always the caller — never
-// taken from the request — and the log is append-only: there is no edit or
-// delete, a wrong entry is corrected by logging another.
+
+
+
+
+
+
 
 const assertInteractionAccess = (auth: AuthContext): void => {
   if (auth.role === Role.SYSTEM_ADMIN) {
@@ -21,8 +21,8 @@ const assertInteractionAccess = (auth: AuthContext): void => {
   }
 };
 
-// A contact logged "now" from a slightly fast client clock is fine; one
-// dated in the future is not.
+
+
 const CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 export type InteractionDto = {
@@ -75,7 +75,7 @@ export const createInteraction = async (auth: AuthContext, input: CreateInteract
       where: { id: input.taskId, customerId: input.customerId, ...(input.fileId !== undefined ? { fileId: input.fileId } : {}) },
       select: { fileId: true },
     });
-    // The task's file must be visible to the caller too.
+    
     const visible = task ? await prisma.receivableFile.count({ where: { id: task.fileId, ...fileScopeFilter(auth) } }) : 0;
     if (!task || visible === 0) {
       throw new NotFoundError('Task not found for this customer');
@@ -103,8 +103,8 @@ export const createInteraction = async (auth: AuthContext, input: CreateInteract
 
 export type InteractionSearchResult = { items: InteractionDto[]; total: number; page: number; pageSize: number };
 
-// Newest first. Scoped through the customer (§13.1), like promises: an
-// out-of-scope customer simply has no interactions to list.
+
+
 export const searchInteractions = async (auth: AuthContext, query: SearchInteractionInput): Promise<InteractionSearchResult> => {
   assertInteractionAccess(auth);
   const where: Prisma.InteractionWhereInput = {

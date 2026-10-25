@@ -1,6 +1,6 @@
 'use client';
 
-// Segmented filter (status tabs) — one row of pills with counts optional.
+
 export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: ReadonlyArray<{ value: T; label: string }>; onChange: (v: T) => void; label: string }) {
   return (
     <div role="tablist" aria-label={label} className="inline-flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">

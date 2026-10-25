@@ -15,7 +15,7 @@ import { validate } from '../middlewares/validate.middleware.js';
 
 export const interactionRouter: RouterType = Router();
 
-// Viewing tier — same as View file/statement (§13.2).
+
 interactionRouter.get(
   '/interactions',
   authMiddleware,
@@ -25,8 +25,8 @@ interactionRouter.get(
   searchInteractionsHandler,
 );
 
-// §13.2 "Add interaction / promise" — ADD_INTERACTION. Idempotent (INV-13):
-// a double-tapped "save" logs one call, not two.
+
+
 interactionRouter.post(
   '/interactions',
   authMiddleware,
@@ -38,8 +38,8 @@ interactionRouter.post(
   createInteractionHandler,
 );
 
-// Whether the Görüşme Asistanı is switched on (AI_ASSIST_ENABLED). Same
-// tier as the draft itself: only someone who could use it needs to know.
+
+
 interactionRouter.get(
   '/interactions/draft/availability',
   authMiddleware,
@@ -48,9 +48,9 @@ interactionRouter.get(
   draftAvailabilityHandler,
 );
 
-// Görüşme Asistanı: free-text call note -> proposed interaction / promise /
-// task. Same tier as logging the interaction itself. Writes nothing, so no
-// idempotency key; its own per-user limiter because each call is billed.
+
+
+
 interactionRouter.post(
   '/interactions/draft',
   authMiddleware,

@@ -26,7 +26,7 @@ export const getExecutiveSummaryHandler = async (req: Request, res: Response): P
   res.status(200).json(await getExecutiveSummary(auth, query, new Date()));
 };
 
-// Banko Ekranı — scope from the token only, never from the query (§13.1).
+
 export const getFrontDeskExpectedHandler = async (req: Request, res: Response): Promise<void> => {
   const auth = requireAuth(req);
   res.status(200).json(await getExpectedInstallments(auth, req.query as unknown as FrontDeskListQueryInput, new Date()));

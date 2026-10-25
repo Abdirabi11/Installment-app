@@ -11,8 +11,8 @@ const dayLabel = (ymd: string): string => {
   return DAY.format(Date.UTC(y, m - 1, d));
 };
 
-// The dashboard filters a list was opened with, each removable — so a list
-// reached from a chart never looks unfiltered.
+
+
 export function DrilldownChips({ drilldown, onClear }: { drilldown: Drilldown; onClear: (key: keyof Drilldown) => void }) {
   const staff = useStaffOptions(drilldown.staffId !== undefined);
   const chips: Array<{ key: keyof Drilldown; label: string }> = [];

@@ -1,8 +1,8 @@
 import { apiClient } from './api-client';
 import type { FrontDeskCollection, FrontDeskInstallment, FrontDeskPage, FrontDeskWindow } from './front-desk-types';
 
-// Banko Ekranı. No branch/staff parameters on purpose: the API scopes
-// every list from the token (§13.1).
+
+
 type Params = { window: FrontDeskWindow; page: number; pageSize: number };
 
 export const getFrontDeskExpected = async (params: Params): Promise<FrontDeskPage<FrontDeskInstallment>> =>

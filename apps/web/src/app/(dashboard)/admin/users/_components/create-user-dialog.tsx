@@ -24,8 +24,8 @@ const isField = (f: string): f is (typeof FIELDS)[number] => (FIELDS as readonly
 
 type CreateUserDialogProps = { branches: AdminBranch[]; onClose: () => void };
 
-// §14 onboarding. The server generates the temporary password and returns
-// it once; the new user can do nothing but replace it (mustChangePassword).
+
+
 export function CreateUserDialog({ branches, onClose }: CreateUserDialogProps) {
   const queryClient = useQueryClient();
   const { key, renew } = useIdempotencyKey();
@@ -53,7 +53,7 @@ export function CreateUserDialog({ branches, onClose }: CreateUserDialogProps) {
       void queryClient.invalidateQueries({ queryKey: adminUserKeys.all });
     },
     onError: (error) => {
-      // Field-level problems go next to their field; the rest above the buttons.
+      
       const issues = getValidationIssues(error);
       let placed = false;
       for (const issue of issues) {
@@ -70,7 +70,7 @@ export function CreateUserDialog({ branches, onClose }: CreateUserDialogProps) {
     },
   });
 
-  // The password lives in the mutation result only; reset() drops it.
+  
   const finish = (): void => {
     mutation.reset();
     onClose();
@@ -132,7 +132,7 @@ export function CreateUserDialog({ branches, onClose }: CreateUserDialogProps) {
                   {...register('role', {
                     setValueAs: (v: string) => (v === '' ? undefined : v),
                     onChange: (e: { target: { value: string } }) => {
-                      // Only agents and branch managers carry a branch.
+                      
                       if (e.target.value === '' || !isBranchScopedRole(e.target.value as CreateUserInput['role'])) {
                         setValue('branchId', undefined);
                       }

@@ -12,16 +12,16 @@ import { writeAuditLog, writeSecurityEvent } from './audit.service.js';
 import { lockFileForFinancialMutation } from './collection.service.js';
 import { assertFileInScope } from './scopeGuard.js';
 
-// ══════════ Cancelling a file opened by mistake — §8 fileTransitions ══════════
-// DRAFT → CANCELLED: nothing is booked before activation, so anyone who can
-// work the file may cancel it.
-// ACTIVE → CANCELLED: CLOSE_FILE (branch manager / GM holding FILE_CLOSE),
-// and only while no live collection exists — money received is never made
-// to disappear this way (a down payment counts). The file's DEBT line is
-// reversed by an appended REVERSAL, never deleted (INV-4); its plan and
-// installments become CANCELLED; its pending promises and open tasks, which
-// would otherwise keep generating calls about a debt that no longer
-// exists, are cancelled with it. One transaction, one audit row (INV-8).
+
+
+
+
+
+
+
+
+
+
 
 export type CancelFileResult = { fileId: string; status: 'CANCELLED'; fromStatus: 'DRAFT' | 'ACTIVE'; closedAt: Date };
 
@@ -47,8 +47,8 @@ export const cancelFile = async (
   const mayCloseActive = await canCloseActiveFile(auth, now);
 
   const { result, event } = await prisma.$transaction(async (tx) => {
-    // Same lock order as every financial mutation of this file, so a
-    // collection cannot be posted between the check below and the cancel.
+    
+    
     await lockFileForFinancialMutation(tx, fileId);
     await assertFileInScope(tx, auth, fileId);
     const file = await tx.receivableFile.findUnique({ where: { id: fileId } });
@@ -89,7 +89,7 @@ export const cancelFile = async (
 
     let debtReversed = 0n;
     if (fromStatus === 'ACTIVE') {
-      // Reverse each DEBT line not already reversed (normally exactly one).
+      
       const debts = await tx.ledgerEntry.findMany({ where: { fileId, entryType: 'DEBT' }, orderBy: { createdAt: 'asc' } });
       for (const debt of debts) {
         const alreadyReversed = await tx.ledgerEntry.count({ where: { reversesId: debt.id } });
@@ -120,7 +120,7 @@ export const cancelFile = async (
     const promises = await tx.paymentPromise.updateMany({ where: { fileId, status: 'PENDING' }, data: { status: 'CANCELLED' } });
     const tasks = await tx.collectionTask.updateMany({ where: { fileId, status: { in: ['OPEN', 'IN_PROGRESS'] } }, data: { status: 'CANCELLED' } });
 
-    // Compare-and-swap on the status read under the lock.
+    
     const flipped = await tx.receivableFile.updateMany({ where: { id: fileId, status: fromStatus }, data: { status: 'CANCELLED', closedAt: now } });
     if (flipped.count !== 1) {
       throw new DomainError('FILE_NOT_CANCELLABLE', 'The file changed while it was being cancelled; reload and try again');

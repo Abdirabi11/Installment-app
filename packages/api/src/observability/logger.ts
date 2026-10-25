@@ -22,8 +22,8 @@ export const logger = pino({
 
 type Level = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 
-// The request path for logs — never the query string. Query parameters can
-// carry personal data (KVKK); logs are not encrypted and outlive requests.
+
+
 export const loggableRoute = (originalUrl: string): string => originalUrl.split('?', 1)[0] ?? '';
 
 export const logWithContext = (level: Level, msg: string, data?: object): void => {

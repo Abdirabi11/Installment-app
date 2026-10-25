@@ -1,5 +1,5 @@
-// Mirrors packages/api/src/services/financialReads.service.ts and
-// financial.service.ts's ApplyAdvanceDto. Money: minor-unit strings.
+
+
 export type AdvanceStatus = 'AVAILABLE' | 'USED' | 'VOIDED';
 
 export type CustomerAdvance = {

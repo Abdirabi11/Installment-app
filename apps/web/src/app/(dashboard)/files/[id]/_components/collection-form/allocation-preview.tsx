@@ -13,9 +13,9 @@ type AllocationPreviewProps = {
   title?: string;
 };
 
-// What the posting will do to each installment — computed by the same
-// allocate() the server runs, so it only differs if the file changes in
-// between (the server's answer then wins and is shown on the receipt).
+
+
+
 export function AllocationPreview({ rows, allocations, remainder, currency, title = 'Dağıtım Önizlemesi' }: AllocationPreviewProps) {
   const money = (v: bigint): string => formatMinorUnits(v.toString(), currency);
   const byId = new Map(rows.map((r) => [r.id, r]));

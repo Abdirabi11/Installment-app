@@ -2,9 +2,9 @@ import { useQuery } from '@tanstack/react-query';
 
 import { apiClient } from './api-client';
 
-// GET /lookups/branches and /lookups/staff (lookup.service.ts): names behind
-// the branch / staff filters, already scoped to what the caller may filter
-// by. Rarely change, so cached for 5 minutes.
+
+
+
 export type BranchOption = { id: string; code: string; name: string; isActive: boolean };
 export type StaffOption = { id: string; fullName: string; role: 'COLLECTION_AGENT' | 'BRANCH_MANAGER'; branchId: string | null; isActive: boolean };
 
@@ -26,7 +26,7 @@ export const useStaffOptions = (enabled = true) =>
     enabled,
   });
 
-// id → name maps for rendering report rows.
+
 export const useLookupNames = () => {
   const branches = useBranchOptions();
   const staff = useStaffOptions();

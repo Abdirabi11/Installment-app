@@ -11,12 +11,12 @@ type Props = {
   idPrefix: string;
   filters: ListFilterParams;
   onChange: (patch: Partial<Record<keyof ListFilterParams, string>>) => void;
-  dateLabel: string; // what the dates filter on, e.g. "Ödeme tarihi"
+  dateLabel: string; 
 };
 
-// Şube / Başlangıç / Bitiş, placed inside a list page's own filter bar.
-// The branch select appears only where it can change something: for the
-// all-branch roles, or when the caller can see more than one branch.
+
+
+
 export function ListFilterFields({ idPrefix, filters, onChange, dateLabel }: Props) {
   const role = useAuthStore((s) => s.user?.role);
   const branches = useBranchOptions();
@@ -62,7 +62,7 @@ export function ListFilterFields({ idPrefix, filters, onChange, dateLabel }: Pro
   );
 }
 
-// Shown under the bar when the user picks an end date before the start date.
+
 export function DateRangeError() {
   return (
     <p role="alert" className="text-sm text-red-600">

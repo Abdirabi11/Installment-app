@@ -19,8 +19,8 @@ export const createTaskSchema = z.object({
 });
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;
 
-// OPEN is the creation-only initial status — not a valid manual target, so
-// it's deliberately excluded here rather than accepted and rejected later.
+
+
 export const taskStatusUpdateSchema = z.enum(['IN_PROGRESS', 'DONE', 'CANCELLED']);
 
 export const updateTaskSchema = z
@@ -34,14 +34,14 @@ export const updateTaskSchema = z
   });
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>;
 
-// Includes OPEN (taskStatusUpdateSchema deliberately excludes it — it's
-// creation-only, not a valid manual target) since a search needs to be able
-// to ask for exactly the open ones.
+
+
+
 export const taskStatusSchema = z.enum(['OPEN', 'IN_PROGRESS', 'DONE', 'CANCELLED']);
 export type TaskStatusInput = z.infer<typeof taskStatusSchema>;
 
-// Viewing tier, not ADD_INTERACTION — same reasoning as searchPromiseSchema.
-// dateFrom/dateTo: the task's due date (dueDate).
+
+
 export const searchTaskSchema = paginationSchema
   .extend({
     status: taskStatusSchema.optional(),

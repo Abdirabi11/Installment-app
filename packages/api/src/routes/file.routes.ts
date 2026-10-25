@@ -10,8 +10,8 @@ import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
 
 export const fileRouter: RouterType = Router();
 
-// Re-applied here (after authMiddleware) so it keys by userId — the app-wide
-// mount in app.ts runs before auth and can only key by IP.
+
+
 fileRouter.post(
   '/files',
   authMiddleware,
@@ -37,10 +37,10 @@ fileRouter.get(
   validate({ params: idParamSchema }),
   getFileHandler,
 );
-// Cancel a file opened by mistake. CREATE_FILE lets anyone who works files
-// cancel a DRAFT; cancelling an ACTIVE one additionally needs CLOSE_FILE
-// (FILE_CLOSE permission), checked in fileLifecycle.service.ts because the
-// rule depends on the file's status.
+
+
+
+
 fileRouter.post(
   '/files/:id/cancel',
   authMiddleware,

@@ -9,23 +9,23 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { uniqueTestPhone } from './support/identity.js';
 
-// Route-level §13.1 scope tests — §22 "Authorization tests ... including
-// scope leakage attempts". These go through the real Express app (auth,
-// RBAC, idempotency, validation, rate limiting, error middleware) against a
-// live Postgres and Redis, because a scope bug is exactly the kind of thing
-// that hides between a correct service and a route that forgets to pass
-// `auth` to it (statement.handlers.ts did exactly that).
-//
-// Every denial below is paired with a positive control proving the same
-// request shape succeeds for a caller who IS in scope — so a 403 here can't
-// pass by accident because of broken setup or an RBAC rejection.
+
+
+
+
+
+
+
+
+
+
 const envPath = fileURLToPath(new URL('../.env', import.meta.url));
 const envContent = readFileSync(envPath, 'utf-8');
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(envContent);
 if (!match?.[1]) {
   throw new Error('scope.routes.test.ts requires a real DATABASE_URL in packages/api/.env to run against');
 }
-process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; 
 
 let prisma: PrismaClient;
 let Role: typeof RoleType;
@@ -39,24 +39,24 @@ const today = { year: new Date().getUTCFullYear(), month: new Date().getUTCMonth
 type Actor = { id: string; token: string };
 let branchA: { id: string };
 let branchB: { id: string };
-let agentA: Actor; // branch A
-let agentA2: Actor; // branch A, a different agent
-let agentB: Actor; // branch B
-let managerA: Actor; // branch A, COLLECTION_CANCEL + fresh step-up
-let accounting: Actor; // all branches
+let agentA: Actor; 
+let agentA2: Actor; 
+let agentB: Actor; 
+let managerA: Actor; 
+let accounting: Actor; 
 let customerA: { id: string };
 let customerB: { id: string };
 
 type FileFixture = { fileId: string; planId: string; installmentId: string };
-let fileA: FileFixture; // customer A, branch A, agent A
-let fileAOffset: FileFixture; // customer A, branch A, agent A — OFFSET source
-let fileA2: FileFixture; // customer A, branch A, agent A2
-let fileBOfCustomerA: FileFixture; // customer A, but branch B, agent B
-let fileB: FileFixture; // customer B, branch B, agent B
-let draftFileB: FileFixture; // customer B, branch B, agent B — DRAFT file + DRAFT plan
-let collectionB: { id: string }; // posted on fileB
-let advanceB: { id: string }; // customer B's advance pool
-let documentB: { id: string; storageKey: string }; // on fileB
+let fileA: FileFixture; 
+let fileAOffset: FileFixture; 
+let fileA2: FileFixture; 
+let fileBOfCustomerA: FileFixture; 
+let fileB: FileFixture; 
+let draftFileB: FileFixture; 
+let collectionB: { id: string }; 
+let advanceB: { id: string }; 
+let documentB: { id: string; storageKey: string }; 
 let documentBCustomerOnly: { id: string };
 
 const userIds: string[] = [];
@@ -74,8 +74,8 @@ const makeActor = async (role: RoleType, branchId: string | null, name: string, 
       refreshTokenHash: `${TAG}-${name}-${randomUUID()}`,
       familyId: randomUUID(),
       expiresAt: new Date(Date.now() + 60 * 60 * 1000),
-      // MFA-verified sessions: these tests are about §13.1 scope, and
-      // mandatory-MFA roles (ACCOUNTING here) are refused outright without it.
+      
+      
       mfaAt: new Date(),
       ...(stepUp ? { stepUpAt: new Date() } : {}),
     },
@@ -187,8 +187,8 @@ beforeAll(async () => {
   fileB = await makeFile(customerB.id, branchB.id, agentB.id);
   draftFileB = await makeFile(customerB.id, branchB.id, agentB.id, 'DRAFT');
 
-  // Branch B's own collection, posted in scope by agent B — the target of
-  // manager A's cancel/correct attempts.
+  
+  
   const posted = await api(
     agentB,
     'POST',
@@ -201,8 +201,8 @@ beforeAll(async () => {
 
   advanceB = await prisma.customerAdvance.create({ data: { customerId: customerB.id, amount: '100.00', currency: 'TRY' } });
 
-  // A ledger line on customer A's branch-B file — must never show up in
-  // agent A's customer-wide statement.
+  
+  
   await prisma.ledgerEntry.create({
     data: {
       customerId: customerA.id,
@@ -251,14 +251,14 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
-  // Fixture teardown only — audit_logs rows are append-only by trigger and
-  // are deliberately left in place.
+  
+  
   const fileIds = fileFixtures.map((f) => f.fileId);
   const collectionIds = (await prisma.collection.findMany({ where: { fileId: { in: fileIds } }, select: { id: true } })).map((c) => c.id);
   await prisma.documentAccess.deleteMany({ where: { userId: { in: userIds } } });
   await prisma.document.deleteMany({ where: { customerId: { in: [customerA.id, customerB.id] } } });
-  // By file, not by tracked id: if a scope check ever regresses, the leaked
-  // request (e.g. a second plan) creates rows this suite never tracked.
+  
+  
   await prisma.collectionAllocation.deleteMany({ where: { installment: { plan: { fileId: { in: fileIds } } } } });
   await prisma.domainEventLog.deleteMany({ where: { aggregateId: { in: collectionIds } } });
   await prisma.ledgerEntry.deleteMany({ where: { customerId: { in: [customerA.id, customerB.id] } } });
@@ -327,9 +327,9 @@ describe('§13.1 scope — collections', () => {
   });
 
   it('an OFFSET remainder cannot be pushed into a same-customer file in another branch', async () => {
-    // 1000.00 installment, 1000.10 paid → 0.10 remainder offset to customer
-    // A's branch-B file. Same customer, so it passes the OFFSET validity
-    // rule — only scope stops it. The whole posting rolls back.
+    
+    
+    
     const res = await api(
       agentA,
       'POST',
@@ -411,9 +411,9 @@ describe('§13.1 scope — advances', () => {
     const advance = await prisma.customerAdvance.findUniqueOrThrow({ where: { id: advanceB.id } });
     expect(advance.usedAmount.toString()).toBe('0');
   });
-  // POST /refunds is not tested for denial: ISSUE_REFUND is ACCOUNTING /
-  // GENERAL_MANAGER only, both all-branch, so no caller can be out of scope
-  // today. The service still checks, for if that ever changes.
+  
+  
+  
 });
 
 describe('§13.1 scope — statements', () => {
@@ -441,7 +441,7 @@ describe('§13.1 scope — statements', () => {
 
 describe('§13.1 scope — documents', () => {
   it('agent in branch A cannot upload a document to a branch B file or customer — refused before the body is read, nothing stored', async () => {
-    // A perfectly valid PDF: the refusal can only come from scope.
+    
     const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(64, 1)]);
     const { createHash } = await import('node:crypto');
     const sha256 = createHash('sha256').update(pdf).digest('hex');

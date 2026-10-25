@@ -18,12 +18,12 @@ import { TokenInvalidError } from '../security/jwt.js';
 
 type ErrorBody = { error: { code: string; message: string; details?: unknown } };
 
-// Never leaks a stack trace or raw SQL to the client — ARCHITECTURE.md §6.3.
+
 export const errorMiddleware = async (
   err: unknown,
   req: Request,
   res: Response,
-  // Express requires all four params to recognise this as an error handler.
+  
   _next: NextFunction,
 ): Promise<void> => {
   const requestId = res.getHeader('X-Request-Id');
@@ -36,8 +36,8 @@ export const errorMiddleware = async (
   }
 
   if (err instanceof PayloadTooLargeError) {
-    // Closing the connection is what actually stops an oversized upload: the
-    // client may still be sending, and nothing more of it should be read.
+    
+    
     res.setHeader('Connection', 'close');
     const body: ErrorBody = { error: { code: 'DOCUMENT_TOO_LARGE', message: err.message } };
     res.status(413).json(body);
@@ -75,11 +75,11 @@ export const errorMiddleware = async (
     return;
   }
 
-  // §14 "failed authorization attempts" / §14.1 "permission denials". A scope
-  // denial is thrown from inside the business transaction, which has rolled
-  // back by the time we get here — so this is the earliest point an audit
-  // row for it can actually persist. Awaited, not fire-and-forget; if the
-  // audit write itself fails, that is logged and the client still gets 403.
+  
+  
+  
+  
+  
   if (err instanceof ScopeDeniedError) {
     try {
       await writeSecurityEvent({

@@ -11,9 +11,9 @@ import { useRealtimeNotifications } from '@/lib/socket';
 
 const TIME_TR = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Istanbul' });
 
-// §39 the header bell: the signed-in user's own notifications (today: the
-// 10:00 daily due reminder). New ones arrive over Socket.IO; a slow poll
-// covers a socket that was down at 10:00.
+
+
+
 export function NotificationBell() {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -27,7 +27,7 @@ export function NotificationBell() {
   const markRead = useMutation({ mutationFn: markNotificationRead, onSettled: refresh });
   const markAll = useMutation({ mutationFn: markAllNotificationsRead, onSettled: refresh });
 
-  // Close on a click outside or Escape.
+  
   useEffect(() => {
     if (!open) return;
     const onPointer = (e: MouseEvent) => {

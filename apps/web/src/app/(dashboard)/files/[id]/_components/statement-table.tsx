@@ -27,20 +27,20 @@ type StatementTableProps = {
   requestStepUp: () => Promise<void>;
 };
 
-// Refunds and advance applications are file-level actions now (the header
-// of the file screen), driven by the real advance balance — not by an
-// ADVANCE_IN line's original amount, which may since have been used.
+
+
+
 export function StatementTable({ lines, file, requestStepUp }: StatementTableProps) {
   const fileId = file.id;
   const currency = file.currency;
   const [correcting, setCorrecting] = useState<string | null>(null);
   const role = useAuthStore((s) => s.user?.role);
 
-  // A cancelled collection's original ledger row is never removed (INV-4)
-  // — its reversal is a distinct row whose sourceId is the SAME
-  // collectionId, entryType REVERSAL. That's the only way this view can
-  // tell "already cancelled" apart from "still active" without a
-  // dedicated boolean on the statement DTO.
+  
+  
+  
+  
+  
   const cancelledCollectionIds = new Set(
     lines.filter((l) => l.entryType === 'REVERSAL' && l.sourceType === 'Collection').map((l) => l.sourceId),
   );

@@ -1,10 +1,10 @@
 {
-  // Type-checks everything in the package — including tests, which the build
-  // config (tsconfig.json) deliberately leaves out so `tsc -p tsconfig.json`
-  // never emits them into dist/. Vitest strips types without checking them,
-  // so without this a type error in a test (a stale fixture, a changed
-  // signature) goes unnoticed. Used by `pnpm run typecheck` and the Docker
-  // build's typecheck step.
+  
+  
+  
+  
+  
+  
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": true

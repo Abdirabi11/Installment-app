@@ -14,25 +14,25 @@ export type DeriveInstallmentStatusInput = {
   readonly amount: bigint;
   readonly paidAmount: bigint;
   readonly dueDate: LocalDate;
-  // Date of the earliest allocation ever applied to this installment, or
-  // null if it has never received one. Only consulted once fully paid, to
-  // distinguish PAID from PAID_EARLY.
+  
+  
+  
   readonly firstAllocationDate: LocalDate | null;
   readonly today: LocalDate;
   readonly cancelled: boolean;
 };
 
-// Installment status is derived, the column is a cache — §8. Pure: no I/O,
-// no Date.now(). The caller supplies `today` and `firstAllocationDate`.
-//
-//   cancelled                            → CANCELLED
-//   paid == 0   && due >  today          → PENDING
-//   paid == 0   && due == today          → DUE_TODAY
-//   paid == 0   && due <  today          → OVERDUE
-//   0 < paid < amount && due >= today    → PARTIAL
-//   0 < paid < amount && due <  today    → PARTIAL_OVERDUE
-//   paid == amount && firstAlloc < due   → PAID_EARLY
-//   paid == amount                       → PAID
+
+
+
+
+
+
+
+
+
+
+
 export const deriveInstallmentStatus = (input: DeriveInstallmentStatusInput): InstallmentStatus => {
   if (input.cancelled) {
     return 'CANCELLED';
@@ -50,9 +50,9 @@ export const deriveInstallmentStatus = (input: DeriveInstallmentStatusInput): In
     return dueVsToday >= 0 ? 'PARTIAL' : 'PARTIAL_OVERDUE';
   }
 
-  // paidAmount >= amount — fully paid (>= is a defensive guard; overpayment
-  // beyond `amount` should never reach an installment given INV-3, but the
-  // status derivation stays correct either way).
+  
+  
+  
   if (input.firstAllocationDate && compareLocalDate(input.firstAllocationDate, input.dueDate) < 0) {
     return 'PAID_EARLY';
   }

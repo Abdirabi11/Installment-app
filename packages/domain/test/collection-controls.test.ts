@@ -64,7 +64,7 @@ describe('payment date', () => {
   it('one day past the window: staff are refused, a supervisor needs a reason', () => {
     const paidAt = addDays(TODAY, -4);
     expect(code(base({ paidAt }))).toBe('BACKDATE_REQUIRES_SUPERVISOR');
-    expect(code(base({ paidAt, backdateReason: REASON }))).toBe('BACKDATE_REQUIRES_SUPERVISOR'); // a reason does not make staff a supervisor
+    expect(code(base({ paidAt, backdateReason: REASON }))).toBe('BACKDATE_REQUIRES_SUPERVISOR'); 
     expect(code(base({ paidAt, authority: 'SUPERVISOR' }))).toBe('BACKDATE_REASON_REQUIRED');
     expect(code(base({ paidAt, authority: 'SUPERVISOR', backdateReason: '   kısa   ' }))).toBe('BACKDATE_REASON_REQUIRED');
     const ok = checkCollectionControls(base({ paidAt, authority: 'SUPERVISOR', backdateReason: REASON }));

@@ -21,9 +21,9 @@ import { istanbulDbDate } from '../services/localDate.util.js';
 import { monthlySummaryRange } from '../services/report.service.js';
 import { buildCsv, buildExcelWorkbook, buildPdfReport, type ReportDocument, type ReportRow } from './renderers.js';
 
-// Reports that read a historical window need one; aging/cash-flow are
-// point-in-time snapshots (as of today) and never take a date range — see
-// reports.repository.ts's own notes on each query.
+
+
+
 const REPORTS_REQUIRING_DATE_RANGE: ReadonlySet<ExportJobData['reportType']> = new Set([
   'FINANCIAL_SUMMARY',
   'COLLECTION_REPORT',
@@ -40,15 +40,15 @@ const CONTENT_TYPE_FOR_FORMAT: Record<ExportJobData['format'], string> = {
 
 export type RequestExportResult = { jobId: string };
 
-// §16: "the endpoint returns 202 with a job id, the worker generates ...".
-// This function only validates and enqueues — the actual SQL/render/upload
-// work happens in runExport(), invoked by the export Worker in worker.ts.
+
+
+
 export const requestExport = async (auth: AuthContext, input: RequestExportInput): Promise<RequestExportResult> => {
   if (REPORTS_REQUIRING_DATE_RANGE.has(input.reportType) && (!input.dateFrom || !input.dateTo)) {
     throw new DomainError('DATE_RANGE_REQUIRED', `${input.reportType} requires both dateFrom and dateTo`);
   }
 
-  // Refuse an unusable month range now, not in the worker after the 202.
+  
   if (input.reportType === 'MONTHLY_SUMMARY' && input.dateFrom && input.dateTo) {
     monthlySummaryRange(input.dateFrom, input.dateTo);
   }
@@ -82,8 +82,8 @@ export const getExportStatus = async (auth: AuthContext, jobId: string): Promise
     throw new NotFoundError('Export job not found');
   }
 
-  // Only the requester or a manager-tier role may poll someone else's
-  // export — the file itself may contain other branches' financial data.
+  
+  
   const isPrivileged = auth.role === Role.ACCOUNTING || auth.role === Role.GENERAL_MANAGER;
   if (job.data.requestedById !== auth.userId && !isPrivileged) {
     throw new ForbiddenError('This export was requested by a different user');
@@ -91,9 +91,9 @@ export const getExportStatus = async (auth: AuthContext, jobId: string): Promise
 
   const state = await job.getState();
   if (state === 'completed') {
-    // Signed afresh on every poll: the URL stored when the job finished
-    // expired 5 minutes later (§18 short-lived URLs), but the file is still
-    // there — a later poll must still get a working link.
+    
+    
+    
     const result = job.returnvalue as ExportJobResult;
     return { status: state, downloadUrl: await getDownloadUrl(result.storageKey, result.fileName) };
   }
@@ -127,8 +127,8 @@ const fetchReportRows = async (data: ExportJobData): Promise<ReportRow[]> => {
   }
 };
 
-// Names behind the ids in the rows (already scoped by the query that
-// produced them) and in the filters — one query each, not one per row.
+
+
 const lookupsFor = async (rows: readonly ReportRow[], filters: ExportJobData['filters']): Promise<ReportLookups> => {
   const ids = (key: string): string[] => rows.map((r) => r[key]).filter((v): v is string => typeof v === 'string');
   const branchIds = [...new Set([...ids('branchId'), ...(filters.branchId ? [filters.branchId] : [])])];
@@ -147,8 +147,8 @@ const lookupsFor = async (rows: readonly ReportRow[], filters: ExportJobData['fi
 
 const GENERATED_AT = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Istanbul' });
 
-// What the file shows under its title: the period and filters it covers,
-// and when it was produced — a printed report must say what it is.
+
+
 const metaFor = (data: ExportJobData, lookups: ReportLookups, now: Date): ReportDocument['meta'] => {
   const f = data.filters;
   const scope = [
@@ -165,17 +165,17 @@ const metaFor = (data: ExportJobData, lookups: ReportLookups, now: Date): Report
   ];
 };
 
-// "Yaşlandırma Raporu 2026-09-30.pdf" — the name the browser saves it as.
+
 const fileNameFor = (data: ExportJobData, now: Date): string => {
-  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(now); // YYYY-MM-DD
-  return `${REPORT_TYPE_LABELS[data.reportType].replace(/\//g, '-')} ${day}.${EXTENSION_FOR_FORMAT[data.format]}`;
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(now); 
+  return `${REPORT_TYPE_LABELS[data.reportType].replace(/\
 };
 
-// Query → names → rendered file, with no storage involved: what runExport
-// uploads, and what a preview or a test can render on its own. Fetches via
-// the same raw-SQL repository the live report endpoints use (one source of
-// truth for "what the numbers are"), renders through the same report
-// columns the web table uses (Turkish headers, names, lira).
+
+
+
+
+
 export const renderExport = async (data: ExportJobData, now: Date = new Date()): Promise<{ buffer: Buffer; fileName: string; contentType: string }> => {
   const rows = await fetchReportRows(data);
   const lookups = await lookupsFor(rows, data.filters);
@@ -190,18 +190,18 @@ export const renderExport = async (data: ExportJobData, now: Date = new Date()):
   return { buffer, fileName: fileNameFor(data, now), contentType: CONTENT_TYPE_FOR_FORMAT[data.format] };
 };
 
-// The actual work — called from the export Worker (worker.ts), never from
-// an HTTP handler: renders, uploads, and signs a download URL that names
-// the file.
+
+
+
 export const runExport = async (data: ExportJobData, jobId: string, now: Date = new Date()): Promise<ExportJobResult> => {
   const { buffer, fileName, contentType } = await renderExport(data, now);
 
-  // exports/{userId}/{...} — distinct from documents' {customerId}/{documentId}
-  // convention (§18): this isn't customer-owned content, it's a report the
-  // requesting staff member generated for themselves.
-  // Keyed by the job id: unique per export (two exports finishing in the
-  // same millisecond can't collide), and a retried job overwrites its own
-  // earlier partial upload rather than leaving a second file.
+  
+  
+  
+  
+  
+  
   const storageKey = `exports/${data.requestedById}/${jobId}.${EXTENSION_FOR_FORMAT[data.format]}`;
 
   await uploadBuffer(storageKey, buffer, contentType);
@@ -210,10 +210,10 @@ export const runExport = async (data: ExportJobData, jobId: string, now: Date = 
   return { downloadUrl, storageKey, fileName };
 };
 
-// The report-export worker's job body (worker.ts). §16/§21: when the file
-// is ready, the requester is told over Socket.IO — the user:{id} room, via
-// the Redis emitter, so it reaches whichever API instance holds their
-// socket — with the job id (to match their request) and a short-lived URL.
+
+
+
+
 export type ExportReadyEvent = {
   jobId: string;
   reportType: ExportJobData['reportType'];

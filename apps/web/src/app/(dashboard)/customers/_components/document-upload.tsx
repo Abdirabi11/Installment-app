@@ -14,17 +14,17 @@ type DocumentUploadProps = {
   typeLabels: Record<DocumentTypeInput, string>;
 };
 
-// §18 — the file goes through the API, which enforces the size cap, the
-// type/magic-byte check and the hash. The checks here only spare the user
-// a pointless upload; the API's verdict is the one that counts.
+
+
+
 export function DocumentUpload({ customerId, fileId, typeLabels }: DocumentUploadProps) {
   const queryClient = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
   const [type, setType] = useState<DocumentTypeInput>('ID_CARD');
   const [file, setFile] = useState<File | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
-  // One key per chosen file: a double-click or network retry uploads it
-  // once (INV-13); a new file, or a successful upload, gets a new key.
+  
+  
   const { key: idempotencyKey, renew: renewIdempotencyKey } = useIdempotencyKey();
 
   const mutation = useMutation({
@@ -34,7 +34,7 @@ export function DocumentUpload({ customerId, fileId, typeLabels }: DocumentUploa
       renewIdempotencyKey();
       setFile(null);
       if (inputRef.current) inputRef.current.value = '';
-      // Every documents list (any customer/file/page) refetches.
+      
       void queryClient.invalidateQueries({ queryKey: ['documents'] });
     },
   });

@@ -9,14 +9,14 @@ import { Worker, type Job } from 'bullmq';
 import { Redis } from 'ioredis';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-// Sprint 8 — outbound webhooks (§19), end to end: the SYSTEM_ADMIN
-// subscription API through the real app, and delivery through the real
-// webhook queue, a real BullMQ worker running the production processor
-// (with the production failure/dead-letter wiring), and a mock subscriber.
-// Live Postgres and Redis from packages/api/.env.
+
+
+
+
+
 const envText = readFileSync(fileURLToPath(new URL('../.env', import.meta.url)), 'utf-8');
 const envVar = (name: string): string => {
-  // TEST_<NAME> (e.g. TEST_DATABASE_URL) overrides .env, to run against separate test infrastructure.
+  
   const override = process.env[`TEST_${name}`];
   if (override) return override;
   const m = new RegExp(`^${name}="?(.*?)"?$`, 'm').exec(envText);
@@ -25,8 +25,8 @@ const envVar = (name: string): string => {
 };
 process.env['DATABASE_URL'] = envVar('DATABASE_URL');
 process.env['REDIS_URL'] = envVar('REDIS_URL');
-// The mock subscriber is on 127.0.0.1 over plain http. Production refuses
-// both (see the SSRF block below, which runs the strict policy explicitly).
+
+
 process.env['WEBHOOK_ALLOW_LOCAL_TARGETS'] = 'true';
 
 const TAG = `WH-${Date.now()}`;
@@ -54,14 +54,14 @@ let workerConnection: Redis;
 let closeAll: () => Promise<void>;
 
 type Actor = { id: string; token: string };
-let admin: Actor; // fresh step-up
+let admin: Actor; 
 let adminNoStepUp: Actor;
 let accounting: Actor;
 const userIds: string[] = [];
 const subscriptionIds: string[] = [];
-const extraJobIds: string[] = []; // dispatch jobs not keyed by a subscription
+const extraJobIds: string[] = []; 
 
-// ── The mock subscriber ─────────────────────────────────────────────────────
+
 type Received = { path: string; headers: IncomingHttpHeaders; body: string };
 let receiver: Server;
 let receiverUrl: string;
@@ -87,7 +87,7 @@ const startReceiver = async (): Promise<void> => {
       } else if (path.startsWith('/redirect')) {
         res.writeHead(302, { location: `${receiverUrl}/ok-after-redirect` }).end();
       } else if (path.startsWith('/hang')) {
-        // never answers
+        
       } else {
         res.writeHead(404).end();
       }
@@ -97,7 +97,7 @@ const startReceiver = async (): Promise<void> => {
   await new Promise<void>((resolve) => receiver.once('listening', resolve));
   receiverUrl = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}`;
 
-  // A port that was just free: nothing listens there.
+  
   const probe = createServer().listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => probe.once('listening', resolve));
   closedPortUrl = `http://127.0.0.1:${(probe.address() as AddressInfo).port}/gone`;
@@ -106,7 +106,7 @@ const startReceiver = async (): Promise<void> => {
 
 const hitsOn = (path: string): Received[] => received.filter((r) => r.path === path);
 
-// ── Helpers ─────────────────────────────────────────────────────────────────
+
 type Json = Record<string, unknown> & { error?: { code: string } };
 type Res = { status: number; body: Json };
 const call = async (actor: Actor, method: 'GET' | 'POST', path: string, body?: unknown): Promise<Res> => {
@@ -159,8 +159,8 @@ const waitForState = (jobId: string, state: string) =>
     return job && (await job.getState()) === state ? job : null;
   });
 
-// Skip BullMQ's 5-minute backoff: the retry is already scheduled as a
-// delayed job; promote it to run now.
+
+
 const promote = async (jobId: string): Promise<void> => {
   const job = await waitForState(jobId, 'delayed');
   await job.promote();
@@ -204,8 +204,8 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => app.once('listening', resolve));
   baseUrl = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
 
-  // Exactly what worker.ts runs: the production processor, and the
-  // production failure handling (retry counting, dead-lettering).
+  
+  
   workerConnection = new Redis(envVar('REDIS_URL'), { maxRetriesPerRequest: null });
   worker = new Worker('webhook', svc.createWebhookProcessor({ allowLocalTargets: true, timeoutMs: TIMEOUT_MS, now: () => new Date() }), {
     connection: workerConnection,
@@ -250,13 +250,13 @@ beforeEach(() => {
   received.length = 0;
 });
 
-// Every event fans out to every active subscriber of its type, so a test's
-// failing or hanging subscriber would otherwise receive the next test's
-// events too. Switch them all off between tests (pending retries are then
-// skipped — the behaviour tested below).
-// Matched by target as well as by recorded id: a subscription created by a
-// request the test expected to be refused (e.g. under a mutated RBAC rule)
-// was never recorded, and must not outlive the run.
+
+
+
+
+
+
+
 const ownSubscriptions = () => ({
   OR: [{ id: { in: subscriptionIds } }, { url: { startsWith: `${receiverUrl}/` } }, { url: closedPortUrl }],
 });
@@ -266,9 +266,9 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  // If setup failed part-way, there is nothing of ours to clean beyond this.
+  
   if (!worker) return;
-  await worker.close(); // first: an active job cannot be removed
+  await worker.close(); 
   for (const { id } of await prisma.webhookSubscription.findMany({ where: ownSubscriptions(), select: { id: true } })) {
     if (!subscriptionIds.includes(id)) subscriptionIds.push(id);
   }
@@ -291,7 +291,7 @@ afterAll(async () => {
   await prisma.$disconnect();
 }, 60_000);
 
-// ══════════ Subscription API ══════════
+
 describe('SYSTEM_ADMIN subscription API', () => {
   it('create: 201 with the signing secret exactly once; stored encrypted; audited without secret or query string', async () => {
     const res = await call(admin, 'POST', '/admin/webhooks', { url: `${receiverUrl}/ok-create?token=abc123`, events: ['CollectionPosted'] });
@@ -330,7 +330,7 @@ describe('SYSTEM_ADMIN subscription API', () => {
     expect(noStepUp.body.error?.code).toBe('STEP_UP_REQUIRED');
     expect((await call(accounting, 'POST', '/admin/webhooks', body)).status).toBe(403);
     expect((await call(accounting, 'GET', '/admin/webhooks')).status).toBe(403);
-    // Listing does not need step-up.
+    
     expect((await call(adminNoStepUp, 'GET', '/admin/webhooks')).status).toBe(200);
   });
 
@@ -338,7 +338,7 @@ describe('SYSTEM_ADMIN subscription API', () => {
     ['no events', { url: 'https://hooks.example.com/x', events: [] }],
     ['unknown event', { url: 'https://hooks.example.com/x', events: ['PlanActivated'] }],
     ['repeated event', { url: 'https://hooks.example.com/x', events: ['CollectionPosted', 'CollectionPosted'] }],
-    ['not http(s)', { url: 'ftp://hooks.example.com/x', events: ['CollectionPosted'] }],
+    ['not http(s)', { url: 'ftp:
     ['credentials in URL', { url: 'https://user:pw@hooks.example.com/x', events: ['CollectionPosted'] }],
     ['not a URL', { url: 'hooks', events: ['CollectionPosted'] }],
   ])('rejects %s (400)', async (_label, body) => {
@@ -350,7 +350,7 @@ describe('SYSTEM_ADMIN subscription API', () => {
     const strict = { allowLocalTargets: false };
     const actor = { userId: admin.id, role: Role.SYSTEM_ADMIN, branchId: null, sessionId: randomUUID() } as unknown as Parameters<Svc['createWebhookSubscription']>[0];
     for (const url of [
-      'http://hooks.example.com/x', // plain http
+      'http://hooks.example.com/x', 
       'https://127.0.0.1/x',
       'https://169.254.169.254/latest/meta-data/',
       'https://10.0.0.5/x',
@@ -385,7 +385,7 @@ describe('SYSTEM_ADMIN subscription API', () => {
   });
 });
 
-// ══════════ Delivery ══════════
+
 describe('delivery through the webhook queue', () => {
   it('signs with HMAC-SHA256(secret, timestamp + body), delivers the payload, only to active subscribers of that event, once', async () => {
     const posted = await subscribe(`${receiverUrl}/ok-posted`, ['CollectionPosted']);
@@ -396,27 +396,27 @@ describe('delivery through the webhook queue', () => {
     const envelope = newEvent();
     const before = Date.now();
     await svc.enqueueWebhookEvent(envelope);
-    await svc.enqueueWebhookEvent(envelope); // replayed event: same jobId, dropped
+    await svc.enqueueWebhookEvent(envelope); 
 
     const [hit] = await waitFor('the delivery', async () => (hitsOn('/ok-posted').length ? hitsOn('/ok-posted') : null));
     const ts = hit?.headers['x-timestamp'] as string;
     const body = hit?.body as string;
 
-    // Computed here independently of the code under test.
+    
     const expected = `sha256=${createHmac('sha256', posted.secret).update(ts + body).digest('hex')}`;
     expect(hit?.headers['x-signature']).toBe(expected);
     expect(Number(ts) * 1000).toBeGreaterThanOrEqual(Math.floor(before / 1000) * 1000);
     expect(Number(ts) * 1000).toBeLessThanOrEqual(Date.now());
 
-    // The payload is the envelope, byte for byte what was signed.
+    
     expect(JSON.parse(body)).toEqual(envelope);
     expect(hit?.headers['content-type']).toBe('application/json');
     expect(hit?.headers['x-webhook-id']).toBe(envelope.id);
     expect(hit?.headers['x-webhook-event']).toBe('CollectionPosted');
     expect(hit?.headers['x-request-id']).toBe(envelope.requestId);
 
-    // The documented receiver-side check accepts it; tampering, a stale
-    // timestamp (replay), or the wrong secret do not.
+    
+    
     const verify = (over: Partial<Parameters<typeof signature.verifyWebhookSignature>[0]>) =>
       signature.verifyWebhookSignature({
         secret: posted.secret,
@@ -457,7 +457,7 @@ describe('delivery through the webhook queue', () => {
     const [first] = await waitForAttempts(sub.id, 1);
     expect(first).toMatchObject({ attempt: 1, statusCode: 503, error: 'HTTP 503: down for maintenance', deliveredAt: null });
 
-    // Scheduled for retry, not retried immediately.
+    
     const delayed = await waitForState(jobId, 'delayed');
     expect(delayed.opts).toMatchObject({ attempts: 3, backoff: { type: 'exponential', delay: 5 * 60 * 1000 } });
     expect(delayed.attemptsMade).toBe(1);
@@ -496,7 +496,7 @@ describe('delivery through the webhook queue', () => {
     expect(rows[1]?.deliveredAt).toBeInstanceOf(Date);
     await waitForState(jobId, 'completed');
 
-    // Each attempt is signed afresh with its own timestamp.
+    
     const hits = received.filter((r) => r.path.startsWith('/flaky'));
     for (const h of hits) {
       expect(h.headers['x-signature']).toBe(`sha256=${createHmac('sha256', sub.secret).update(`${String(h.headers['x-timestamp'])}${h.body}`).digest('hex')}`);
@@ -562,7 +562,7 @@ describe('delivery through the webhook queue', () => {
   }, 30_000);
 });
 
-// ══════════ SSRF — the production policy ══════════
+
 describe('SSRF guard (production policy: allowLocalTargets=false)', () => {
   const strict = { allowLocalTargets: false, timeoutMs: TIMEOUT_MS };
 
@@ -586,8 +586,8 @@ describe('SSRF guard (production policy: allowLocalTargets=false)', () => {
   });
 
   it('a host NAME that resolves to a private address is refused at DNS time (the socket lookup, not a pre-check)', async () => {
-    // "localhost." (trailing dot) passes the static name check but resolves
-    // to 127.0.0.1 — only the guarded lookup can stop it.
+    
+    
     const port = (receiver.address() as AddressInfo).port;
     const url = `https://localhost.:${port}/ok-ssrf`;
     expect(() => target.assertTargetAllowed(url, strict)).not.toThrow();

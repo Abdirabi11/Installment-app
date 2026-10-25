@@ -4,12 +4,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { setupHarness, type Actor, type Harness } from './support/moneyHarness.js';
 
-// GET /lookups/branches and /lookups/staff — the names behind the dashboard
-// and report filters, scoped like the filters themselves are honoured.
+
+
 let h: Harness;
 let foreignBranch: { id: string };
 let foreignAgent: Actor;
-let formerAgent: Actor; // deactivated, same branch
+let formerAgent: Actor; 
 let admin: Actor;
 
 beforeAll(async () => {

@@ -19,7 +19,7 @@ import { CHANNEL_LABELS, OUTCOME_GROUPS, OUTCOME_LABELS, OUTCOME_TONE } from '@/
 import { useIdempotencyKey } from '@/lib/idempotency';
 import { createInteraction, draftInteraction } from '@/lib/interaction-api';
 
-// "YYYY-MM-DDTHH:mm" in the user's own clock, for datetime-local.
+
 const localNowInput = (): string => {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, '0');
@@ -41,21 +41,21 @@ type Parsed = z.output<typeof schema>;
 
 type InteractionDialogProps = {
   customer: PickedCustomer;
-  onClose: () => void; // cancelled — nothing saved
-  // Saved (any outcome but "promise given"). `ai` is set when the form was
-  // filled by the assistant: its suggested follow-up task, for the parent
-  // to offer next.
+  onClose: () => void; 
+  
+  
+  
   onSaved: (ctx: { fileId: string; ai: AiFollowUp | null }) => void;
-  // Called instead of onSaved when the outcome was "promise given": the
-  // parent opens the promise form at once, carrying channel, file and any
-  // AI-proposed amount/date over.
+  
+  
+  
   onPromiseGiven: (ctx: { channel: ChannelInput; fileId: string; ai: AiFollowUp | null }) => void;
 };
 
-const MIN_NOTE_FOR_AI = 3; // draftInteractionSchema's rawNote.min
+const MIN_NOTE_FOR_AI = 3; 
 
-// §21/§22: log a contact — how, when, what came of it. Append-only: a wrong
-// entry is corrected by logging another, never edited.
+
+
 export function InteractionDialog({ customer, onClose, onSaved, onPromiseGiven }: InteractionDialogProps) {
   const queryClient = useQueryClient();
   const { key, renew } = useIdempotencyKey();
@@ -75,12 +75,12 @@ export function InteractionDialog({ customer, onClose, onSaved, onPromiseGiven }
     defaultValues: { channel: 'PHONE', outcome: '', fileId: '', occurredAt: localNowInput(), note: '' },
   });
 
-  // ── Görüşme Asistanı ──
-  // The agent writes the note in their own words; "AI ile Doldur" proposes
-  // channel and outcome here, and the promise/task details for the forms
-  // that follow. The note itself is never rewritten.
+  
+  
+  
+  
   const aiEnabled = useAiAssistEnabled();
-  const [aiOff, setAiOff] = useState(false); // server said AI_ASSIST_DISABLED
+  const [aiOff, setAiOff] = useState(false); 
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiValues, setAiValues] = useState<{ channel: ChannelInput | null; outcome: InteractionOutcomeInput } | null>(null);
   const [aiWarnings, setAiWarnings] = useState<InteractionDraftWarning[]>([]);
@@ -94,7 +94,7 @@ export function InteractionDialog({ customer, onClose, onSaved, onPromiseGiven }
     mutationFn: () => draftInteraction({ customerId: customer.id, rawNote: note.trim(), ...(fileId ? { fileId } : {}) }),
     onMutate: () => setAiError(null),
     onSuccess: (d) => {
-      // Snap the chips to the proposal; the agent can still change either.
+      
       setValue('outcome', d.outcome, { shouldValidate: true, shouldDirty: true });
       if (d.channel) setValue('channel', d.channel, { shouldDirty: true });
       setAiValues({ channel: d.channel, outcome: d.outcome });

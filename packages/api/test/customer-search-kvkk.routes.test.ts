@@ -3,14 +3,14 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { setupHarness, type Harness } from './support/moneyHarness.js';
 import { uniqueTestPhone } from './support/identity.js';
 
-// KVKK: identity numbers (T.C. Kimlik, passport, tax) never travel in a URL
-// and never reach the logs. Lookups by them are POST /customers/search with
-// the number in the body; GET /customers refuses them outright.
+
+
+
 let h: Harness;
 let logged: string[];
 let restore: () => void;
 
-// Unique per run, 11 digits.
+
 const TCKN = `9${String(Date.now()).slice(-10)}`;
 
 beforeAll(async () => {
@@ -26,7 +26,7 @@ beforeAll(async () => {
   });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
 
-  // Capture everything the app logs from here on.
+  
   const { logger } = await import('../src/observability/logger.js');
   logged = [];
   const spies = (['info', 'warn', 'error', 'debug'] as const).map((level) =>
@@ -80,7 +80,7 @@ describe('customer lookup by identity number', () => {
     const rows = await h.prisma.idempotencyRecord.findMany({ where: { userId: h.agent.id } });
     expect(rows.length).toBeGreaterThan(0);
     for (const r of rows) expect(JSON.stringify(r.responseBody ?? null)).not.toContain(TCKN);
-    // …and a replay still returns it to its owner.
+    
     const key = `${h.tag}-replay`;
     const body = { customerNo: `${h.tag}-TCKN2`, type: 'INDIVIDUAL', fullName: `${h.tag} İkinci`, phone: uniqueTestPhone(), address: 'Test Mah. No:2, İstanbul', branchId: h.branch.id, nationalId: `8${TCKN.slice(1)}` };
     const first = await h.call(h.agent, 'POST', '/customers', body, key);
@@ -96,7 +96,7 @@ describe('customer lookup by identity number', () => {
   it('never writes the number to the logs — not from the search, not from the refused GET', async () => {
     await h.call(h.agent, 'GET', `/customers?nationalId=${TCKN}&q=x`);
     await h.call(h.agent, 'POST', '/customers/search', { nationalId: TCKN }, null);
-    await new Promise((r) => setTimeout(r, 50)); // 'finish' listeners
+    await new Promise((r) => setTimeout(r, 50)); 
     const requestLines = logged.filter((l) => l.includes('request completed'));
     expect(requestLines.length).toBeGreaterThan(0);
     expect(logged.filter((l) => l.includes(TCKN))).toEqual([]);

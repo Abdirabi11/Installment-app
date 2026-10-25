@@ -8,28 +8,28 @@ import type {
 
 import { addDays, compareLocalDate, daysInMonth, type LocalDate } from '../schedule/localDate.js';
 
-// ══════════ Görüşme Asistanı — pure half ══════════
-// The API asks a language model to turn an agent's free-text call note into
-// a proposed interaction / promise / task. Everything the model returns is
-// untrusted input: this module is where it becomes typed values — money as
-// bigint kuruş, dates as LocalDate — or is dropped with a warning. The model
-// never does arithmetic and never sees the customer's identity; it only
-// transcribes what the agent wrote.
 
-// ── Redaction before egress (KVKK) ─────────────────────────────────────────
-// The note leaves our infrastructure, so identifiers it happens to contain
-// are replaced first. The model needs none of them to classify a call.
-// Names are not detectable by pattern; the customer's own name and file
-// number are never sent (the caller builds the context without them).
+
+
+
+
+
+
+
+
+
+
+
+
 const REDACTIONS: ReadonlyArray<readonly [RegExp, string]> = [
   [/[^\s@]+@[^\s@]+\.[^\s@]+/g, '[E-POSTA]'],
-  // TR IBAN: "TR" + 24 digits, optionally grouped with spaces.
+  
   [/\bTR(?:\s?\d){24}(?!\d)/gi, '[IBAN]'],
-  // Card numbers: 16 digits, optionally grouped with spaces or dashes.
+  
   [/(?<!\d)(?:\d[ -]?){15}\d(?!\d)/g, '[KART]'],
-  // Turkish mobile: +90 / 0 prefix optional, 5xx, then 7 digits.
+  
   [/(?<!\d)(?:\+?90[\s-]?)?\(?0?5\d{2}\)?[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}(?!\d)/g, '[TELEFON]'],
-  // TCKN: 11 digits, first digit non-zero.
+  
   [/(?<!\d)[1-9]\d{10}(?!\d)/g, '[TCKN]'],
 ];
 
@@ -43,15 +43,15 @@ export const redactForLlm = (text: string): RedactionResult => {
   return { text: out, redacted: out !== text };
 };
 
-// ── Parsing model output ───────────────────────────────────────────────────
 
-// The model is told to write amounts exactly as the debtor stated them,
-// normalized to "15000" or "15000.50" (dot decimal, no thousands separator).
-// Anything else is rejected rather than guessed at: "15.000" is ambiguous
-// between fifteen thousand (Turkish grouping) and fifteen.
+
+
+
+
+
 const LIRA_AMOUNT = /^(\d{1,13})(?:\.(\d{1,2}))?$/;
 
-// Major-unit decimal string -> bigint kuruş, without ever touching a float.
+
 export const parseLiraAmount = (value: string): bigint | null => {
   const match = LIRA_AMOUNT.exec(value.trim());
   if (!match) return null;
@@ -60,8 +60,8 @@ export const parseLiraAmount = (value: string): bigint | null => {
   return BigInt(whole) * 100n + BigInt((fraction ?? '').padEnd(2, '0'));
 };
 
-// The inverse, for figures the model is shown as context: 8400000n ->
-// "84000.00". Same notation the model is asked to write back.
+
+
 export const formatLiraAmount = (kurus: bigint): string => {
   const sign = kurus < 0n ? '-' : '';
   const abs = kurus < 0n ? -kurus : kurus;
@@ -82,11 +82,11 @@ export const parseIsoLocalDate = (value: string): LocalDate | null => {
   return { year, month, day };
 };
 
-// ── Normalization ──────────────────────────────────────────────────────────
 
-// Shape the API has already validated against the structured-output schema
-// (enums are enums, strings are strings). Values inside the strings are
-// still unchecked.
+
+
+
+
 export type RawInteractionDraft = {
   readonly outcome: InteractionOutcomeInput;
   readonly channel: ChannelInput | null;
@@ -100,13 +100,13 @@ export type RawInteractionDraft = {
 };
 
 export type InteractionDraftContext = {
-  // İstanbul calendar day the agent is working in.
+  
   readonly today: LocalDate;
-  // A promise further out than this is not a promise worth recording.
+  
   readonly maxPromiseDays: number;
-  // Open balance of the file in kuruş, when a file was given.
+  
   readonly outstanding: bigint | null;
-  // Whether redactForLlm changed the note, so the agent is told.
+  
   readonly noteRedacted: boolean;
 };
 
@@ -123,11 +123,11 @@ export type InteractionDraft = {
   readonly warnings: readonly InteractionDraftWarning[];
 };
 
-// Interaction.note's limit (createInteractionSchema).
+
 export const DRAFT_SUMMARY_MAX_LENGTH = 2000;
 
-// Every field that fails a check is set to null — the agent fills it in —
-// and a warning says why. Nothing is corrected or invented.
+
+
 export const normalizeInteractionDraft = (raw: RawInteractionDraft, ctx: InteractionDraftContext): InteractionDraft => {
   const warnings: InteractionDraftWarning[] = [];
   if (ctx.noteRedacted) warnings.push('NOTE_REDACTED');
@@ -159,8 +159,8 @@ export const normalizeInteractionDraft = (raw: RawInteractionDraft, ctx: Interac
         warnings.push('PROMISE_AMOUNT_INVALID');
       } else {
         amount = parsed;
-        // Kept, not dropped: the debtor may be paying more than one file,
-        // but the agent should look before saving.
+        
+        
         if (ctx.outstanding !== null && parsed > ctx.outstanding) warnings.push('PROMISE_EXCEEDS_BALANCE');
       }
     }

@@ -15,13 +15,13 @@ import { assertSessionAlive } from '../services/session.service.js';
 import { fileScopeFilter } from '../services/file.service.js';
 import { createJoinRateLimiter } from './joinRateLimit.js';
 
-// §21 — "Socket.IO with the Redis adapter so instances can scale
-// horizontally. JWT-authenticated on connect; the same AuthContext and
-// scope rules apply." Nothing security-relevant is trusted from the client:
-// sockets are output-only for business data (see realtime/emitter.ts for
-// the emit side); the only client-initiated actions here are room-join
-// requests, and each is scope-checked the same way the equivalent HTTP
-// route would be.
+
+
+
+
+
+
+
 declare module 'socket.io' {
   interface Socket {
     auth?: AuthContext;
@@ -35,8 +35,8 @@ const authenticateSocket = async (socket: Socket): Promise<{ auth: AuthContext; 
     throw new TokenInvalidError('Missing token');
   }
   const payload = await verifyAccessToken(token);
-  // Same rules as authMiddleware: a live session, and for a mandatory-MFA
-  // role, one that passed 2FA.
+  
+  
   const { familyId, mustChangePassword } = await assertSessionAlive(payload.sessionId, payload.sub, new Date());
   assertMfaSatisfied(payload);
   if (mustChangePassword) {
@@ -48,10 +48,10 @@ const authenticateSocket = async (socket: Socket): Promise<{ auth: AuthContext; 
   };
 };
 
-// Same eligibility as fileScopeFilter's role switch, restated for a branch
-// room (no single-file lookup involved) — an agent/branch manager may only
-// listen to their own branch's dashboard invalidations, accounting/GM to
-// any branch, SYSTEM_ADMIN to none (no financial/customer data access).
+
+
+
+
 const canJoinBranch = (auth: AuthContext, branchId: string): boolean => {
   switch (auth.role) {
     case Role.COLLECTION_AGENT:
@@ -77,10 +77,10 @@ const canJoinFile = async (auth: AuthContext, fileId: string): Promise<boolean> 
 
 export type SocketServerHandle = {
   io: Server;
-  // §22 graceful shutdown — io.close() alone tears down the Socket.IO
-  // server and its client connections, but not the two ioredis clients this
-  // module opened itself for the adapter; leaving those open is exactly the
-  // kind of half-closed connection a graceful shutdown exists to avoid.
+  
+  
+  
+  
   close: () => Promise<void>;
 };
 
@@ -110,21 +110,21 @@ export const initSocketServer = (httpServer: HttpServer): SocketServerHandle => 
       return;
     }
 
-    // Every connection automatically gets its own notification room —
-    // there's nothing to authorize, it's always their own user id.
+    
+    
     void socket.join(`user:${auth.userId}`);
-    // Lets a terminated session's sockets be disconnected without touching
-    // the same user's other devices (realtime/emitter.ts
-    // disconnectSessionFamily). Family, not session id: rotation moves the
-    // live row within the family while this socket stays connected.
+    
+    
+    
+    
     if (socket.sessionFamilyId) {
       void socket.join(`session-family:${socket.sessionFamilyId}`);
     }
 
     const joinLimiter = createJoinRateLimiter();
-    // Drops a join over the per-socket budget (realtime/joinRateLimit.ts)
-    // before any scope check or query runs; the client sees ack(false), the
-    // same as an unauthorized join.
+    
+    
+    
     const joinAllowed = (event: string): boolean => {
       if (joinLimiter.tryAcquire(Date.now())) {
         return true;
@@ -145,12 +145,12 @@ export const initSocketServer = (httpServer: HttpServer): SocketServerHandle => 
       ack?.(ok);
     });
 
-    // Counterpart to join:branch — lets a client (ACCOUNTING/GENERAL_MANAGER
-    // switching which branch's dashboard they're filtered to, §21) drop a
-    // room it no longer wants invalidations from. No authorization check
-    // needed: leaving a room you were never in is a no-op, and leaving one
-    // you were legitimately in has no confidentiality implication either
-    // way — only *joining* needs canJoinBranch.
+    
+    
+    
+    
+    
+    
     socket.on('leave:branch', (branchId: unknown) => {
       if (typeof branchId === 'string') {
         void socket.leave(`branch:${branchId}`);
@@ -162,8 +162,8 @@ export const initSocketServer = (httpServer: HttpServer): SocketServerHandle => 
         ack?.(false);
         return;
       }
-      // Not a uuid can't be a file — refuse without a query (and without the
-      // Postgres cast error a malformed id would otherwise log as a failure).
+      
+      
       if (typeof fileId !== 'string' || !UUID_PATTERN.test(fileId)) {
         ack?.(false);
         return;
@@ -181,9 +181,9 @@ export const initSocketServer = (httpServer: HttpServer): SocketServerHandle => 
         });
     });
 
-    // Counterpart to join:file, same reasoning as leave:branch above — a
-    // client navigating away from a file's detail screen drops the room
-    // rather than accumulating one per file ever visited in the session.
+    
+    
+    
     socket.on('leave:file', (fileId: unknown) => {
       if (typeof fileId === 'string') {
         void socket.leave(`file:${fileId}`);

@@ -9,11 +9,11 @@ import { istanbulDbDate } from './localDate.util.js';
 const CACHE_TTL_SECONDS = 60;
 const CACHE_KEY_PREFIX = 'dashboard:v1';
 
-// §13.1 — the same scope rule as every other service: an agent sees only
-// their own branch+assignment, a branch manager their whole branch,
-// accounting/GM everything. resolveBranchStaffScope forces branchId/staffId;
-// riskLevel/fileStatus are unrestricted filters layered on top (they narrow
-// within scope, never widen it).
+
+
+
+
+
 const resolveScope = (auth: AuthContext, filters: DashboardFilterInput): DashboardKpiFilters => {
   const { branchId, staffId } = resolveBranchStaffScope(auth, filters);
   return {
@@ -35,23 +35,23 @@ const cacheKey = (scope: DashboardKpiFilters, dateFrom: Date, dateTo: Date, asOf
     scope.fileStatus ?? 'ALL',
     isoDate(dateFrom),
     isoDate(dateTo),
-    isoDate(asOf), // "collected today" — a new İstanbul day is a new entry
+    isoDate(asOf), 
   ].join(':');
 
 const startOfMonth = (d: Date): Date => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
 
-// §16: "Dashboard aggregates cached in Redis, 60s TTL, invalidated on
-// CollectionPosted." Cache key is the full resolved filter set (scope +
-// date range), so every distinct view a caller can actually reach gets its
-// own 60s slot rather than one shared cache entry racing across filters.
+
+
+
+
 export const getDashboard = async (
   auth: AuthContext,
   filters: DashboardFilterInput,
   now: Date,
 ): Promise<DashboardKpis> => {
   const scope = resolveScope(auth, filters);
-  // İstanbul's calendar day, not the UTC one (a day behind until 03:00 —
-  // and on the 1st, a month behind).
+  
+  
   const today = istanbulDbDate(now);
   const dateFrom = filters.dateFrom ?? startOfMonth(today);
   const dateTo = filters.dateTo ?? today;
@@ -67,14 +67,14 @@ export const getDashboard = async (
   return kpis;
 };
 
-// Invalidation hook for events/fanout.ts's CollectionPosted handler. A
-// fresh payment can move totals for: that file's own branch, an
-// unfiltered "ALL branches" view, and (if the file has an assigned staff
-// member) that staff member's own scoped view — so all three key shapes are
-// cleared. Everything else (riskLevel/fileStatus/date-range variants) is
-// left to expire naturally within the 60s TTL rather than tracked
-// key-by-key, which would need a secondary index of "which cache keys
-// exist" for marginal benefit over a 60s-old dashboard number.
+
+
+
+
+
+
+
+
 export const invalidateDashboardCache = async (branchId: string, staffId?: string): Promise<void> => {
   const patterns = [
     `${CACHE_KEY_PREFIX}:${branchId}:*`,

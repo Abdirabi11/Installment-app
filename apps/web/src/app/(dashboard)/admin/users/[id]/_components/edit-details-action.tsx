@@ -13,12 +13,12 @@ import { useIdempotencyKey } from '@/lib/idempotency';
 
 type Props = { user: AdminUser; onSuccess: (updated: AdminUser) => void };
 
-// "Bilgileri Düzenle": the administrator corrects a user's name and/or
-// sign-in email, with a stated reason that becomes the audit row's note.
-// Only changed fields are sent. Role and branch are a separate, 2FA-guarded
-// action (ChangeAccessAction). Same Idempotency-Key handling as
-// ReasonAction: one key per intended change, kept across a failed attempt
-// or a double-click, renewed after success.
+
+
+
+
+
+
 export function EditDetailsAction({ user, onSuccess }: Props) {
   const [open, setOpen] = useState(false);
   const [fullName, setFullName] = useState(user.fullName);

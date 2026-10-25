@@ -41,8 +41,8 @@ export default function AuditLogsPage() {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [page, setPage] = useState(1);
-  // Names behind the user filter and the table (a staff of this size fits
-  // one page of the admin user list).
+  
+  
   const usersQuery = useQuery({ queryKey: adminUserKeys.list({ page: 1, pageSize: 100 }), queryFn: () => listUsers({ page: 1, pageSize: 100 }) });
   const userName = (id: string): string | undefined => usersQuery.data?.items.find((u) => u.id === id)?.fullName;
   const pageSize = 25;
@@ -57,10 +57,10 @@ export default function AuditLogsPage() {
     pageSize,
   };
 
-  // CRITICAL: gated client-side before the query even runs — a non-admin
-  // never issues the request at all, not just gets a hidden link. The
-  // server's rbacMiddleware('MANAGE_USERS') is the real boundary regardless
-  // (§14.1), this is the "display a 403 Forbidden state" half of it.
+  
+  
+  
+  
   const query = useQuery({
     queryKey: ['audit-logs', params],
     queryFn: () => getAuditLogs(params),

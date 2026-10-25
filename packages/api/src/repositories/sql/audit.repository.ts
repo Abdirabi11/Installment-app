@@ -5,21 +5,21 @@ import { z } from 'zod';
 import { prisma } from '../../db.js';
 import { decimalToMinorUnits } from '../../services/money.util.js';
 
-// The financial audit trail (audit_logs rows whose action moves money or
-// debt), with each row's file, customer and actor resolved. One page of
-// audit rows is picked first (index (action, occurredAt) / (userId,
-// occurredAt)); only those rows are then joined to their records.
-//
-// audit_logs."entityId" is text. It is cast to uuid only after a format
-// check, so a non-uuid id can never make the cast throw.
+
+
+
+
+
+
+
 
 const UUID_RE = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
 
 export type FinancialAuditFilter = {
   action: (typeof FINANCIAL_AUDIT_ACTIONS)[number] | undefined;
   userId: string | undefined;
-  from: Date | undefined; // inclusive
-  to: Date | undefined; // exclusive
+  from: Date | undefined; 
+  to: Date | undefined; 
 };
 
 const filterSql = (f: FinancialAuditFilter): Prisma.Sql => {
@@ -107,7 +107,7 @@ export const findFinancialAuditRows = async (
   };
 };
 
-// Everyone who appears in the trail, for the user filter.
+
 export const findFinancialAuditActors = async (): Promise<Array<{ id: string; name: string }>> => {
   const rows = await prisma.$queryRaw<unknown[]>`
     SELECT u.id::text AS id, u."fullName" AS name

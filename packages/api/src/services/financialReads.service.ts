@@ -8,41 +8,41 @@ import { fileScopeFilter } from './file.service.js';
 import { decimalToMinorUnits } from './money.util.js';
 import { scopedFileIdsForCustomer } from './scopeGuard.js';
 
-// ══════════ Read-only views over the financial engine ══════════
-// Nothing here writes, locks or decides: collection.service.ts and
-// financial.service.ts stay the only code that moves money, and they
-// re-check everything shown here under their row locks. These reads exist
-// so a screen can show the real numbers *before* the user acts — the
-// available advance balance before a refund or an application, a
-// collection's allocations before correcting it.
-//
-// Scope is the read-path convention (§13.1): an out-of-scope id is simply
-// not found (404), never a different answer.
 
-// ── Customer advances ────────────────────────────────────────────────────────
+
+
+
+
+
+
+
+
+
+
+
 
 export type AdvanceStatus = 'AVAILABLE' | 'USED' | 'VOIDED';
 
 export type CustomerAdvanceDto = {
   id: string;
   currency: string;
-  amount: string; // minor units
+  amount: string; 
   usedAmount: string;
-  available: string; // amount − usedAmount; 0 when voided
+  available: string; 
   status: AdvanceStatus;
   createdAt: Date;
   voidedAt: Date | null;
-  // The overpayment it was banked from — only when that collection's file is
-  // in the caller's scope (a customer's files can belong to other agents).
+  
+  
   source: { collectionId: string; receiptNo: string; fileId: string; fileNo: string } | null;
 };
 
 export type CustomerAdvancesDto = {
   customerId: string;
-  // What issueRefund / applyAdvance can actually draw on, per currency:
-  // the sum over non-voided advances. Currencies with nothing left are omitted.
+  
+  
   balances: Array<{ currency: string; available: string }>;
-  items: CustomerAdvanceDto[]; // newest first, including used and voided (history)
+  items: CustomerAdvanceDto[]; 
 };
 
 export const getCustomerAdvances = async (auth: AuthContext, customerId: string): Promise<CustomerAdvancesDto> => {
@@ -91,14 +91,14 @@ export const getCustomerAdvances = async (auth: AuthContext, customerId: string)
   };
 };
 
-// ── One collection, for the correction screen ───────────────────────────────
 
-// The refusals cancelCollectionCore (collection.service.ts) would raise,
-// reported ahead of time so the screen can say "this cannot be corrected"
-// instead of letting the user fill in a replacement first. Same codes; the
-// engine re-checks all of them under its locks and stays the authority.
-// collection.detail.test in financial-reads.routes.test.ts pins each one
-// to the engine's actual refusal.
+
+
+
+
+
+
+
 export type CorrectionBlocker =
   | 'COLLECTION_ALREADY_CANCELLED'
   | 'DOWN_PAYMENT_NOT_CANCELLABLE'
@@ -112,7 +112,7 @@ export type CollectionDetailDto = {
   fileId: string;
   fileNo: string;
   customerId: string;
-  customerName: string; // Hasta Adı — via the collection's file
+  customerName: string; 
   amount: string;
   currency: string;
   paidAt: Date;
@@ -123,8 +123,8 @@ export type CollectionDetailDto = {
   replacesId: string | null;
   fundedByAdvanceId: string | null;
   allocations: Array<{ installmentId: string; amount: string }>;
-  // Money this collection banked as an advance (its overpayment), and how
-  // much of that has since been used.
+  
+  
   bankedAdvance: { amount: string; usedAmount: string; voided: boolean } | null;
   correctionBlockers: CorrectionBlocker[];
 };

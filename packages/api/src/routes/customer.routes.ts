@@ -26,15 +26,15 @@ import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
 import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
 
-// A customer response carries the decrypted T.C. Kimlik / passport / tax
-// number: the 24-hour replay cache stores it encrypted, never as a second,
-// plaintext copy of what the Customer table keeps encrypted (KVKK).
+
+
+
 const customerIdempotency = idempotent({ sensitiveResponse: true });
 
 export const customerRouter: RouterType = Router();
 
-// Re-applied here (after authMiddleware) so it keys by userId — the app-wide
-// mount in app.ts runs before auth and can only key by IP.
+
+
 customerRouter.post(
   '/customers',
   authMiddleware,
@@ -50,9 +50,9 @@ customerRouter.get(
   validate({ query: searchCustomerQuerySchema }),
   searchCustomersHandler,
 );
-// A read, but POST: T.C. Kimlik / passport / tax numbers must never be part
-// of a URL (KVKK — access logs, history, proxies). No Idempotency-Key: it
-// writes nothing (see the exemption list in idempotency.routes.test.ts).
+
+
+
 customerRouter.post(
   '/customers/search',
   authMiddleware,
@@ -77,10 +77,10 @@ customerRouter.patch(
   updateCustomerHandler,
 );
 
-// §13.1 shared customer profile. Reading who else works a customer: anyone
-// who can open the profile (the service scopes it). Granting and revoking:
-// ACCOUNTING / GENERAL_MANAGER (MANAGE_CUSTOMER_BRANCH_ACCESS), idempotent,
-// a reason in the body that lands in the audit row.
+
+
+
+
 customerRouter.get(
   '/customers/:id/branch-access',
   authMiddleware,

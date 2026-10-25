@@ -8,9 +8,9 @@ export class DomainError extends Error {
   }
 }
 
-// 409 — the request is valid but collides with a record that already
-// exists (e.g. a customer whose TCKN, VKN or phone is already registered).
-// details travel to the client, so they must never carry raw PII.
+
+
+
 export class ConflictError extends Error {
   constructor(
     public readonly code: string,
@@ -23,11 +23,11 @@ export class ConflictError extends Error {
 }
 
 export class ForbiddenError extends Error {
-  // Defaults to the generic 'FORBIDDEN' code every pre-existing call site
-  // relies on; rbac.middleware.ts is the only caller that passes a specific
-  // RbacDenialReason, so a client can distinguish "you're not TOTP step-up
-  // fresh" (STEP_UP_REQUIRED) from a flat-out denial without parsing the
-  // free-text message.
+  
+  
+  
+  
+  
   constructor(
     message: string,
     public readonly code: string = 'FORBIDDEN',
@@ -37,11 +37,11 @@ export class ForbiddenError extends Error {
   }
 }
 
-// §13.1 — the target row exists but lies outside the caller's branch /
-// assignment scope. Distinct from a plain ForbiddenError so the error
-// middleware can write the §14 "failed authorization attempt" security
-// event *after* the business transaction has rolled back (an audit row
-// written inside that transaction would roll back with it).
+
+
+
+
+
 export class ScopeDeniedError extends ForbiddenError {
   constructor(
     public readonly entityType: string,
@@ -52,8 +52,8 @@ export class ScopeDeniedError extends ForbiddenError {
   }
 }
 
-// §6.3 size caps — a request body over the allowed size. Answered 413 with
-// Connection: close so the server stops receiving the rest of the body.
+
+
 export class PayloadTooLargeError extends Error {
   constructor(public readonly maxBytes: number) {
     super(`Upload exceeds the ${maxBytes}-byte limit`);
@@ -61,7 +61,7 @@ export class PayloadTooLargeError extends Error {
   }
 }
 
-// Object storage (S3/MinIO) failed — the operation did not happen.
+
 export class StorageUnavailableError extends Error {
   constructor(message: string) {
     super(message);
@@ -69,9 +69,9 @@ export class StorageUnavailableError extends Error {
   }
 }
 
-// A dependency the request needs is switched off or not answering (e.g. the
-// AI model provider). Answered 503 with a code the client can branch on —
-// the agent falls back to filling the form by hand.
+
+
+
 export class ServiceUnavailableError extends Error {
   constructor(
     public readonly code: string,

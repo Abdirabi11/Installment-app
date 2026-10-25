@@ -6,17 +6,17 @@ import { fileURLToPath } from 'node:url';
 import type { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-// §6.1 refresh-token rotation, reuse detection and the rotation grace
-// window — through the real /auth/refresh route and, for the exact
-// boundaries, the service with an injected clock. The two failure modes
-// guarded against: a reload during an in-flight refresh signing the user
-// out (false theft alarm), and the grace window letting a real thief in.
+
+
+
+
+
 const envPath = fileURLToPath(new URL('../.env', import.meta.url));
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(readFileSync(envPath, 'utf-8'));
 if (!match?.[1]) {
   throw new Error('refresh-rotation.routes.test.ts requires a real DATABASE_URL in packages/api/.env to run against');
 }
-process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; 
 
 const TAG = `ROT-${Date.now()}`;
 const BROWSER = 'Mozilla/5.0 rotation-test-browser';
@@ -42,7 +42,7 @@ const refresh = async (cookie: string, userAgent = BROWSER): Promise<Res> => {
 const authed = async (token: string): Promise<number> =>
   (await fetch(`${baseUrl}/files`, { headers: { 'user-agent': BROWSER, authorization: `Bearer ${token}` } })).status;
 
-// A fresh signed-in session; returns its refresh cookie and family.
+
 const signIn = async (): Promise<{ cookie: string; familyId: string; token: string }> => {
   const issued = await session.createSession(userId, { ip: '127.0.0.1', userAgent: BROWSER }, null);
   return { cookie: `refresh_token=${issued.refreshToken}`, familyId: issued.session.familyId, token: issued.refreshToken };
@@ -90,14 +90,14 @@ afterAll(async () => {
 describe('refresh rotation grace window (route)', () => {
   it('a reload during an in-flight refresh re-presents the consumed token: same browser → a new session, nobody is signed out', async () => {
     const { cookie, familyId } = await signIn();
-    const first = await refresh(cookie); // the refresh whose response the reload discarded
+    const first = await refresh(cookie); 
     expect(first.status).toBe(200);
-    const again = await refresh(cookie); // the reload, still holding the old cookie
+    const again = await refresh(cookie); 
     expect(again.status).toBe(200);
     expect(again.cookie).not.toBeNull();
     expect(again.cookie).not.toBe(first.cookie);
 
-    // Whichever cookie the browser kept, it keeps working.
+    
     for (const kept of [first, again]) {
       expect(await authed(kept.accessToken as string)).toBe(200);
       expect((await refresh(kept.cookie as string)).status).toBe(200);
@@ -121,8 +121,8 @@ describe('refresh rotation grace window (route)', () => {
     expect(thief.status).toBe(401);
     expect(await liveRows(familyId)).toBe(0);
     expect(await reuseAlerts(familyId)).toBe(1);
-    // The victim's session is ended too (their next refresh is reported as
-    // well — that is the point of revoking the family).
+    
+    
     expect((await refresh(legit.cookie as string)).status).toBe(401);
     expect(await authed(legit.accessToken as string)).toBe(401);
   });
@@ -142,7 +142,7 @@ describe('refresh rotation grace window (route)', () => {
   it('logout after a reload ends the whole login, grace sibling included', async () => {
     const { cookie, familyId } = await signIn();
     const first = await refresh(cookie);
-    const sibling = await refresh(cookie); // grace sibling — two live rows
+    const sibling = await refresh(cookie); 
     expect(await liveRows(familyId)).toBe(2);
     const logout = await fetch(`${baseUrl}/auth/logout`, { method: 'POST', headers: { 'user-agent': BROWSER, cookie: sibling.cookie as string } });
     expect(logout.status).toBe(204);
@@ -220,7 +220,7 @@ describe('rotateSession grace boundaries (service, injected clock)', () => {
       expect(s.familyId).toBe(issued.session.familyId);
     }
 
-    const plain = await signIn(); // no MFA
+    const plain = await signIn(); 
     await session.rotateSession(plain.token, meta);
     const plainSibling = await session.rotateSession(plain.token, meta);
     expect(plainSibling.session.mfaAt).toBeNull();

@@ -2,8 +2,8 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:
 
 import { env } from '../config/env.js';
 
-// AES-256-GCM, key from environment (KMS in production) — §6.2.
-// Used for totpSecret and, from Sprint 2, nationalIdEnc/passportEnc/taxNoEnc.
+
+
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12;
 const AUTH_TAG_LENGTH = 16;
@@ -36,13 +36,13 @@ export const decrypt = (payload: string): string => {
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
 };
 
-// ══════════ Blind index — §6.2 ══════════
-// HMAC-SHA256 of the normalised value, keyed separately from ENCRYPTION_KEY
-// so a leak of one key doesn't compromise the other property. Deterministic
-// by design (same input always produces the same index) — that determinism
-// is what makes `WHERE national_id_idx = ?` work as an exact-match lookup
-// without ever decrypting the column. Never use this for anything that
-// needs semantic/fuzzy search, and never log the raw value that feeds it.
+
+
+
+
+
+
+
 export const normalizeForBlindIndex = (value: string): string => value.trim().replace(/\s+/g, '').toUpperCase();
 
 export const computeBlindIndex = (value: string): string =>

@@ -7,9 +7,9 @@ import type { AuthContext } from '../security/authContext.js';
 import { DomainError, NotFoundError } from '../security/errors.js';
 import { writeAuditLog } from './audit.service.js';
 
-// Şube Yönetimi (MANAGE_BRANCHES: SYSTEM_ADMIN, GENERAL_MANAGER). Every
-// write states a reason that becomes its audit row's note, written in the
-// same transaction (INV-8).
+
+
+
 
 type Meta = { ip: string | null; userAgent: string | null };
 
@@ -26,11 +26,11 @@ export type BranchDto = {
 
 const CODE_TAKEN = (code: string) => new DomainError('BRANCH_CODE_TAKEN', `Branch code ${code} is already in use`);
 
-// P2002 on Branch.code: two creates or renames racing for the same code.
+
 const isCodeConflict = (err: unknown): boolean => err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
 
-// Customer.branchId has no foreign key, so customers are counted by hand;
-// users and files through their relations.
+
+
 const countsFor = async (db: Prisma.TransactionClient | typeof prisma, branchIds: string[]) => {
   const [users, customers, files] = await Promise.all([
     db.user.groupBy({ by: ['branchId'], where: { branchId: { in: branchIds } }, _count: { _all: true } }),
@@ -78,8 +78,8 @@ export const createBranch = async (actor: AuthContext, input: CreateBranchInput,
   }
 };
 
-// Renames and/or re-codes a branch. Submitting the current values changes
-// nothing and writes no audit row.
+
+
 export const updateBranch = async (
   actor: AuthContext,
   branchId: string,
@@ -117,14 +117,14 @@ export const updateBranch = async (
   }
 };
 
-// Hard delete, only of a branch that never held anything: no users, no
-// customers, no receivable files. A branch with history is part of the
-// financial record and is never deleted.
-//
-// The branch row is locked FOR UPDATE first. A user or file insert takes a
-// FOR KEY SHARE lock on it through its foreign key, and a customer insert
-// takes the same lock explicitly (lockBranchForReference), so none can slip
-// in between the emptiness check and the delete.
+
+
+
+
+
+
+
+
 export const deleteBranch = async (
   actor: AuthContext,
   branchId: string,
@@ -135,8 +135,8 @@ export const deleteBranch = async (
   prisma.$transaction(async (tx) => {
     const branch = await lockBranch(tx, branchId);
     const c = (await countsFor(tx, [branchId]))(branchId);
-    // A branch ever granted access to a customer (§13.1, even if revoked
-    // since) is part of that customer's access history: never deleted.
+    
+    
     const accessGrants = await tx.customerBranchAccess.count({ where: { branchId } });
     if (accessGrants > 0) {
       throw new DomainError(
@@ -164,11 +164,11 @@ export const deleteBranch = async (
     return { deleted: true as const, id: branchId };
   });
 
-// For writes that point a record at a branch without a foreign key
-// (Customer.branchId): take the same FOR KEY SHARE lock a foreign key
-// would, and refuse a branch that does not exist. A concurrent
-// deleteBranch then either waits for this transaction or has already
-// removed the branch.
+
+
+
+
+
 export const lockBranchForReference = async (tx: Prisma.TransactionClient, branchId: string): Promise<void> => {
   const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "Branch" WHERE id = ${branchId}::uuid FOR KEY SHARE`;
   if (rows.length === 0) throw new DomainError('BRANCH_NOT_FOUND', 'branchId must reference an existing branch');

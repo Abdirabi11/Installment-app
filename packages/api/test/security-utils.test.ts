@@ -32,12 +32,12 @@ describe('password hashing', () => {
     const startReal = performance.now();
     await verifyPassword(hash, 'wrong password');
     const real = performance.now() - startReal;
-    await verifyPasswordAgainstDummy('warm-up'); // the dummy hash is built at import; don't time that
+    await verifyPasswordAgainstDummy('warm-up'); 
     const startDummy = performance.now();
     await expect(verifyPasswordAgainstDummy('anything')).resolves.toBe(false);
     const dummy = performance.now() - startDummy;
-    // Same parameters → same order of cost. Loose bounds: this guards against
-    // the dummy becoming a no-op, not against scheduler noise.
+    
+    
     expect(dummy).toBeGreaterThan(real / 4);
   });
 });
@@ -121,8 +121,8 @@ describe('blind index (HMAC-SHA256)', () => {
   });
 
   it('is not reversible to the same value the encryption key would decrypt', () => {
-    // Different keys (ENCRYPTION_KEY vs BLIND_INDEX_KEY) — encrypting then
-    // hashing the ciphertext must not coincidentally equal the blind index.
+    
+    
     const value = '12345678901';
     expect(computeBlindIndex(value)).not.toBe(encrypt(value));
   });
@@ -130,7 +130,7 @@ describe('blind index (HMAC-SHA256)', () => {
 
 describe('totp time steps (replay protection relies on these)', () => {
   const secret = generateTotpSecret();
-  const t0 = 1_790_000_010_000; // fixed instant, mid-step
+  const t0 = 1_790_000_010_000; 
   const step0 = Math.floor(t0 / 30_000);
 
   it('matches a code to the exact step it was generated for, within ±1 step', () => {
@@ -167,7 +167,7 @@ describe('recovery codes', () => {
 describe('database connection pool bound', () => {
   it('appends connection_limit when DATABASE_URL has none, keeping every other parameter', async () => {
     const { withConnectionLimit } = await import('../src/db.js');
-    const url = new URL(withConnectionLimit('postgresql://u:p%40ss@db:5432/app?schema=public', 10));
+    const url = new URL(withConnectionLimit('postgresql:
     expect(url.searchParams.get('connection_limit')).toBe('10');
     expect(url.searchParams.get('schema')).toBe('public');
     expect(url.password).toBe('p%40ss');
@@ -176,7 +176,7 @@ describe('database connection pool bound', () => {
 
   it("never overrides an operator's explicit connection_limit", async () => {
     const { withConnectionLimit } = await import('../src/db.js');
-    const url = new URL(withConnectionLimit('postgresql://u:p@db:5432/app?schema=public&connection_limit=25', 10));
+    const url = new URL(withConnectionLimit('postgresql:
     expect(url.searchParams.getAll('connection_limit')).toEqual(['25']);
   });
 });

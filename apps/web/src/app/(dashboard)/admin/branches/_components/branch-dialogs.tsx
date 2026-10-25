@@ -53,7 +53,7 @@ function ReasonField({ id, value, onChange, error }: { id: string; value: string
   );
 }
 
-// Add (branch undefined) or edit a branch: code, name and a reason.
+
 export function BranchFormDialog({ branch, onClose, onSaved }: { branch?: BranchRow; onClose: () => void; onSaved: (b: BranchRow) => void }) {
   const editing = branch !== undefined;
   const [code, setCode] = useState(branch?.code ?? '');
@@ -73,7 +73,7 @@ export function BranchFormDialog({ branch, onClose, onSaved }: { branch?: Branch
   const reasonError = touched && !adminReasonSchema.safeParse({ reason }).success ? 'Gerekçe en az 3 karakter olmalıdır.' : null;
 
   const mutation = useMutation({
-    // Only reached once parsed.success (checked on submit); parse() re-narrows each shape.
+    
     mutationFn: () => (editing ? updateBranch(branch.id, updateBranchSchema.parse(changes), key) : createBranch(createBranchSchema.parse(changes), key)),
     onSuccess: onSaved,
   });
@@ -112,8 +112,8 @@ export function BranchFormDialog({ branch, onClose, onSaved }: { branch?: Branch
   );
 }
 
-// Delete: only an empty branch. The server is the authority (422
-// BRANCH_NOT_EMPTY); the dialog explains the refusal with the branch's counts.
+
+
 export function DeleteBranchDialog({ branch, onClose, onDeleted }: { branch: BranchRow; onClose: () => void; onDeleted: () => void }) {
   const [reason, setReason] = useState('');
   const [touched, setTouched] = useState(false);

@@ -12,13 +12,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { uniqueTestPhone } from './support/identity.js';
 
-// Sprint 7 — report exports end to end: POST /reports/exports (202 + jobId)
-// → the real report-export job body (processExportJob) on a real BullMQ
-// worker → file in MinIO → export:ready over Socket.IO to user:{id}.
-// Live Postgres, Redis and MinIO (S3_ENDPOINT) from packages/api/.env.
+
+
+
+
 const envText = readFileSync(fileURLToPath(new URL('../.env', import.meta.url)), 'utf-8');
 const envVar = (name: string): string => {
-  // TEST_<NAME> (e.g. TEST_DATABASE_URL) overrides .env, to run against separate test infrastructure.
+  
   const override = process.env[`TEST_${name}`];
   if (override) return override;
   const m = new RegExp(`^${name}="?(.*?)"?$`, 'm').exec(envText);
@@ -79,8 +79,8 @@ const requestExport = async (actor: Actor, body: Record<string, unknown>): Promi
   return jobId;
 };
 
-// ── Socket.IO over long-polling (no client library): connect as a user, then
-// read packets until the named event arrives. Answers engine.io pings.
+
+
 const openSocket = async (token: string): Promise<string> => {
   const open = await fetch(`${baseUrl}/socket.io/?EIO=4&transport=polling`);
   const sid = (JSON.parse((await open.text()).slice(1)) as { sid: string }).sid;
@@ -97,7 +97,7 @@ const waitForEvent = async <T>(url: string, event: string, timeoutMs: number): P
     try {
       text = await (await fetch(url, { signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) })).text();
     } catch {
-      return null; // timed out with nothing more
+      return null; 
     }
     for (const packet of text.split('\x1e')) {
       if (packet === '2') {
@@ -144,7 +144,7 @@ beforeAll(async () => {
   const sockets = initSocketServer(server);
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-  // The production job body on a real worker — exactly what worker.ts runs.
+  
   const workerConnection = new Redis(envVar('REDIS_URL'), { maxRetriesPerRequest: null });
   worker = new Worker('report-export', processExportJob, { connection: workerConnection });
 
@@ -164,8 +164,8 @@ beforeAll(async () => {
   accounting = await makeActor(Role.ACCOUNTING, 'accounting', null);
   admin = await makeActor(Role.SYSTEM_ADMIN, 'admin', null);
 
-  // Report data: an overdue installment on the agent's file, so the aging
-  // report has something to say for this branch.
+  
+  
   const customer = await prisma.customer.create({
     data: { customerNo: `${TAG}-C`, type: 'INDIVIDUAL', fullName: '=HYPERLINK("http://evil")', phone: uniqueTestPhone(), branchId: branch.id, assignedUserId: agent.id },
   });
@@ -219,13 +219,13 @@ afterAll(async () => {
 describe('POST /reports/exports — queued, never generated in the request', () => {
   it('answers 202 with a job id at once; the queued job carries the caller’s own scope, not what they asked for', async () => {
     const started = Date.now();
-    // An agent asking for another branch / another staff member's numbers…
+    
     const jobId = await requestExport(agent, { reportType: 'AGING_REPORT', format: 'CSV', branchId: randomUUID(), staffId: randomUUID() });
     expect(Date.now() - started).toBeLessThan(2_000);
 
     const job = await exportQueue.getJob(jobId);
     expect(job?.name).toBe('generate');
-    // … gets exactly their own branch and themselves (§13.1).
+    
     expect(job?.data).toMatchObject({ reportType: 'AGING_REPORT', format: 'CSV', requestedById: agent.id, filters: { branchId: branch.id, staffId: agent.id } });
     expect(job?.opts.attempts).toBe(3);
   });
@@ -244,7 +244,7 @@ describe('POST /reports/exports — queued, never generated in the request', () 
   it('is limited to 10 per hour per user (§6.4) — the 11th gets 429', async () => {
     for (let i = 0; i < 10; i++) {
       const res = await call(otherAgent, 'POST', '/reports/exports', { reportType: 'COLLECTION_REPORT', format: 'CSV' });
-      expect(res.status, `request ${i + 1}`).toBe(422); // counted, even though refused
+      expect(res.status, `request ${i + 1}`).toBe(422); 
     }
     const eleventh = await call(otherAgent, 'POST', '/reports/exports', { reportType: 'AGING_REPORT', format: 'CSV' });
     expect(eleventh.status).toBe(429);
@@ -266,13 +266,13 @@ describe('the report-export worker', () => {
     expect(event, 'export:ready never arrived').not.toBeNull();
     expect(event).toMatchObject({ jobId, reportType: 'AGING_REPORT', format: 'CSV' });
 
-    // Stored under the job id, in the private bucket.
+    
     const key = `exports/${agent.id}/${jobId}.csv`;
     const bytes = await storedBytes(key);
-    expect(bytes.subarray(0, 3)).toEqual(Buffer.from([0xef, 0xbb, 0xbf])); // UTF-8 BOM
+    expect(bytes.subarray(0, 3)).toEqual(Buffer.from([0xef, 0xbb, 0xbf])); 
 
-    // The short-lived signed URL downloads exactly that file, under a
-    // readable Turkish name rather than the job id.
+    
+    
     const download = await fetch(event?.downloadUrl as string);
     const disposition = download.headers.get('content-disposition') ?? '';
     expect(disposition).toContain('attachment');
@@ -280,8 +280,8 @@ describe('the report-export worker', () => {
     const downloaded = Buffer.from(await download.arrayBuffer());
     expect(downloaded.equals(bytes)).toBe(true);
 
-    // Same rows as the live report for the same scope — in Turkish, with
-    // the branch's name, and the amount in lira (500,00), not kuruş (50000).
+    
+    
     const { istanbulDbDate } = await import('../src/services/localDate.util.js');
     const expected = await getAgingReport(istanbulDbDate(new Date()), branch.id);
     const lines = bytes.toString('utf8').replace(/^\uFEFF/, '').trimEnd().split('\r\n');
@@ -290,7 +290,7 @@ describe('the report-export worker', () => {
     expect(lines).toContain(`${TAG} Branch;Takip (8–30 gün);1;1;500,00`);
     expect(lines).toContain(`${TAG} Branch;Şube Toplamı;1;1;500,00`);
 
-    // Nobody else heard about it.
+    
     expect(await waitForEvent(theirSocket, 'export:ready', 1_500)).toBeNull();
     expect(await (await exportQueue.getJob(jobId))?.getState()).toBe('completed');
   }, 40_000);
@@ -299,11 +299,11 @@ describe('the report-export worker', () => {
     const dateTo = new Date().toISOString().slice(0, 10);
     const jobId = await requestExport(accounting, { reportType: 'COLLECTION_REPORT', format: 'CSV', dateFrom: '2026-01-01', dateTo, method: 'CASH' });
     expect((await exportQueue.getJob(jobId))?.data.filters).toMatchObject({ method: 'CASH' });
-    // …and only there: other reports have no such filter.
+    
     const aging = await requestExport(accounting, { reportType: 'AGING_REPORT', format: 'CSV', method: 'CASH' });
     expect((await exportQueue.getJob(aging))?.data.filters).not.toHaveProperty('method');
-    // Both are real jobs: let them finish, so their export:ready events do
-    // not reach a socket a later test opens for the same user.
+    
+    
     for (const id of [jobId, aging]) {
       const deadline = Date.now() + 20_000;
       while ((await (await exportQueue.getJob(id))?.getState()) !== 'completed' && Date.now() < deadline) {
@@ -324,8 +324,8 @@ describe('the report-export worker', () => {
   }, 40_000);
 
   it.each([
-    ['EXCEL', 'xlsx', [0x50, 0x4b, 0x03, 0x04]], // zip container
-    ['PDF', 'pdf', [0x25, 0x50, 0x44, 0x46]], // %PDF
+    ['EXCEL', 'xlsx', [0x50, 0x4b, 0x03, 0x04]], 
+    ['PDF', 'pdf', [0x25, 0x50, 0x44, 0x46]], 
   ] as const)('%s export is a real %s file', async (format, ext, magic) => {
     const socket = await openSocket(agent.token);
     const jobId = await requestExport(agent, { reportType: 'AGING_REPORT', format });
@@ -362,11 +362,11 @@ describe('CSV safety', () => {
     expect(csvCell('-1500')).toBe('-1500');
     expect(csvCell(-1500)).toBe('-1500');
     expect(csvCell('-1500,50')).toBe('-1500,50');
-    expect(csvCell('Ayşe; Yılmaz')).toBe('"Ayşe; Yılmaz"'); // ";" is the separator
+    expect(csvCell('Ayşe; Yılmaz')).toBe('"Ayşe; Yılmaz"'); 
     expect(csvCell('Ayşe, Yılmaz')).toBe('Ayşe, Yılmaz');
     expect(csvCell(null)).toBe('');
-    // Through a whole report: a staff name that is a formula is neutralised,
-    // a negative amount stays a number.
+    
+    
     const csv = buildCsv({
       reportType: 'STAFF_PERFORMANCE',
       title: 'Personel Performansı',

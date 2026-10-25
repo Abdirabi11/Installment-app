@@ -30,8 +30,8 @@ import { webhookRouter } from './routes/webhook.routes.js';
 
 export const createApp = (): Express => {
   const app = express();
-  // req.ip must be the client, not Caddy — every IP rate limit, audit row
-  // and the refresh grace window key off it (TRUST_PROXY_HOPS in env.ts).
+  
+  
   app.set('trust proxy', env.TRUST_PROXY_HOPS);
 
   app.use(helmet());
@@ -42,8 +42,8 @@ export const createApp = (): Express => {
   app.use(responseTimeMiddleware);
 
   app.use(healthRouter);
-  // Per-IP flood guard for traffic without a valid access token only;
-  // authenticated routes are limited per user after authMiddleware (§6.4).
+  
+  
   app.use(unauthenticatedIpRateLimiter);
   app.use(authRouter);
   app.use(customerRouter);
@@ -64,7 +64,7 @@ export const createApp = (): Express => {
   app.use(staffNotificationRouter);
   app.use(webhookRouter);
 
-  // Further feature routers are mounted here as they land.
+  
 
   app.use(errorMiddleware);
 

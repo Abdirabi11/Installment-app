@@ -1,18 +1,18 @@
 generator client {
   provider = "prisma-client-js"
-  // Deliberately no explicit binaryTargets: every `prisma generate` in this
-  // repo runs inside the exact container it'll be used in (the build and
-  // prod-deps stages of packages/api/Dockerfile each generate fresh on the
-  // same node:22-bookworm-slim base the runner uses) or on the developer's
-  // own machine, and the implicit default, "native", resolves correctly for
-  // each of those.
-  // Tried adding extra cross-platform targets here (arm64 + debian-openssl)
-  // as insurance against QEMU cross-arch builds; reverted — it forces
-  // `prisma generate` to fetch an engine binary from binaries.prisma.sh for
-  // a platform this pipeline never actually runs on, which is a hard
-  // network dependency this build doesn't otherwise have and failed in
-  // testing. Revisit only if this repo actually adopts
-  // `docker buildx build --platform`.
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
 }
 
 datasource db {
@@ -20,7 +20,7 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// ══════════ Organisation ══════════
+
 
 model Branch {
   id             String                 @id @default(uuid()) @db.Uuid
@@ -41,10 +41,10 @@ model User {
   role               Role
   branchId           String?             @db.Uuid
   branch             Branch?             @relation(fields: [branchId], references: [id])
-  totpSecret         String? // encrypted; pending (not yet usable) until totpEnabled
+  totpSecret         String? 
   totpEnabled        Boolean             @default(false)
-  totpLastStep       Int? // last accepted TOTP time step — rejects code replay
-  mustChangePassword Boolean             @default(false) // admin-issued temporary password not yet replaced
+  totpLastStep       Int? 
+  mustChangePassword Boolean             @default(false) 
   passwordChangedAt  DateTime?
   recoveryCodes      RecoveryCode[]
   isActive           Boolean             @default(true)
@@ -68,23 +68,23 @@ model Session {
   userId             String    @db.Uuid
   user               User      @relation(fields: [userId], references: [id])
   refreshTokenHash   String    @unique
-  familyId           String    @db.Uuid // rotation family — reuse detection
+  familyId           String    @db.Uuid 
   ip                 String?
   userAgent          String?
-  stepUpAt           DateTime? // last TOTP re-entry
-  mfaAt              DateTime? // when this session passed 2FA (TOTP / recovery code / enrollment); carried across rotation
+  stepUpAt           DateTime? 
+  mfaAt              DateTime? 
   expiresAt          DateTime
   revokedAt          DateTime?
-  // Set only when the row was consumed by refresh rotation (never by
-  // logout, admin termination or reuse detection), with the rotating
-  // request's client — the §6.1 rotation grace window keys off these.
+  
+  
+  
   rotatedAt          DateTime?
   rotatedByIp        String?
   rotatedByUserAgent String?
   createdAt          DateTime  @default(now())
 
   @@index([userId, revokedAt])
-  @@index([familyId, revokedAt]) // per-request liveness check (session.service assertSessionAlive)
+  @@index([familyId, revokedAt]) 
 }
 
 model UserPermission {
@@ -109,19 +109,19 @@ enum Permission {
   FILE_CLOSE
 }
 
-// ══════════ Customer ══════════
+
 
 model Customer {
   id                   String                 @id @default(uuid()) @db.Uuid
   customerNo           String                 @unique
   type                 CustomerType
   fullName             String
-  nationalIdEnc        String? // AES-256-GCM
-  nationalIdIdx        String? // HMAC blind index for search
+  nationalIdEnc        String? 
+  nationalIdIdx        String? 
   passportEnc          String?
   passportIdx          String?
   taxNoEnc             String?
-  taxNoIdx             String? // HMAC blind index for search
+  taxNoIdx             String? 
   phone                String
   phoneAlt             String?
   email                String?
@@ -132,8 +132,8 @@ model Customer {
   riskScore            Int                    @default(0)
   riskComputedAt       DateTime?
   notes                String?
-  // §17 / KVKK: messaging preferences. Consent is explicit opt-in — false
-  // until the customer gives it — and every automated message checks it.
+  
+  
   preferredLanguage    Language               @default(TR)
   communicationConsent Boolean                @default(false)
   consentUpdatedAt     DateTime?
@@ -146,14 +146,14 @@ model Customer {
   createdAt            DateTime               @default(now())
   deletedAt            DateTime?
 
-  // §13.1 identity uniqueness (client, 2026-10) — enforced in the database by
-  // partial unique indexes Prisma cannot express (migration
-  // 20261012150000_customer_identity_uniqueness), among live rows
-  // (deletedAt IS NULL):
-  //   Customer_nationalIdIdx_live_key  UNIQUE ("nationalIdIdx")  — TCKN
-  //   Customer_taxNoIdx_live_key       UNIQUE ("taxNoIdx")       — VKN
-  //   Customer_phone_key_live_key      UNIQUE (customer_phone_key("phone"))
-  // customer_phone_key() is the SQL twin of domain phoneKey().
+  
+  
+  
+  
+  
+  
+  
+  
   @@index([branchId, assignedUserId])
   @@index([phone])
   @@index([nationalIdIdx])
@@ -161,22 +161,22 @@ model Customer {
   @@index([riskLevel])
 }
 
-// §13.1 shared customer profile (client, 2026-10). The customer's home branch
-// stays Customer.branchId; a grant lets one more branch see the profile and
-// open its own receivable files for it. Made and revoked only by ACCOUNTING
-// or GENERAL_MANAGER, with a reason, audited in the same transaction.
-// Never deleted: a revoke stamps revokedAt, so who could see this patient,
-// from when to when, stays answerable. At most one active grant per
-// (customer, branch): partial unique index
-// CustomerBranchAccess_one_active_key ... WHERE "revokedAt" IS NULL.
+
+
+
+
+
+
+
+
 model CustomerBranchAccess {
   id             String    @id @default(uuid()) @db.Uuid
   customerId     String    @db.Uuid
   customer       Customer  @relation(fields: [customerId], references: [id])
   branchId       String    @db.Uuid
   branch         Branch    @relation(fields: [branchId], references: [id])
-  // Who works the customer at the granted branch. A COLLECTION_AGENT sees a
-  // shared customer only through this; the branch manager sees it anyway.
+  
+  
   assignedUserId String?   @db.Uuid
   reason         String
   grantedById    String    @db.Uuid
@@ -201,11 +201,11 @@ enum RiskLevel {
   VERY_HIGH
 }
 
-// ══════════ Receivable file ══════════
+
 
 model ReceivableFile {
   id             String            @id @default(uuid()) @db.Uuid
-  fileNo         String            @unique // ALC-2026-000154
+  fileNo         String            @unique 
   customerId     String            @db.Uuid
   customer       Customer          @relation(fields: [customerId], references: [id])
   branchId       String            @db.Uuid
@@ -217,7 +217,7 @@ model ReceivableFile {
   totalAmount    Decimal           @db.Decimal(18, 2)
   downPayment    Decimal           @default(0) @db.Decimal(18, 2)
   status         FileStatus        @default(DRAFT)
-  legalStatus    LegalStatus       @default(NONE) // INV-12
+  legalStatus    LegalStatus       @default(NONE) 
   openedAt       DateTime          @default(now())
   closedAt       DateTime?
   plans          InstallmentPlan[]
@@ -231,7 +231,7 @@ model ReceivableFile {
   @@index([legalStatus])
 }
 
-// Alacak Türü — the client's two kinds (2026-10). Labels: Tedavi, Ortodonti.
+
 enum ReceivableType {
   TEDAVI
   ORTODONTI
@@ -253,7 +253,7 @@ enum LegalStatus {
   RESOLVED
 }
 
-// ══════════ Plan & installments ══════════
+
 
 model InstallmentPlan {
   id               String         @id @default(uuid()) @db.Uuid
@@ -265,13 +265,13 @@ model InstallmentPlan {
   fixedDueDay      Int?
   installmentCount Int
   status           PlanStatus     @default(DRAFT)
-  supersedesId     String?        @unique @db.Uuid // INV-6
+  supersedesId     String?        @unique @db.Uuid 
   restructureId    String?        @db.Uuid
   activatedAt      DateTime?
   activatedById    String?        @db.Uuid
   installments     Installment[]
-  // INV-5: CREATE UNIQUE INDEX one_active_plan
-  //        ON installment_plans(file_id) WHERE status = 'ACTIVE';
+  
+  
 
   @@unique([fileId, version])
 }
@@ -306,12 +306,12 @@ model Installment {
   seq            Int
   dueDate        DateTime               @db.Date
   amount         Decimal                @db.Decimal(18, 2)
-  paidAmount     Decimal                @default(0) @db.Decimal(18, 2) // cache, reconciled nightly
-  status         InstallmentStatus      @default(PENDING) // cache, derived
-  // cache, derived (§8.1 Devreden Bakiye): when a partly paid installment's
-  // remainder is carried forward, the due date it now falls due on (the
-  // installment it moved to). NULL = not carried, due on dueDate. Status and
-  // aging read COALESCE(carriedDueDate, dueDate); dueDate never changes.
+  paidAmount     Decimal                @default(0) @db.Decimal(18, 2) 
+  status         InstallmentStatus      @default(PENDING) 
+  
+  
+  
+  
   carriedDueDate DateTime?              @db.Date
   allocations    CollectionAllocation[]
 
@@ -330,7 +330,7 @@ enum InstallmentStatus {
   CANCELLED
 }
 
-// ══════════ Collections ══════════
+
 
 model Collection {
   id             String         @id @default(uuid()) @db.Uuid
@@ -348,16 +348,16 @@ model Collection {
   documentId     String?        @db.Uuid
   createdById    String         @db.Uuid
   createdAt      DateTime       @default(now())
-  idempotencyKey String?        @unique // INV-13
+  idempotencyKey String?        @unique 
 
-  cancelledAt       DateTime? // only fields written post-posting
+  cancelledAt       DateTime? 
   cancelledById     String?          @db.Uuid
   cancellationNote  String?
-  replacesId        String?          @db.Uuid // correction chain §17
-  // Set when this collection moves money out of a customer advance (applying
-  // an advance, or an OFFSET) rather than bringing in new cash. Such a
-  // collection cannot be cancelled: that would have to return the money to
-  // the advance — see §9 ledger conventions.
+  replacesId        String?          @db.Uuid 
+  
+  
+  
+  
   fundedByAdvanceId String?          @db.Uuid
   fundedByAdvance   CustomerAdvance? @relation(fields: [fundedByAdvanceId], references: [id], onDelete: Restrict)
 
@@ -391,7 +391,7 @@ model CollectionAllocation {
   @@index([installmentId])
 }
 
-// ══════════ Ledger ══════════
+
 
 model LedgerEntry {
   id          String          @id @default(uuid()) @db.Uuid
@@ -424,7 +424,7 @@ enum LedgerEntryType {
   REVERSAL
 }
 
-// ══════════ Advance & refund ══════════
+
 
 model CustomerAdvance {
   id                 String       @id @default(uuid()) @db.Uuid
@@ -433,10 +433,10 @@ model CustomerAdvance {
   amount             Decimal      @db.Decimal(18, 2)
   usedAmount         Decimal      @default(0) @db.Decimal(18, 2)
   currency           String       @db.Char(3)
-  sourceCollectionId String?      @db.Uuid // the overpayment it was banked from, if any
-  // Set when the collection it was banked from is cancelled (§9): a voided
-  // advance can no longer be refunded or applied. Only an untouched advance
-  // (usedAmount = 0) can be voided.
+  sourceCollectionId String?      @db.Uuid 
+  
+  
+  
   voidedAt           DateTime?
   createdAt          DateTime     @default(now())
   fundedCollections  Collection[]
@@ -462,7 +462,7 @@ model Refund {
   createdAt    DateTime       @default(now())
 }
 
-// ══════════ Workflow ══════════
+
 
 model PaymentPromise {
   id          String        @id @default(uuid()) @db.Uuid
@@ -538,7 +538,7 @@ model CollectionTask {
   priority    Priority   @default(NORMAL)
   status      TaskStatus @default(OPEN)
   autoCreated Boolean    @default(false)
-  sourceKey   String?    @unique // idempotent job output
+  sourceKey   String?    @unique 
   closedAt    DateTime?
 
   @@index([ownerId, status, dueDate])
@@ -566,7 +566,7 @@ enum TaskStatus {
   CANCELLED
 }
 
-// ══════════ Restructure, legal, documents ══════════
+
 
 model RestructureRequest {
   id             String         @id @default(uuid()) @db.Uuid
@@ -596,7 +596,7 @@ model LegalCase {
   id              String      @id @default(uuid()) @db.Uuid
   fileId          String      @unique @db.Uuid
   transferredAt   DateTime    @db.Date
-  debtAmount      Decimal     @db.Decimal(18, 2) // snapshot §26
+  debtAmount      Decimal     @db.Decimal(18, 2) 
   overdueAmount   Decimal     @db.Decimal(18, 2)
   lastPaymentAt   DateTime?   @db.Date
   lastContactAt   DateTime?   @db.Date
@@ -612,7 +612,7 @@ model Document {
   customerId   String?          @db.Uuid
   type         DocumentType
   fileName     String
-  storageKey   String // private bucket key
+  storageKey   String 
   sizeBytes    Int
   mimeType     String
   sha256       String
@@ -645,7 +645,7 @@ enum DocumentType {
   OTHER
 }
 
-// ══════════ Audit, events, webhooks, settings ══════════
+
 
 model AuditLog {
   id         BigInt   @id @default(autoincrement())
@@ -664,7 +664,7 @@ model AuditLog {
   @@index([entityType, entityId, occurredAt])
   @@index([userId, occurredAt])
   @@index([action, occurredAt])
-  // INV-9: revoke UPDATE/DELETE + raising trigger
+  
   @@map("audit_logs")
 }
 
@@ -680,11 +680,11 @@ model DomainEventLog {
   @@index([aggregateId])
 }
 
-// §12.3 — the nightly reconciliation job's permanent record. "Do not
-// auto-repair. Write a ReconciliationFinding, emit a metric, alert
-// immediately." Unlike AuditLog, this is not append-only: resolvedAt exists
-// so an investigated finding can be marked closed without deleting the
-// evidence that it happened.
+
+
+
+
+
 model ReconciliationFinding {
   id             String          @id @default(uuid()) @db.Uuid
   checkName      String
@@ -701,18 +701,18 @@ model ReconciliationFinding {
   @@index([entityType, entityId])
 }
 
-// §12.4 Adli Muhasebe — one forensic report per finding. Append-only like
-// audit_logs: trigger forensic_report_no_change raises on UPDATE/DELETE and
-// UPDATE/DELETE are revoked from app_user (migration
-// 20261019120000_forensic_report). The finding it explains cannot be
-// deleted while it exists (ON DELETE RESTRICT).
+
+
+
+
+
 enum ForensicAiStatus {
-  DISABLED // AI_FORENSICS_ENABLED=false: deterministic rules only
-  SKIPPED // a check the AI step does not run for (INSTALLMENT_STATUS)
-  COMPLETED // the model submitted a report
-  NO_REPORT // the model stopped without submitting one
-  BUDGET_EXHAUSTED // step or token budget reached first
-  FAILED // provider error on the last attempt, refusal, or output cut off
+  DISABLED 
+  SKIPPED 
+  COMPLETED 
+  NO_REPORT 
+  BUDGET_EXHAUSTED 
+  FAILED 
 }
 
 model ForensicReport {
@@ -720,9 +720,9 @@ model ForensicReport {
   findingId            String                @unique @db.Uuid
   finding              ReconciliationFinding @relation(fields: [findingId], references: [id], onDelete: Restrict)
   rulesVersion         String
-  ruleFlags            Json // shared forensicRuleFlagsSchema
+  ruleFlags            Json 
   aiStatus             ForensicAiStatus
-  narrative            String? // the model's summary — it only ever saw allowlisted fields
+  narrative            String? 
   rootCause            String?
   confidence           String?
   correlatedRequestIds String[]
@@ -739,18 +739,18 @@ model WebhookSubscription {
   id         String            @id @default(uuid()) @db.Uuid
   url        String
   events     String[]
-  secret     String // HMAC signing key, encrypted
+  secret     String 
   isActive   Boolean           @default(true)
   createdAt  DateTime          @default(now())
   deliveries WebhookDelivery[]
 }
 
-// §19 — one row per delivery ATTEMPT, append-only: a retried delivery adds
-// a row (attempt 2, 3), it never rewrites the failed one. eventId groups the
-// attempts of one event to one subscriber and is sent as X-Webhook-Id, so a
-// subscriber can drop the duplicate an at-least-once retry may produce.
-// statusCode is null when no HTTP response arrived (refused, timeout,
-// blocked target); deliveredAt is set only on a 2xx.
+
+
+
+
+
+
 model WebhookDelivery {
   id             BigInt              @id @default(autoincrement())
   subscriptionId String              @db.Uuid
@@ -768,10 +768,10 @@ model WebhookDelivery {
   @@index([subscriptionId, eventId])
 }
 
-// INV-13. Claimed (IN_PROGRESS) before the handler runs, so the primary key
-// decides which of two concurrent duplicates executes; COMPLETED once the
-// response is stored, and replayed from then on. lockedUntil bounds how long
-// a crashed request's claim can block a retry. See idempotency.middleware.ts.
+
+
+
+
 enum IdempotencyStatus {
   IN_PROGRESS
   COMPLETED
@@ -781,11 +781,11 @@ model IdempotencyRecord {
   key          String            @id
   userId       String            @db.Uuid
   endpoint     String
-  requestHash  String // HMAC, never a bare hash — bodies carry TCKN etc.
+  requestHash  String 
   status       IdempotencyStatus
-  lockedUntil  DateTime? // IN_PROGRESS lease
+  lockedUntil  DateTime? 
   responseCode Int?
-  responseBody Json? // encrypted envelope for sensitive responses
+  responseBody Json? 
   createdAt    DateTime          @default(now())
   expiresAt    DateTime
 
@@ -799,10 +799,10 @@ model SystemSetting {
   updatedBy String?  @db.Uuid
 }
 
-// §6.1 — "Recovery codes hashed, single-use." SHA-256 of the normalised
-// code: the codes carry 80 bits of entropy, so like Session.refreshTokenHash
-// this is a lookup key, not a password hash. usedAt is set by an atomic
-// compare-and-swap; rows are never deleted while unused codes are valid.
+
+
+
+
 model RecoveryCode {
   id        String    @id @default(uuid()) @db.Uuid
   userId    String    @db.Uuid
@@ -814,7 +814,7 @@ model RecoveryCode {
   @@index([userId, usedAt])
 }
 
-// ══════════ Communications — §17 ══════════
+
 enum Language {
   TR
   EN
@@ -831,20 +831,20 @@ enum NotificationChannel {
 }
 
 enum NotificationStatus {
-  SENDING // claimed by a worker; provider call in flight
+  SENDING 
   SENT
-  FAILED // last attempt failed; BullMQ will retry
-  SKIPPED_NO_CONSENT // customer has not consented (KVKK)
-  SKIPPED_DISABLED // blocked by a legal gate (AUTOMATED_DEBTOR_SMS_ENABLED) with no fallback
-  SKIPPED_NO_ADDRESS // no phone / email for the chosen channel
+  FAILED 
+  SKIPPED_NO_CONSENT 
+  SKIPPED_DISABLED 
+  SKIPPED_NO_ADDRESS 
 }
 
-// §17 "Every attempt is recorded with status and provider message id, so
-// 'we never told the customer' is an answerable question." One row per
-// logical message: dedupeKey (e.g. receipt-<collectionId>) is unique, which
-// is what makes a notification job safe to run twice. Recipient is stored
-// masked only — the log is not a second copy of customers' contact data —
-// and the rendered body is not stored at all.
+
+
+
+
+
+
 model NotificationDeliveryLog {
   id                String               @id @default(uuid()) @db.Uuid
   dedupeKey         String               @unique
@@ -866,13 +866,13 @@ model NotificationDeliveryLog {
   @@index([status, updatedAt])
 }
 
-// §39 in-app notifications for staff (the header bell) — not §17's customer
-// messages. One row per recipient per logical notification: dedupeKey
-// (e.g. daily-due-2026-10-12-<userId>) is unique, so a retried or re-run job
-// never notifies twice. Bodies carry counts and totals only, never patient
-// names. readAt is the only field that changes after creation; rows are
-// removed with their user (staff are deactivated, not deleted, so in
-// practice never).
+
+
+
+
+
+
+
 enum StaffNotificationType {
   DAILY_DUE_REMINDER
 }
