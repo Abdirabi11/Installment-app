@@ -83,12 +83,8 @@ CMD ["pnpm", "exec", "prisma", "migrate", "deploy"]
 # again here (cheap — codegen only, no compilation) because the client
 # generated in the `build` stage lives in `deps`'s node_modules, not this
 # fresh one — and that generate step needs the `prisma` CLI, a
-# devDependency, which `--prod` would exclude. So this installs WITH
-# devDependencies first, generates, and only then prunes down to
-# production — never `--prod` from the start — otherwise `prisma generate`
-# fails outright (`ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL Command "prisma" not
-# found`, exit 254 — the devDependencies-pruned tree never had a `prisma`
-# binary to find).
+# dependency. Installed --prod from the start: `pnpm prune` empties
+# workspace node_modules, so it is never used here.
 # ---------------------------------------------------------------------------
 FROM base AS prod-deps
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -96,13 +92,10 @@ COPY packages/shared/package.json packages/shared/package.json
 COPY packages/domain/package.json packages/domain/package.json
 COPY packages/api/package.json packages/api/package.json
 COPY apps/web/package.json apps/web/package.json
-RUN pnpm install --frozen-lockfile --filter @alacak-takip/api...
+RUN pnpm install --frozen-lockfile --prod --filter @alacak-takip/api...
 COPY packages/api/prisma packages/api/prisma
 RUN pnpm --filter @alacak-takip/api exec prisma generate
-# Not --filter'able like install — prune operates on whatever's already on
-# disk, which the install above already scoped to @alacak-takip/api's
-# dependency closure.
-RUN pnpm prune --prod
+
 
 # ---------------------------------------------------------------------------
 # runner — the actual production image. No pnpm, no source, no
@@ -114,6 +107,7 @@ RUN pnpm prune --prod
 # image has no Prisma CLI at all, see the root README).
 # ---------------------------------------------------------------------------
 FROM node:22-bookworm-slim AS runner
+RUN apt-get update -y && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 RUN groupadd --system --gid 1001 apiuser && useradd --system --uid 1001 --gid apiuser apiuser
 WORKDIR /app
