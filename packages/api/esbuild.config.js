@@ -1,13 +1,13 @@
-
-
-
-
-
-
-
-
-
-
+// Production bundler for the Docker image (packages/api/Dockerfile) only —
+// local dev still uses tsx (package.json's "dev" script), and `tsc --noEmit`
+// remains the type-checking gate. Plain `tsc -p tsconfig.json` cannot
+// produce a runnable artifact by itself: @alacak-takip/domain and
+// @alacak-takip/shared both ship raw .ts as their package.json "main" (no
+// build step — see each package's package.json), which a `node dist/
+// server.js` with no TypeScript loader cannot import. esbuild bundles
+// those two workspace packages' source directly into the output instead,
+// while every real npm dependency stays external and is required normally
+// from the production node_modules the Dockerfile installs alongside this.
 import { build } from 'esbuild';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -24,9 +24,13 @@ const shared = {
   target: 'node22',
   format: 'esm',
   external,
-  sourcemap: true,
+  sourcemap: false,
   logLevel: 'info',
+  minify: true,
+  keepNames: true,
+  legalComments: 'none',
 };
 
 await build({ ...shared, entryPoints: ['src/server.ts'], outfile: 'dist/server.js' });
 await build({ ...shared, entryPoints: ['src/worker.ts'], outfile: 'dist/worker.js' });
+await build({ ...shared, entryPoints: ['scripts/seed-production.ts'], outfile: 'dist/seed-production.js' });

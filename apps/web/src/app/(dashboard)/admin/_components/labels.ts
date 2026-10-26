@@ -24,8 +24,8 @@ export const WEBHOOK_EVENT_LABELS: Record<WebhookEventInput, { label: string; de
   CollectionCancelled: { label: 'Tahsilat İptal Edildi', description: 'Bir tahsilat ters kayıtla iptal edildiğinde' },
 };
 
-
-
+// Turkish text for the admin API's DomainError codes (admin.service.ts,
+// webhook.service.ts). Anything else falls back to the server's message.
 export const ADMIN_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   EMAIL_TAKEN: 'Bu e-posta adresiyle kayıtlı bir kullanıcı zaten var.',
   BRANCH_NOT_FOUND: 'Seçilen şube bulunamadı veya aktif değil.',

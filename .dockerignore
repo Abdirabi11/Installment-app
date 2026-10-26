@@ -27,3 +27,9 @@ backups
 
 # Real staff list for seed-production — mounted at run time, never baked into an image.
 production-seed.json
+
+docs/
+*.md
+**/*.test.ts
+**/__tests__
+production-seed*.json

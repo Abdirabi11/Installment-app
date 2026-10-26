@@ -12,8 +12,8 @@ import { DEFAULT_JOB_OPTIONS } from '../src/jobs/queueOptions.js';
 import * as queues from '../src/jobs/queues.js';
 import { jobFailuresTotal, jobsDeadLetteredTotal } from '../src/observability/metrics.js';
 
-
-const redisUrl = /^REDIS_URL="?(.*?)"?$/m.exec(readFileSync(fileURLToPath(new URL('../.env', import.meta.url)), 'utf-8'))?.[1] ?? 'redis:
+// §12.2 retry policy, against live Redis.
+const redisUrl = /^REDIS_URL="?(.*?)"?$/m.exec(readFileSync(fileURLToPath(new URL('../.env', import.meta.url)), 'utf-8'))?.[1] ?? 'redis://localhost:6379';
 const TAG = `qtest-${Date.now()}`;
 const connections: Redis[] = [];
 const conn = (): Redis => {
@@ -67,11 +67,11 @@ describe('dead-letter queue', () => {
       expect(dead?.id).toBe(`dlq-${queueName}-job-42`);
       expect(await value(jobFailuresTotal)).toBe(3);
       expect(await value(jobsDeadLetteredTotal)).toBe(1);
-      
+      // The original stays in the failed set as evidence.
       expect((await work.getJob('job-42'))?.failedReason).toBe('provider exploded');
 
     } finally {
-      
+      // Always, so a failing run never leaves test queues behind in Redis.
       await worker.close();
       await work.obliterate({ force: true });
       await dlq.obliterate({ force: true });

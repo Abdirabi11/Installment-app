@@ -36,7 +36,7 @@ export const activatePlanHandler = async (req: Request, res: Response): Promise<
   const auth = requireAuth(req);
   const { fileId, planId } = req.params as unknown as FilePlanIdParamInput;
   const input = req.body as ActivatePlanInput;
-  
+  // "Today" computed once per request and threaded down — §4.2.
   const plan = await activatePlan(auth, fileId, planId, input, getTraceContext(), requestMeta(req), new Date());
   res.status(200).json(plan);
 };

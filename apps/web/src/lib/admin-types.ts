@@ -1,9 +1,9 @@
 import type { PermissionInput, RoleInput } from '@alacak-takip/shared';
 
-
-
-
-
+// Mirrors packages/api/src/services/admin.service.ts's DTOs (dates arrive as
+// ISO strings over JSON). No secret — password hash, TOTP secret, recovery
+// codes — is ever in these; the one-time temporary password comes only in
+// CreateUserResult, once.
 export type AdminUserPermission = {
   permission: PermissionInput;
   grantedAt: string;
@@ -42,10 +42,10 @@ export type AdminBranch = { id: string; code: string; name: string; isActive: bo
 
 export type CreateUserResult = { user: AdminUser; temporaryPassword: string };
 
-
-
-
-
+// POST /admin/users/:userId/access — the user after the change, how many
+// sessions were ended, and the permissions the new role could not keep.
+// POST /admin/users/:userId/password-reset — the one-time temporary password,
+// as on create: shown once, never stored in the query cache.
 export type ResetPasswordResult = { user: AdminUser; temporaryPassword: string; sessionsRevoked: number };
 
 export type ChangeUserAccessResult = { user: AdminUser; sessionsRevoked: number; permissionsRevoked: PermissionInput[] };
@@ -61,8 +61,8 @@ export type AdminSession = {
   stepUpAt: string | null;
 };
 
-
-
+// Mirrors packages/api/src/webhooks/webhook.service.ts. `secret` exists only
+// on the create response.
 export type WebhookSubscription = {
   id: string;
   url: string;

@@ -10,13 +10,13 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { uniqueTestPhone } from './support/identity.js';
 
-
-
-
-
+// Sprint 2 — §18 secure document upload, through the real app against live
+// Postgres, Redis and S3 (MinIO at S3_ENDPOINT from packages/api/.env).
+// Every rejection is checked at both ends: the HTTP answer, and that neither
+// a Document row nor an object in the bucket was left behind.
 const envText = readFileSync(fileURLToPath(new URL('../.env', import.meta.url)), 'utf-8');
 const envVar = (name: string): string => {
-  
+  // TEST_<NAME> (e.g. TEST_DATABASE_URL) overrides .env, to run against separate test infrastructure.
   const override = process.env[`TEST_${name}`];
   if (override) return override;
   const m = new RegExp(`^${name}="?(.*?)"?$`, 'm').exec(envText);
@@ -46,7 +46,7 @@ const s3 = new S3Client({
 });
 const bucket = envVar('S3_BUCKET');
 
-
+// ── File fixtures ──────────────────────────────────────────────────────────
 const pdf = (size = 2_000): Buffer => {
   const head = Buffer.from('%PDF-1.7\n');
   return Buffer.concat([head, Buffer.alloc(Math.max(0, size - head.length), 0x20)]);
@@ -76,8 +76,8 @@ const upload = async (u: Upload): Promise<Res> => {
   return { status: res.status, body: (text ? JSON.parse(text) : {}) as Res['body'] };
 };
 
-
-
+// For oversized bodies, a raw node:http request: keeps writing until the
+// server answers (or closes), and reports the status it answered with.
 const rawUpload = (u: Upload, opts: { chunked: boolean }): Promise<number> =>
   new Promise((resolve, reject) => {
     let answered: number | null = null;
@@ -134,7 +134,7 @@ beforeAll(async () => {
   const { redis } = await import('../src/redis.js');
   const { signAccessToken } = await import('../src/security/jwt.js');
 
-  
+  // What docker-compose's minio-init does for the real stack.
   await s3.send(new CreateBucketCommand({ Bucket: bucket })).catch((err: { name?: string }) => {
     if (err.name !== 'BucketAlreadyOwnedByYou' && err.name !== 'BucketAlreadyExists') throw err;
   });
@@ -205,9 +205,9 @@ describe('accepted uploads', () => {
 
     const row = await prisma.document.findUniqueOrThrow({ where: { id: res.body['id'] as string } });
     const ext = fileName.split('.').pop();
-    expect(row.storageKey).toBe(`${customer.id}/${row.id}.${ext}`); 
+    expect(row.storageKey).toBe(`${customer.id}/${row.id}.${ext}`); // never the user's file name
 
-    
+    // What is in the bucket is exactly what was sent.
     const stored = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: row.storageKey }));
     const bytes = Buffer.from(await (stored.Body as { transformToByteArray: () => Promise<Uint8Array> }).transformToByteArray());
     expect(sha(bytes)).toBe(sha(body));
@@ -247,7 +247,7 @@ describe('size cap — 413 Payload Too Large, nothing stored', () => {
   it('a chunked upload with no Content-Length is cut off as soon as it crosses the limit', async () => {
     const rows = await documentRows();
     const objects = (await storedObjects()).length;
-    
+    // Three times the cap: the server must stop long before the end.
     expect(await rawUpload({ body: pdf(MAX * 3), fileName: 'huge.pdf', contentType: 'application/pdf' }, { chunked: true })).toBe(413);
     await expectNothingStored(rows, objects);
   });

@@ -4,14 +4,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createActiveFile, day, post, setupHarness, type Actor, type Harness } from './support/moneyHarness.js';
 
-
-
-
-
-
+// The two read-only views over the financial engine (financialReads.service.ts):
+//   GET /customers/:id/advances   what a refund / an application can draw on
+//   GET /collections/:id          allocations + why it cannot be corrected
+// Through the real app, against live Postgres/Redis, with every figure
+// produced by the real posting / refund / apply / cancel routes.
 
 let h: Harness;
-let otherAgent: Actor; 
+let otherAgent: Actor; // same branch, but the customer is not assigned to them
 let admin: Actor;
 
 beforeAll(async () => {
@@ -68,7 +68,7 @@ describe('GET /customers/:id/advances', () => {
     const paid = await oneInstallment('100000');
     const target = await oneInstallment('50000', 40);
 
-    
+    // 1 200.00 on a 1 000.00 file: 200.00 banked as an advance.
     const posted = await post(h, h.agent, paid.fileId, { amount: '120000', remainderDisposition: { kind: 'ADVANCE' } });
     expect(posted.status).toBe(201);
     let adv = await advancesOf();
@@ -77,7 +77,7 @@ describe('GET /customers/:id/advances', () => {
     expect(adv.items[0]).toMatchObject({ amount: '20000', usedAmount: '0', available: '20000', status: 'AVAILABLE' });
     expect(adv.items[0]?.source?.receiptNo).toBe(posted.body['receiptNo']);
 
-    
+    // Refund 50.00 (accounting, PERM+2FA) — the balance the screen shows drops.
     const refund = await h.call(h.accounting, 'POST', '/refunds', {
       customerId: h.customer.id, fileId: paid.fileId, amount: '5000', currency: 'TRY', reason: 'Müşteri talebi', method: 'TRANSFER',
     });
@@ -86,14 +86,14 @@ describe('GET /customers/:id/advances', () => {
     expect(adv.balances).toEqual([{ currency: 'TRY', available: '15000' }]);
     expect(adv.items[0]).toMatchObject({ usedAmount: '5000', available: '15000', status: 'AVAILABLE' });
 
-    
+    // Apply the remaining 150.00 to the other file.
     const applied = await h.call(h.agent, 'POST', '/advances/apply', { advanceId: adv.items[0]?.id, fileId: target.fileId, amount: '15000' });
     expect(applied.status, JSON.stringify(applied.body)).toBe(201);
     adv = await advancesOf();
     expect(adv.balances).toEqual([]);
     expect(adv.items[0]).toMatchObject({ usedAmount: '20000', available: '0', status: 'USED' });
 
-    
+    // The number shown is the number the engine enforces: one kuruş more is refused.
     const over = await h.call(h.accounting, 'POST', '/refunds', {
       customerId: h.customer.id, fileId: paid.fileId, amount: '1', currency: 'TRY', reason: 'x', method: 'CASH',
     });
@@ -119,7 +119,7 @@ describe('GET /customers/:id/advances', () => {
     expect((await h.call(admin, 'GET', `/customers/${h.customer.id}/advances`)).status).toBe(403);
     expect((await h.call(h.agent, 'GET', `/customers/${randomUUID()}/advances`)).status).toBe(404);
     expect((await h.call(h.agent, 'GET', '/customers/nope/advances')).status).toBe(400);
-    
+    // Accounting (all branches) sees it.
     expect((await advancesOf(h.accounting)).balances).toEqual([{ currency: 'TRY', available: '5000' }]);
   });
 });
@@ -138,10 +138,10 @@ describe('GET /collections/:id', () => {
     expect((await h.call(otherAgent, 'GET', `/collections/${posted.body['id'] as string}`)).status).toBe(404);
   });
 
-  
-  
-  
-  
+  // The blockers are a preview of cancelCollectionCore's refusals. Pin them
+  // to the engine: for every kind of collection, the first blocker is
+  // exactly the code the real cancel returns, and "no blockers" means the
+  // cancel goes through.
   it('correctionBlockers[0] is exactly what the engine refuses with — for every kind of collection', async () => {
     const withDown = await createActiveFile(h, '100000', { planType: 'EQUAL', count: 2, intervalType: 'MONTHLY', firstDueDate: day(30) }, '20000');
     const downPayment = await h.prisma.collection.findFirstOrThrow({ where: { fileId: withDown.fileId, isDownPayment: true } });
@@ -157,8 +157,8 @@ describe('GET /collections/:id', () => {
     const twiceCancelled = await post(h, h.agent, target.fileId, { amount: '1000' });
     await h.call(h.manager, 'POST', `/collections/${twiceCancelled.body['id'] as string}/cancel`, { reason: 'ilk iptal' });
 
-    
-    
+    // A plan replaced by a newer one (restructuring, §25 — no API yet) leaves
+    // no ACTIVE plan; simulated here directly, since nothing else reaches it.
     const replaced = await oneInstallment('20000');
     const onReplaced = await post(h, h.agent, replaced.fileId, { amount: '1000' });
     await h.prisma.installmentPlan.update({ where: { id: replaced.planId }, data: { status: 'SUPERSEDED' } });
@@ -183,7 +183,7 @@ describe('GET /collections/:id', () => {
       }
       seen.push(...correctionBlockers);
     }
-    
+    // Every blocker kind was actually exercised.
     expect(new Set(seen)).toEqual(
       new Set(['DOWN_PAYMENT_NOT_CANCELLABLE', 'ADVANCE_FUNDED_COLLECTION_NOT_CANCELLABLE', 'COLLECTION_ADVANCE_IN_USE', 'NO_ACTIVE_PLAN', 'COLLECTION_ALREADY_CANCELLED']),
     );

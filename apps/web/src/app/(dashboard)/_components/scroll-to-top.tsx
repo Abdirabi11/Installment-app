@@ -4,14 +4,14 @@ import { useEffect, useState } from 'react';
 
 const SHOW_AFTER_PX = 300;
 
-
-
-
-
-
-
-
-
+// "Başa dön": long lists and the dashboard scroll the window (the sidebar is
+// sticky, <main> grows with its content), so the window is what we watch
+// and scroll. Hidden near the top; once hidden it is also invisible to the
+// keyboard and screen readers.
+//
+// z-20: above the page, below the mobile sidebar (z-30), dialogs (z-40) and
+// the step-up prompt / toasts (z-50) — it must never float over an open
+// dialog's backdrop.
 export function ScrollToTop() {
   const [visible, setVisible] = useState(false);
 
@@ -21,11 +21,11 @@ export function ScrollToTop() {
       frame = 0;
       setVisible(window.scrollY > SHOW_AFTER_PX);
     };
-    
+    // One state check per animation frame, however fast scroll events come.
     const onScroll = (): void => {
       if (frame === 0) frame = window.requestAnimationFrame(update);
     };
-    update(); 
+    update(); // a page restored mid-scroll starts with the button shown
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       window.removeEventListener('scroll', onScroll);

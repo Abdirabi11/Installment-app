@@ -10,7 +10,7 @@ import { validate } from '../middlewares/validate.middleware.js';
 
 export const taskRouter: RouterType = Router();
 
-
+// Viewing tier — same as View file/statement (§13.2).
 taskRouter.get(
   '/tasks',
   authMiddleware,
@@ -20,8 +20,8 @@ taskRouter.get(
   searchTasksHandler,
 );
 
-
-
+// §13.2 "Add interaction / promise" tier — ADD_INTERACTION. A manually
+// created CollectionTask is the same kind of front-line follow-up action.
 taskRouter.post(
   '/tasks',
   authMiddleware,

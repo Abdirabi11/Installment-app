@@ -8,16 +8,16 @@ import { CLICKABLE, Card, Donut, tl } from './visuals';
 import { filesByTypeHref } from '@/lib/drilldown';
 import { formatBps, formatCount } from '@/lib/money-format';
 
+// The active portfolio by Alacak Türü: how the open balance splits between
+// Tedavi and Ortodonti. Same colours as ReceivableTypeBadge — sky for
+// Tedavi, violet for Ortodonti — so a slice reads like the badge on every
+// list. Figures come from the summary's own snapshot and scope (a branch
+// manager sees their branch), and the slices add up to the portfolio card.
+// Each slice opens /files?status=ACTIVE&type=… — exactly the active files
+// it counts; the ring and the rows beside it (keyboard) carry the same links.
 
-
-
-
-
-
-
-
-
-
+// Tailwind sky-500 / violet-500: the ring is a conic-gradient, so it needs
+// the colour values; the legend dots use the classes.
 const COLORS: Record<ReceivableTypeInput, { hex: string; dot: string; text: string }> = {
   TEDAVI: { hex: '#0ea5e9', dot: 'bg-sky-500', text: 'text-sky-700' },
   ORTODONTI: { hex: '#8b5cf6', dot: 'bg-violet-500', text: 'text-violet-700' },
@@ -41,11 +41,11 @@ export function ReceivableTypeChart({ s }: { s: ExecutiveSummary }) {
       ) : (
         <div className="flex flex-wrap items-center gap-6">
           <Donut
-            
+            // The ring is drawn clockwise from the top: Tedavi, then Ortodonti.
             bps={open > 0n ? (tedavi?.outstandingShareBps ?? 0) : null}
             fill={COLORS.TEDAVI.hex}
             rest={COLORS.ORTODONTI.hex}
-            
+            // The centre holds a short figure: Tedavi's share; amounts sit beside.
             centerLabel={open > 0n ? formatBps(tedavi?.outstandingShareBps ?? 0) : '—'}
             centerSub="Tedavi"
             label={`Açık bakiyenin alacak türüne göre dağılımı — ${description}`}

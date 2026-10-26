@@ -25,23 +25,23 @@ import type { ExportReadyPayload, ReportFilters, ReportRow, RequestExportInput }
 import { useExportReadyNotifications, useRealtimeDashboard } from '@/lib/socket';
 import { useAuthStore } from '@/store/auth.store';
 
-
-
-
+// reports.repository.ts's own query comments: aging/cash-flow are
+// point-in-time snapshots and never take a date range; the other three do
+// (export.service.ts's requestExport rejects them without one).
 const REPORTS_NEEDING_DATE_RANGE: ReadonlySet<ReportTypeInput> = new Set(['FINANCIAL_SUMMARY', 'COLLECTION_REPORT', 'STAFF_PERFORMANCE', 'MONTHLY_SUMMARY']);
-
-
+// Reports that can be narrowed to one person (an agent is always narrowed
+// to themselves server-side).
 const REPORTS_WITH_STAFF_FILTER: ReadonlySet<ReportTypeInput> = new Set(['COLLECTION_REPORT', 'MONTHLY_SUMMARY']);
 const EXPORT_FORMAT_LABELS: Record<ExportFormatInput, string> = { CSV: 'CSV', EXCEL: 'Excel', PDF: 'PDF' };
 
-
-
+// İstanbul calendar days, not UTC: between 00:00 and 03:00 the UTC day (and
+// on the 1st, the UTC month) is still the previous one.
 const todayInputValue = (): string => istanbulIsoDay(new Date());
 const startOfMonthInputValue = (): string => `${todayInputValue().slice(0, 8)}01`;
 
-
-
-
+// Aylık Özet picks months ("YYYY-MM"): by default the last six, this one
+// included. The server widens any range to whole months, so the first day
+// of each picked month is all it needs.
 const thisMonthInputValue = (): string => todayInputValue().slice(0, 7);
 const monthsBackInputValue = (n: number): string => {
   const [y = 0, m = 1] = thisMonthInputValue().split('-').map(Number);
@@ -89,8 +89,8 @@ export default function ReportsPage() {
     enabled: !needsDateRange || range !== null,
   });
 
-  
-  
+  // Aging rows with a bucket (not the branch subtotals) open their
+  // installments below the table.
   const agingRowAction: ReportRowAction = {
     label: 'Taksitleri Gör',
     enabled: (row: ReportRow) => typeof row['bucket'] === 'string',
@@ -114,12 +114,12 @@ export default function ReportsPage() {
     ]);
   }, []);
   useExportReadyNotifications(onExportReady);
-  
-  
+  // Live refresh when a collection is posted/cancelled in the branch being
+  // viewed — the same dashboard:invalidate signal also invalidates ['report'].
   useRealtimeDashboard(branchId || undefined);
 
-  
-  
+  // A key per distinct export request while it is in flight: a double-click
+  // on the same export queues one job, not two (INV-13).
   const { keyFor, release } = useKeyedIdempotency();
 
   const exportMutation = useMutation({

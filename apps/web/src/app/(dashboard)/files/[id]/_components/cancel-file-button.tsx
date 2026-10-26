@@ -14,9 +14,9 @@ const MESSAGES: Readonly<Record<string, string>> = {
   FORBIDDEN: 'Bu dosyayı iptal etme yetkiniz yok.',
 };
 
-
-
-
+// A file opened by mistake: DRAFT → cancelled outright; ACTIVE (no live
+// collections) → its debt is reversed in the ledger, its plan, promises and
+// open tasks close with it. The reason goes into the audit row.
 export function CancelFileButton({ file }: { file: ReceivableFileItem }) {
   const queryClient = useQueryClient();
   const active = file.status === 'ACTIVE';

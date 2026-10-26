@@ -6,10 +6,10 @@ import { findFinancialAuditActors, findFinancialAuditRows } from '../repositorie
 import type { AuthContext } from '../security/authContext.js';
 import { istanbulDayStart } from './localDate.util.js';
 
-
-
-
-
+// GET /admin/financial-audit — the financial trail for SYSTEM_ADMIN and
+// GENERAL_MANAGER (VIEW_FINANCIAL_AUDIT). Read-only over audit_logs.
+// Customer names are withheld from SYSTEM_ADMIN: §13.2 keeps that role out
+// of customer data, so it sees the customer number only.
 export const getFinancialAuditTrail = async (actor: AuthContext, query: FinancialAuditQueryInput): Promise<FinancialAuditPage> => {
   const { rows, total } = await findFinancialAuditRows(
     {

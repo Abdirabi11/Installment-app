@@ -10,17 +10,17 @@ import { decrypt, encrypt } from '../security/encryption.js';
 import { DomainError, ForbiddenError, UnauthorizedError } from '../security/errors.js';
 
 const IDEMPOTENCY_HEADER = 'idempotency-key';
-export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000; 
-
-
-
+export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000; // purged by the idempotency-gc job — §12.2
+// How long a claimed-but-unfinished request blocks retries of the same key.
+// Well above the 10 s business-transaction timeout, so a slow request is never
+// overtaken; it only matters when a process died mid-request.
 const CLAIM_LEASE_MS = 2 * 60 * 1000;
 
-
-
+// Marks a handler as idempotency-enforcing, so a test can walk the router and
+// prove that every write route carries one (test/idempotency.routes.test.ts).
 export const IDEMPOTENCY_MARKER = Symbol.for('alacak-takip.idempotency');
 
-
+// Deterministic across retries regardless of client JSON key ordering.
 const stableStringify = (value: unknown): string => {
   if (Array.isArray(value)) {
     return `[${value.map(stableStringify).join(',')}]`;
@@ -33,10 +33,10 @@ const stableStringify = (value: unknown): string => {
   return JSON.stringify(value);
 };
 
-
-
-
-
+// HMAC, not a bare hash: request bodies carry national IDs, tax numbers and
+// the like, and an unkeyed SHA-256 of a mostly-known body is brute-forceable
+// back to an 11-digit TCKN. Keyed with BLIND_INDEX_KEY under a distinct
+// label, so the value is useless without the server's key.
 const computeRequestHash = (req: Request): string =>
   createHmac('sha256', Buffer.from(env.BLIND_INDEX_KEY, 'base64'))
     .update(`idempotency-request:v1:${req.method}:${req.originalUrl}:${stableStringify(req.body)}`)
@@ -48,30 +48,30 @@ const isEncrypted = (body: unknown): body is { enc: string } =>
   typeof body === 'object' && body !== null && !Array.isArray(body) && typeof (body as { enc?: unknown }).enc === 'string';
 
 export type IdempotencyOptions = {
-  
-  
-  
+  // The response carries a secret (e.g. a temporary password): store it
+  // AES-256-GCM-encrypted rather than as plain JSON, so the replay cache
+  // never becomes a second, plaintext copy of it.
   sensitiveResponse?: boolean;
 };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// ══════════ INV-13 — every write endpoint is idempotent under retry ══════════
+// Claim first, then execute:
+//   1. INSERT an IN_PROGRESS record for the key. The primary key makes this
+//      the serialisation point: of two concurrent requests with one key (the
+//      double-click), exactly one inserts and runs; the other sees the claim.
+//   2. A request that finds a COMPLETED record for the same user and body
+//      gets the stored response replayed — the handler never runs again.
+//      One that finds a live IN_PROGRESS claim gets 409 + Retry-After.
+//   3. On a 2xx the response is stored (COMPLETED) *before* it is sent, so no
+//      retry can slip into a gap between "responded" and "recorded". On any
+//      other outcome the claim is released: a failed request did nothing, and
+//      the client must be able to retry it with the same key (e.g. after a
+//      step-up, or once a validation problem is fixed).
+// Residual gap, stated plainly: the business transaction and step 3 are not
+// atomic. If the process dies after the commit but before the record is
+// stored, the claim lapses after CLAIM_LEASE_MS and a retry would run again.
+// Collection keeps its own unique idempotencyKey column as a DB backstop for
+// exactly that case on the money path.
 export const idempotent = (options: IdempotencyOptions = {}): RequestHandler => {
   const handler: RequestHandler = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const key = req.header(IDEMPOTENCY_HEADER);
@@ -94,7 +94,7 @@ export const idempotent = (options: IdempotencyOptions = {}): RequestHandler => 
       return;
     }
     if (!claimed) {
-      return; 
+      return; // claim() already responded (replay / 409) or failed via its own error
     }
 
     let settled = false;
@@ -103,7 +103,7 @@ export const idempotent = (options: IdempotencyOptions = {}): RequestHandler => 
         .deleteMany({ where: { key, userId, status: 'IN_PROGRESS' } })
         .catch((err: unknown) => logWithContext('error', 'failed to release idempotency claim', { key, error: errMsg(err) }));
 
-    
+    // Every handler (and the error middleware) responds via res.status().json().
     const originalJson = res.json.bind(res);
     res.json = ((body: unknown) => {
       if (settled) {
@@ -126,8 +126,8 @@ export const idempotent = (options: IdempotencyOptions = {}): RequestHandler => 
             },
           })
           .catch((err: unknown) => {
-            
-            
+            // The request succeeded; say so. The claim stays IN_PROGRESS until
+            // its lease lapses, so an immediate retry gets 409, not a re-run.
             logWithContext('error', 'failed to store idempotent response', { key, error: errMsg(err) });
           })
           .finally(() => originalJson(body));
@@ -137,8 +137,8 @@ export const idempotent = (options: IdempotencyOptions = {}): RequestHandler => 
       return res;
     }) as typeof res.json;
 
-    
-    
+    // A response that never went through res.json (e.g. a closed connection)
+    // must not leave a claim blocking retries for the full lease.
     res.on('close', () => {
       if (!settled) {
         settled = true;
@@ -152,7 +152,7 @@ export const idempotent = (options: IdempotencyOptions = {}): RequestHandler => 
   return handler;
 };
 
-
+// The default for every write route whose response holds no secret.
 export const idempotencyMiddleware: RequestHandler = idempotent();
 
 const errMsg = (err: unknown): unknown => (err instanceof Error ? err.message : err);
@@ -160,8 +160,8 @@ const errMsg = (err: unknown): unknown => (err instanceof Error ? err.message : 
 const isUniqueViolation = (err: unknown): boolean =>
   err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
 
-
-
+// Returns true when this request now owns the key and should run. Otherwise
+// it has already answered the client (replay or 409) and returns false.
 const claim = async (key: string, userId: string, endpoint: string, requestHash: string, res: Response): Promise<boolean> => {
   for (let attempt = 0; attempt < 2; attempt++) {
     const now = new Date();
@@ -186,10 +186,10 @@ const claim = async (key: string, userId: string, endpoint: string, requestHash:
 
     const existing = await prisma.idempotencyRecord.findUnique({ where: { key } });
     if (!existing) {
-      continue; 
+      continue; // released between our insert and read — claim again
     }
     if (existing.expiresAt <= now) {
-      
+      // Expired but not yet garbage-collected: it no longer protects anything.
       await prisma.idempotencyRecord.deleteMany({ where: { key, expiresAt: { lte: now } } });
       continue;
     }
@@ -209,7 +209,7 @@ const claim = async (key: string, userId: string, endpoint: string, requestHash:
       return false;
     }
 
-    
+    // IN_PROGRESS. A live lease means the original is still running.
     if (existing.lockedUntil && existing.lockedUntil > now) {
       const retryAfter = Math.max(1, Math.ceil((existing.lockedUntil.getTime() - now.getTime()) / 1000));
       res.setHeader('Retry-After', String(retryAfter));
@@ -218,8 +218,8 @@ const claim = async (key: string, userId: string, endpoint: string, requestHash:
       });
       return false;
     }
-    
-    
+    // Lapsed lease: the original died mid-request. Take it over — atomically,
+    // so two retries can't both do so.
     const takeover = await prisma.idempotencyRecord.updateMany({
       where: { key, status: 'IN_PROGRESS', lockedUntil: existing.lockedUntil },
       data: { lockedUntil: new Date(now.getTime() + CLAIM_LEASE_MS) },

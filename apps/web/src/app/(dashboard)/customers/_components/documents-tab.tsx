@@ -37,8 +37,8 @@ export function DocumentsTab({ customerId }: { customerId: string }) {
     queryFn: () => searchDocuments({ customerId, page, pageSize }),
   });
 
-  
-  
+  // §18/§37: every download issues a fresh short-lived (5 min) signed URL
+  // and is audited server-side — never a stored/reused URL.
   const downloadMutation = useMutation({
     mutationFn: getDocumentDownloadUrl,
     onSuccess: (result) => {

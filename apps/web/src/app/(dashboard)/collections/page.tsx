@@ -30,8 +30,8 @@ type CancelledFilter = '' | 'active' | 'cancelled';
 
 export default function CollectionsPage() {
   const searchParams = useSearchParams();
-  
-  
+  // Dashboard links open the non-cancelled payments (?cancelled=false), the
+  // set its collection figures add up.
   const [cancelledFilter, setCancelledFilter] = useState<CancelledFilter>(() => {
     const c = searchParams.get('cancelled');
     return c === 'false' ? 'active' : c === 'true' ? 'cancelled' : '';

@@ -26,10 +26,10 @@ const conflictDetails = (error: unknown): CustomerConflictDetails | null => {
   };
 };
 
-
-
-
-
+// §13.1: a person is registered once. When the TCKN / VKN / phone already
+// belongs to a customer, say where — and either link to the profile (the
+// caller can already open it) or tell them to ask ACCOUNTING / GM for
+// branch access instead of registering a second one.
 export function CustomerSaveError({ error }: { error: unknown }) {
   const conflict = conflictDetails(error);
   if (!conflict) {

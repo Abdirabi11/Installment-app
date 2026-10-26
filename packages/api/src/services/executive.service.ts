@@ -25,11 +25,11 @@ import type { AuthContext } from '../security/authContext.js';
 import { ForbiddenError } from '../security/errors.js';
 import { istanbulDate, toLocalDate } from './localDate.util.js';
 
-
-
-
-
-
+// Who may see the summary, and of what (§13.1): GENERAL_MANAGER and
+// ACCOUNTING every branch; a BRANCH_MANAGER only their own branch — every
+// figure, the trend and the personnel list are computed over it alone, so
+// no other branch's data is ever read for them. The scope comes from the
+// token, never from the request. Agents and SYSTEM_ADMIN are refused.
 const resolveExecutiveScope = (auth: AuthContext): ExecutiveScope => {
   switch (auth.role) {
     case Role.GENERAL_MANAGER:
@@ -47,13 +47,13 @@ const resolveExecutiveScope = (auth: AuthContext): ExecutiveScope => {
 
 const TREND_MONTHS = 6;
 
-
-
-
-
-
-
-
+// Keyed by scope — dashboard:v1:<branchId|ALL>:executive:… — so a branch
+// manager's summary and the all-branches one never share an entry, and
+// invalidateDashboardCache's per-branch and "ALL" patterns clear both on
+// CollectionPosted; same 60s TTL. The version segment changes with the
+// payload shape (v3: scopeBranchId, personnelPerformance; v4:
+// monthOutlook; v5: receivableTypeSplit) so an entry cached in an older
+// shape is never served to the new client.
 const CACHE_TTL_SECONDS = 60;
 const cacheKey = (scope: ExecutiveScope, asOf: string, dateFrom: string, dateTo: string): string =>
   `dashboard:v1:${scope.branchId ?? 'ALL'}:executive:v5:${asOf}:${dateFrom}:${dateTo}`;
@@ -118,7 +118,7 @@ export const getExecutiveSummary = async (auth: AuthContext, query: ExecutiveSum
 
   const totalRow = rows.find((r) => r.branchId === null);
   if (!totalRow) {
-    
+    // GROUPING SETS (…, ()) always yields the grand-total row.
     throw new Error('executive summary: grand-total row missing');
   }
   const total = toFigures(totalRow);
@@ -173,8 +173,8 @@ export const getExecutiveSummary = async (auth: AuthContext, query: ExecutiveSum
       missedThisMonth: outlook.missedThisMonth.toString(),
       expectedNextMonth: outlook.expectedNextMonth.toString(),
     },
-    
-    
+    // Same snapshot and scope as `total`; throws if the slices do not add
+    // up to it (a ReceivableType the query does not split on).
     receivableTypeSplit: splitByReceivableType(totalRow.byType, {
       activeFileCount: totalRow.activeFileCount,
       totalDebt: totalRow.totalDebt,

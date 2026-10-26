@@ -5,9 +5,9 @@ import { usePathname } from 'next/navigation';
 
 import { useAuthStore } from '@/store/auth.store';
 
-
-
-
+// The two halves of "Güvenlik & Denetim". Security events are SYSTEM_ADMIN
+// only (MANAGE_USERS); the financial trail is also open to the
+// GENERAL_MANAGER (VIEW_FINANCIAL_AUDIT), who sees just that tab.
 const TABS = [
   { label: 'Güvenlik Olayları', href: '/admin/audit-logs', adminOnly: true },
   { label: 'Finansal Denetim', href: '/admin/financial-audit', adminOnly: false },

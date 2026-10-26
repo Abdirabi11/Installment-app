@@ -3,11 +3,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setupHarness, type Harness, type Json } from './support/moneyHarness.js';
 import { uniqueTestPhone, uniqueTestTckn, uniqueTestVkn } from './support/identity.js';
 
-
-
-
-
-
+// Required customer record (client, 2026-10): name, phone and address for every
+// customer, a T.C. Kimlik No for a person, a Vergi No for a company. On
+// create the shared schema refuses the request (400); on update the record
+// the PATCH would leave behind is checked (422), so an older customer
+// without these can still be edited once the edit supplies them.
 let h: Harness;
 let seq = 0;
 
@@ -37,7 +37,7 @@ const withoutKey = (body: Record<string, unknown>, key: string): Record<string, 
   return rest;
 };
 
-
+// VALIDATION_ERROR's details are the ZodError issues; the field is the first path segment.
 const issueFields = (body: Json): string[] => {
   const details: unknown = (body.error as { details?: unknown } | undefined)?.details;
   return Array.isArray(details) ? (details as Array<{ path: unknown[] }>).map((i) => String(i.path[0])) : [];
@@ -94,7 +94,7 @@ describe('create', () => {
 
 describe('update', () => {
   it('an older customer missing address and TCKN cannot be saved until the edit supplies them', async () => {
-    await h.freshCustomer(); 
+    await h.freshCustomer(); // inserted directly, like a record from before the rule: no address, no TCKN
     const legacy = h.customer;
     const newPhone = uniqueTestPhone();
     const phoneOnly = await h.call(h.manager, 'PATCH', `/customers/${legacy.id}`, { phone: newPhone });
@@ -102,13 +102,13 @@ describe('update', () => {
     expect(phoneOnly.body.error?.code).toBe('CUSTOMER_REQUIRED_FIELDS_MISSING');
     expect(phoneOnly.body.error?.message).toContain('address');
     expect(phoneOnly.body.error?.message).toContain('nationalId');
-    
+    // Nothing was written.
     expect((await h.prisma.customer.findUniqueOrThrow({ where: { id: legacy.id } })).phone).not.toBe(newPhone);
 
     const fixed = await h.call(h.manager, 'PATCH', `/customers/${legacy.id}`, { phone: newPhone, address: ADDRESS, nationalId: uniqueTestTckn() });
     expect(fixed.status, JSON.stringify(fixed.body)).toBe(200);
 
-    
+    // Once complete, an unrelated edit goes through on its own.
     const later = await h.call(h.manager, 'PATCH', `/customers/${legacy.id}`, { notes: 'not' });
     expect(later.status, JSON.stringify(later.body)).toBe(200);
   });

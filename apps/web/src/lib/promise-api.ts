@@ -9,7 +9,7 @@ export const searchPromises = async (params: PromiseSearchParams): Promise<Promi
   return response.data;
 };
 
-
+// §13.2 "Add interaction / promise". amount: minor-unit string.
 export type CreatePromiseRequest = {
   customerId: string;
   fileId?: string;
@@ -24,7 +24,7 @@ export type CreatePromiseRequest = {
 export const createPromise = async (input: CreatePromiseRequest, idempotencyKey: string): Promise<PaymentPromise> =>
   (await apiClient.post<PaymentPromise>('/promises', input, idempotencyHeaders(idempotencyKey))).data;
 
-
-
+// The only manual transition (§8): PENDING → CANCELLED. KEPT, PARTIALLY_KEPT
+// and BROKEN are set by the evaluator from the money actually collected.
 export const cancelPromise = async (id: string, note: string, idempotencyKey: string): Promise<PaymentPromise> =>
   (await apiClient.patch<PaymentPromise>(`/promises/${id}`, { status: 'CANCELLED', note }, idempotencyHeaders(idempotencyKey))).data;

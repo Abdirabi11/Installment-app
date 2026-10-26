@@ -31,23 +31,23 @@ import { NotFoundError } from '../security/errors.js';
 import { toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits } from './money.util.js';
 
-
-
-
-
-
-
+// ══════════ Adli Muhasebe — the case file of one finding (§12.4) ══════════
+// Everything the rules and the tools may look at, loaded once per finding
+// and confined to the finding's customer (the investigation scope). Each
+// row exists twice: as the domain's bigint input to the rules, and as an
+// allowlisted view parsed through the shared .strict() schemas — the only
+// form a tool ever returns.
 
 export type ForensicScopeEntity = { entityType: string; entityId: string };
 
 export type ForensicCase = {
   finding: ForensicFindingView;
   checkName: ReconciliationCheckName;
-  
+  // null when the finding's record no longer resolves to a customer.
   scope: {
     customerId: string;
     fileIds: ReadonlySet<string>;
-    
+    // The audit_logs (entityType, entityId) pairs that belong to the scope.
     entities: readonly ForensicScopeEntity[];
     entityIds: ReadonlySet<string>;
   } | null;
@@ -58,7 +58,7 @@ export type ForensicCase = {
 };
 
 const minor = (d: Prisma.Decimal): bigint => decimalToMinorUnits(d);
-
+// @db.Date columns arrive as UTC midnight; the calendar day is the UTC one.
 const isoDay = (d: Date): string => d.toISOString().slice(0, 10);
 
 const toFindingView = (f: FindingRow, scope: ForensicCase['scope']): ForensicFindingView =>
@@ -153,7 +153,7 @@ export const loadForensicCase = async (findingId: string): Promise<ForensicCase>
   const files = await findScopeFiles(customerId);
   const fileIds = files.map((f) => f.id);
   const currencyOfFile = new Map(files.map((f) => [f.id, f.currency]));
-  
+  // Installments are loaded by these files' ids, so every one has a file here.
   const fileCurrency = (fileId: string): string => {
     const currency = currencyOfFile.get(fileId);
     if (currency === undefined) throw new Error(`forensic case: installment of file ${fileId} outside the loaded scope`);

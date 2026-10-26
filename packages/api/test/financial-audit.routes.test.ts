@@ -5,10 +5,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createActiveFile, day, post, setupHarness, type Actor, type Harness } from './support/moneyHarness.js';
 
-
-
-
-
+// GET /admin/financial-audit — the financial trail, for SYSTEM_ADMIN and
+// GENERAL_MANAGER. Built on a fresh branch: a file is opened and activated,
+// a payment posted and another posted then cancelled, all through the real
+// API, so the rows read back are exactly what the services wrote.
 let h: Harness;
 let gm: Actor;
 let admin: Actor;
@@ -18,7 +18,7 @@ let customerNo: string;
 let customerName: string;
 let cancelledId: string;
 
-
+// Today in İstanbul, as the screen's date filter means it.
 const istanbulToday = (offsetDays = 0): string => new Date(Date.now() + 3 * 3_600_000 + offsetDays * 86_400_000).toISOString().slice(0, 10);
 
 beforeAll(async () => {
@@ -36,7 +36,7 @@ beforeAll(async () => {
   gm = await make('GENERAL_MANAGER', 'gm');
   admin = await make('SYSTEM_ADMIN', 'admin');
 
-  
+  // 1.200,00 file: 200,00 down payment + two installments of 500,00.
   ({ fileId } = await createActiveFile(
     h,
     '120000',
@@ -80,7 +80,7 @@ const trail = async (actor: Actor, query: string): Promise<FinancialAuditPage> =
   return res.body as unknown as FinancialAuditPage;
 };
 
-
+// Everything this suite's agent and manager did, newest first.
 const mine = async (actor: Actor, extra = ''): Promise<FinancialAuditEntry[]> => {
   const byAgent = await trail(actor, `userId=${h.agent.id}&pageSize=100${extra}`);
   const byManager = await trail(actor, `userId=${h.manager.id}&pageSize=100${extra}`);
@@ -91,7 +91,7 @@ describe('GET /admin/financial-audit', () => {
   it('shows who did what, on which file and customer, for how much and why', async () => {
     const rows = await mine(gm);
     const actions = rows.map((r) => r.action).sort();
-    
+    // The down payment taken at activation is recorded in the plan.activate row, not as its own posting.
     expect(actions).toEqual(['collection.cancel', 'collection.post', 'collection.post', 'file.create', 'plan.activate'].sort());
 
     const agentName = (await h.prisma.user.findUniqueOrThrow({ where: { id: h.agent.id } })).fullName;
@@ -121,7 +121,7 @@ describe('GET /admin/financial-audit', () => {
 
   it('filters by action type', async () => {
     const posts = await trail(gm, `userId=${h.agent.id}&action=collection.post`);
-    expect(posts.items.length).toBe(2); 
+    expect(posts.items.length).toBe(2); // the two postings (the down payment lives in plan.activate)
     expect(posts.items.every((r) => r.action === 'collection.post')).toBe(true);
     expect((await trail(gm, `userId=${h.agent.id}&action=refund.issue`)).total).toBe(0);
   });
@@ -143,7 +143,7 @@ describe('GET /admin/financial-audit', () => {
     expect(res.status).toBe(200);
     const ids = (res.body['items'] as Array<{ id: string }>).map((a) => a.id);
     expect(ids).toEqual(expect.arrayContaining([h.agent.id, h.manager.id]));
-    expect(ids).not.toContain(gm.id); 
+    expect(ids).not.toContain(gm.id); // has done nothing financial
   });
 
   it('refuses branch staff and accounting, and rejects bad filters', async () => {

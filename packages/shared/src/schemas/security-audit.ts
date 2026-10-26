@@ -2,10 +2,10 @@ import { z } from 'zod';
 
 import { paginationSchema } from './common.js';
 
-
-
-
-
+// §14.1 — the four categories the admin security screen surfaces. Distinct
+// from the financial AuditLog's own action vocabulary (plan.activate,
+// collection.post, ...); these are auth/authz failures, not business
+// mutations.
 export const securityEventTypeSchema = z.enum([
   'LOGIN_FAILED',
   'STEP_UP_FAILED',

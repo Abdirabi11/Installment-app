@@ -17,9 +17,9 @@ const STATUS: Record<AdvanceStatus, { label: string; className: string }> = {
   VOIDED: { label: 'Geçersiz (tahsilat iptal)', className: 'bg-slate-200 text-slate-500' },
 };
 
-
-
-
+// The customer's advances (overpayments held on account) — balances the
+// engine will actually let a refund or an application draw on, and the
+// history of each (GET /customers/:id/advances).
 export function AdvancesTab({ customerId }: { customerId: string }) {
   const [applying, setApplying] = useState<CustomerAdvance | null>(null);
   const query = useQuery({ queryKey: customerAdvancesKey(customerId), queryFn: () => getCustomerAdvances(customerId) });

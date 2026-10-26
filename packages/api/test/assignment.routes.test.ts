@@ -3,16 +3,16 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setupHarness, type Harness } from './support/moneyHarness.js';
 import { uniqueTestPhone, uniqueTestTckn } from './support/identity.js';
 
-
-
-
-
+// Customers and files may only be assigned to an active collection agent or
+// branch manager of their own branch (assignee.util.ts). Before, any user id
+// was stored as given — an agent could plant a file on the accounting user,
+// the admin, or a colleague in another branch.
 let h: Harness;
-let colleague: string; 
-let inactiveColleague: string; 
-let foreignAgent: string; 
+let colleague: string; // active agent, same branch
+let inactiveColleague: string; // deactivated agent, same branch
+let foreignAgent: string; // active agent, other branch
 let foreignBranch: string;
-let branchAccountant: string; 
+let branchAccountant: string; // wrong role, right branch
 
 const makeUser = async (name: string, role: 'COLLECTION_AGENT' | 'BRANCH_MANAGER', branchId: string, isActive = true): Promise<string> =>
   (
@@ -27,8 +27,8 @@ beforeAll(async () => {
   colleague = await makeUser('colleague', 'COLLECTION_AGENT', h.branch.id);
   inactiveColleague = await makeUser('gone', 'COLLECTION_AGENT', h.branch.id, false);
   foreignAgent = await makeUser('foreign', 'COLLECTION_AGENT', foreignBranch);
-  
-  
+  // An ACCOUNTING user who happens to carry this branch id — right branch,
+  // wrong role: still not someone a collection file can be assigned to.
   branchAccountant = (
     await h.prisma.user.create({
       data: { email: `${h.tag.toLowerCase()}-acct-in-branch@example.com`, passwordHash: 'x', fullName: `${h.tag} acct`, role: 'ACCOUNTING', branchId: h.branch.id },
@@ -101,7 +101,7 @@ describe('customer assignment', () => {
   it('an unrelated edit does not fail on an assignment made before the rule existed', async () => {
     const ok = await newCustomer(colleague, 'C-LEGACY');
     const id = ok.body['id'] as string;
-    await h.prisma.customer.update({ where: { id }, data: { assignedUserId: foreignAgent } }); 
+    await h.prisma.customer.update({ where: { id }, data: { assignedUserId: foreignAgent } }); // legacy data
     const res = await h.call(h.manager, 'PATCH', `/customers/${id}`, { phone: uniqueTestPhone() });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
   });

@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { paginationSchema } from './common.js';
 
-
+// Mirrors the Prisma Role / Permission enums (packages/api/prisma/schema.prisma).
 export const roleSchema = z.enum(['COLLECTION_AGENT', 'BRANCH_MANAGER', 'ACCOUNTING', 'GENERAL_MANAGER', 'SYSTEM_ADMIN']);
 export type RoleInput = z.infer<typeof roleSchema>;
 
@@ -18,10 +18,10 @@ export const permissionSchema = z.enum([
 ]);
 export type PermissionInput = z.infer<typeof permissionSchema>;
 
-
-
-
-
+// Which roles a permission can be granted to — the roles of the §13.2
+// operation it unlocks. The API enforces this (admin.service.ts →
+// rolesEligibleForPermission in rbac.ts); this copy lets the admin screen
+// show it up front. rbac.test.ts fails if the two ever disagree.
 export const PERMISSION_ELIGIBLE_ROLES: Readonly<Record<PermissionInput, readonly RoleInput[]>> = {
   DEBT_REDUCE: ['GENERAL_MANAGER'],
   DEBT_WRITE_OFF: ['GENERAL_MANAGER'],
@@ -33,9 +33,9 @@ export const PERMISSION_ELIGIBLE_ROLES: Readonly<Record<PermissionInput, readonl
   FILE_CLOSE: ['BRANCH_MANAGER', 'GENERAL_MANAGER'],
 };
 
-
-
-
+// §13.1: agents and branch managers are scoped to a branch and cannot work
+// without one; ACCOUNTING / GENERAL_MANAGER / SYSTEM_ADMIN are not
+// branch-scoped, and a branchId on them would only mislead.
 const BRANCH_SCOPED_ROLES: readonly RoleInput[] = ['COLLECTION_AGENT', 'BRANCH_MANAGER'];
 export const isBranchScopedRole = (role: RoleInput): boolean => BRANCH_SCOPED_ROLES.includes(role);
 
@@ -75,19 +75,19 @@ export type UserSessionParamInput = z.infer<typeof userSessionParamSchema>;
 export const userPermissionParamSchema = z.object({ userId: z.string().uuid(), permission: permissionSchema });
 export type UserPermissionParamInput = z.infer<typeof userPermissionParamSchema>;
 
-
-
-
+// Every security-relevant admin action states why — it lands in the audit
+// row's note (§14), so "who removed this manager's cancel right, and why"
+// is answerable from the log alone.
 const reasonSchema = z.string().trim().min(3).max(500);
 
 export const adminReasonSchema = z.object({ reason: reasonSchema });
 export type AdminReasonInput = z.infer<typeof adminReasonSchema>;
 
-
-
-
-
-
+// PATCH /admin/users/:userId — the administrator corrects a user's name
+// and/or sign-in email (MANAGE_USERS). Same rules as createUserSchema; the
+// reason goes to the audit row. Role and branch are not here: they change
+// what the account may see and do, so they go through
+// changeUserAccessSchema, behind a 2FA step-up.
 export const updateUserSchema = z
   .object({
     fullName: z.string().trim().min(1).max(200).optional(),
@@ -98,9 +98,9 @@ export const updateUserSchema = z
   .refine((v) => v.fullName !== undefined || v.email !== undefined, { message: 'Nothing to update: give fullName and/or email', path: ['fullName'] });
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;
 
-
-
-
+// POST /admin/users/:userId/access — role and/or branch (MANAGE_USER_SECURITY:
+// SYSTEM_ADMIN with a fresh 2FA step-up). The whole target state is given:
+// role, and branchId exactly when the role is branch-scoped (as on create).
 export const changeUserAccessSchema = z
   .object({
     role: roleSchema,
@@ -120,15 +120,15 @@ export type ChangeUserAccessInput = z.infer<typeof changeUserAccessSchema>;
 
 export const grantPermissionSchema = z.object({
   permission: permissionSchema,
-  
-  
+  // Optional expiry for a temporary grant; must be in the future (checked
+  // again server-side against the request's own clock).
   expiresAt: z.coerce.date().optional(),
   reason: reasonSchema,
 });
 export type GrantPermissionInput = z.infer<typeof grantPermissionSchema>;
 
-
-
+// ── Şube Yönetimi (MANAGE_BRANCHES: SYSTEM_ADMIN, GENERAL_MANAGER) ──
+// code: the short unique branch code (e.g. AVC), stored upper-case.
 const branchCodeSchema = z
   .string()
   .trim()
@@ -148,4 +148,4 @@ export const updateBranchSchema = z
   .refine((v) => v.code !== undefined || v.name !== undefined, { message: 'Nothing to update: give code and/or name', path: ['name'] });
 export type UpdateBranchInput = z.infer<typeof updateBranchSchema>;
 
-
+// DELETE takes only the reason (adminReasonSchema).

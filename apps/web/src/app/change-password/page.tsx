@@ -13,16 +13,16 @@ import { changePassword } from '@/lib/auth-api';
 import { getApiErrorMessage } from '@/lib/errors';
 import { useAuthStore } from '@/store/auth.store';
 
-
+// changePasswordSchema (shared) plus a client-only "type it twice" check.
 const formSchema = changePasswordSchema.and(z.object({ confirmPassword: z.string() })).refine(
   (v) => v.newPassword === v.confirmPassword,
   { message: 'Şifreler eşleşmiyor', path: ['confirmPassword'] },
 );
 type FormValues = z.infer<typeof formSchema>;
 
-
-
-
+// Outside the (dashboard) shell on purpose: an account on a temporary
+// password is refused by every other route, so this page restores the
+// session itself rather than through the shell.
 export default function ChangePasswordPage() {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
@@ -37,8 +37,8 @@ export default function ChangePasswordPage() {
       }
       setChecking(false);
     });
-    
-    
+    // Runs once on mount, like the dashboard shell's session restore.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const {

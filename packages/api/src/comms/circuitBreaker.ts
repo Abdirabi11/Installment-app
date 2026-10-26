@@ -1,16 +1,16 @@
 import type { MessageSender, OutboundMessage, SendResult } from './types.js';
 
-
-
-
-
-
-
-
-
-
-
-
+// §17 "Circuit breaker per provider." When a provider is down, every send
+// would otherwise wait out its own timeout and the notification workers
+// would spend their time stalled on a dead endpoint. After
+// `failureThreshold` consecutive failures the breaker OPENs: sends fail
+// instantly (CircuitOpenError, no provider call), BullMQ retries them later
+// with backoff, and the rest of the worker keeps moving. After `openMs` one
+// trial send is let through (HALF_OPEN): success closes the breaker,
+// failure opens it again for another `openMs`.
+//
+// State is per process: each worker instance judges the provider on its
+// own traffic. `now` is injected so tests can move time.
 export class CircuitOpenError extends Error {
   constructor(provider: string, retryAtMs: number) {
     super(`Circuit open for ${provider}; next attempt allowed at ${new Date(retryAtMs).toISOString()}`);

@@ -8,15 +8,15 @@ import { formatMinorUnits } from '@/lib/money-format';
 import type { ReceivableFileItem } from '@/lib/file-types';
 
 type RemainderDispositionProps = {
-  remainder: bigint | null; 
+  remainder: bigint | null; // null: the server reported a remainder the preview did not see
   currency: string;
   selected: CollectionFormValues['dispositionKind'];
   register: UseFormRegister<CollectionFormValues>;
-  offsetFiles: ReceivableFileItem[] | undefined; 
+  offsetFiles: ReceivableFileItem[] | undefined; // undefined while loading
   offsetError: string | undefined;
   showRequired: boolean;
-  
-  
+  // Flagging an overpayment for refund is for supervisors only — the server
+  // refuses it from a collection agent (REFUND_DISPOSITION_REQUIRES_SUPERVISOR).
   allowRefund: boolean;
 };
 
@@ -38,8 +38,8 @@ const OPTIONS = [
   },
 ] as const;
 
-
-
+// INV-7: an overpayment is never dropped — posting cannot go ahead until
+// the agent says where the rest goes.
 export function RemainderDisposition({
   remainder,
   currency,

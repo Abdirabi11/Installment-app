@@ -2,13 +2,13 @@ import type { FinancialAuditAction, FinancialAuditActor, FinancialAuditPage } fr
 
 import { apiClient } from './api-client';
 
-
-
-
+// rbacMiddleware('VIEW_FINANCIAL_AUDIT') limits these to SYSTEM_ADMIN and
+// GENERAL_MANAGER server-side; the page checks the role first so other
+// roles never send the request.
 export type FinancialAuditParams = {
   action?: FinancialAuditAction;
   userId?: string;
-  dateFrom?: string; 
+  dateFrom?: string; // YYYY-MM-DD, a whole İstanbul day
   dateTo?: string;
   page?: number;
   pageSize?: number;

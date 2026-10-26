@@ -16,25 +16,25 @@ type ReasonActionProps<T> = {
   tone?: 'danger' | 'default';
   disabled?: boolean;
   disabledReason?: string;
-  
+  // Called with the stated reason and this action's Idempotency-Key.
   run: (reason: string, idempotencyKey: string) => Promise<T>;
-  
-  
+  // Present for MANAGE_USER_SECURITY / step-up operations: a
+  // STEP_UP_REQUIRED refusal prompts for a TOTP code and retries once.
   requestStepUp?: () => Promise<void>;
   onSuccess: (result: T) => void;
   errorMessages?: Readonly<Record<string, string>>;
-  
+  // Replaces the default trigger styling (e.g. a compact link-style button).
   triggerClassName?: string;
-  
-  
+  // A stricter minimum than adminReasonSchema's, for endpoints that ask for
+  // more (e.g. cancelling a file: 10 characters).
   minReasonLength?: number;
 };
 
-
-
-
-
-
+// Every admin write states why (adminReasonSchema — it becomes the audit
+// row's note). One Idempotency-Key per intended action: kept across a
+// failed attempt, a double-click and the step-up retry (the server releases
+// the key on any non-2xx), renewed only after a success so the next,
+// different action gets its own.
 export function ReasonAction<T>({
   label,
   title,

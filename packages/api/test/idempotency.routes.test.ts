@@ -10,15 +10,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { uniqueTestPhone, uniqueTestTckn } from './support/identity.js';
 
-
-
-
+// INV-13 — "every write endpoint is idempotent under retry" — through the
+// real app against live Postgres and Redis. The scenario that matters: a
+// double-click on a bad connection sends the same request twice, at once.
 const envPath = fileURLToPath(new URL('../.env', import.meta.url));
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(readFileSync(envPath, 'utf-8'));
 if (!match?.[1]) {
   throw new Error('idempotency.routes.test.ts requires a real DATABASE_URL in packages/api/.env to run against');
 }
-process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; 
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
 
 const TAG = `IDEM-${Date.now()}`;
 const today = { year: new Date().getUTCFullYear(), month: new Date().getUTCMonth() + 1, day: new Date().getUTCDate() };
@@ -148,10 +148,10 @@ afterAll(async () => {
   await prisma.$disconnect();
 }, 60_000);
 
+// ── Structure: no write route can be added without idempotency ────────────
 
-
-
-
+// Routes deliberately without Idempotency-Key, each for a stated reason.
+// Adding a write route anywhere else without the middleware fails this test.
 const EXEMPT: Record<string, string> = {
   'POST /auth/login': 'pre-authentication; the middleware keys records per user',
   'POST /auth/login/totp': 'pre-authentication; the challenge token is itself single-use state',
@@ -193,13 +193,13 @@ describe('every write route enforces Idempotency-Key', () => {
     const missing = writes.filter((r) => !r.idempotent && !(`${r.method} ${r.path}` in EXEMPT)).map((r) => `${r.method} ${r.path}`);
     expect(missing, `write routes without idempotency: ${missing.join(', ')}`).toEqual([]);
 
-    
+    // The exemption list must not rot: every entry is a real, non-idempotent route.
     const exemptNow = writes.filter((r) => !r.idempotent).map((r) => `${r.method} ${r.path}`);
     expect(exemptNow.sort()).toEqual(Object.keys(EXEMPT).sort());
   });
 });
 
-
+// ── Behaviour ──────────────────────────────────────────────────────────────
 
 const createRequests = () => {
   const suffix = randomUUID().slice(0, 8);
@@ -246,10 +246,10 @@ describe('a double-click creates exactly one record', () => {
         expect(r.body.error?.code).toBe('IDEMPOTENCY_REQUEST_IN_PROGRESS');
         expect(Number(r.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
       }
-      
+      // Every 201 describes the same single row.
       expect(new Set(created.map((r) => r.body['id'])).size).toBe(1);
 
-      
+      // A later retry (the connection came back) replays the original.
       const retry = await call('POST', path, agent, body, key);
       expect(retry.status).toBe(201);
       expect(retry.headers.get('idempotent-replayed')).toBe('true');
@@ -287,11 +287,11 @@ describe('key rules', () => {
     const key = `${TAG}-release-${randomUUID()}`;
     const { path, body } = createRequests().customer;
 
-    const invalid = await call('POST', path, agent, { ...body, phone: '1' }, key); 
+    const invalid = await call('POST', path, agent, { ...body, phone: '1' }, key); // fails validation
     expect(invalid.status).toBe(400);
     expect(await prisma.idempotencyRecord.count({ where: { key } })).toBe(0);
 
-    
+    // Same key, now a valid body: not "key reused" — the failed attempt left nothing behind.
     expect((await call('POST', path, agent, body, key)).status).toBe(201);
   });
 
@@ -317,7 +317,7 @@ describe('key rules', () => {
     const key = `${TAG}-inflight-${randomUUID()}`;
     const { path, body } = createRequests().customer;
     expect((await call('POST', path, agent, body, key)).status).toBe(201);
-    
+    // Put the record back to "in progress, lease live", as it is mid-request.
     await prisma.idempotencyRecord.update({
       where: { key },
       data: { status: 'IN_PROGRESS', lockedUntil: new Date(Date.now() + 60_000) },
@@ -386,10 +386,10 @@ describe('idempotency-gc', () => {
       ],
     });
 
-    const purged = await purgeExpiredIdempotencyRecords(now, 2); 
+    const purged = await purgeExpiredIdempotencyRecords(now, 2); // batch of 2 → several rounds
     expect(purged).toBeGreaterThanOrEqual(5);
     expect(await prisma.idempotencyRecord.count({ where: { key: { startsWith: `${TAG}-gc-old` } } })).toBe(0);
     expect(await prisma.idempotencyRecord.count({ where: { key: `${TAG}-gc-live` } })).toBe(1);
-    expect(await purgeExpiredIdempotencyRecords(now, 2)).toBe(0); 
+    expect(await purgeExpiredIdempotencyRecords(now, 2)).toBe(0); // rerun is a no-op
   });
 });

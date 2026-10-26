@@ -29,16 +29,16 @@ const getPublicKey = async (): Promise<KeyLike> => {
   return cachedPublicKey;
 };
 
-
+// ══════════ Access token (15 min, RS256) — §6.1 ══════════
 
 const accessTokenPayloadSchema = z.object({
   sub: z.string().uuid(),
   role: z.nativeEnum(Role),
   branchId: z.string().uuid().nullable(),
   sessionId: z.string().uuid(),
-  
-  
-  
+  // Whether the session behind this token passed 2FA (Session.mfaAt) — read
+  // by assertMfaSatisfied on every request. Tokens minted before this claim
+  // existed decode as false, so they stop working for mandatory-MFA roles.
   mfa: z.boolean().default(false),
 });
 
@@ -58,9 +58,9 @@ export const verifyAccessToken = async (token: string): Promise<AccessTokenPaylo
   const key = await getPublicKey();
   try {
     const { payload } = await jwtVerify(token, key, { algorithms: [ALG] });
-    
-    
-    
+    // Challenge and enrollment tokens share this signing key; they carry a
+    // `purpose` and an access token never does. Refuse them explicitly
+    // rather than relying on their missing role claim to fail parsing.
     if (payload['purpose'] !== undefined) {
       throw new TokenInvalidError();
     }
@@ -76,9 +76,9 @@ export const verifyAccessToken = async (token: string): Promise<AccessTokenPaylo
   }
 };
 
-
-
-
+// ══════════ MFA challenge token (5 min, RS256, purpose-scoped) ══════════
+// Bridges password verification and TOTP verification during login without
+// creating a Session — it can never be used as an access token.
 
 const MFA_PURPOSE = 'mfa_challenge';
 
@@ -109,12 +109,12 @@ export const verifyMfaChallenge = async (token: string): Promise<MfaChallengePay
   }
 };
 
-
-
-
-
-
-
+// ══════════ TOTP enrollment token (10 min, RS256, purpose-scoped) ══════════
+// Issued by /auth/login instead of a session when a mandatory-MFA role has
+// no TOTP yet. Its only use is to start and finish enrollment — it is not an
+// access token (verifyAccessToken refuses any token with a purpose) and not
+// an MFA challenge (different purpose), so a password alone never yields a
+// session for these roles.
 
 const TOTP_ENROLLMENT_PURPOSE = 'totp_enrollment';
 

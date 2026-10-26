@@ -2,10 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createActiveFile, post, setupHarness, type Harness } from './support/moneyHarness.js';
 
-
-
-
-
+// §39 the header bell: the 10:00 daily due reminder (runDailyDueReminder,
+// the sweep queue's daily-due-reminder job) and the caller's own inbox.
+// Real Postgres; the harness branch is this suite's own, so its counts are
+// exact even though the job runs over the whole test database.
 let h: Harness;
 let today: { year: number; month: number; day: number };
 let run: typeof import('../src/services/staffNotification.service.js').runDailyDueReminder;
@@ -19,8 +19,8 @@ beforeAll(async () => {
   ({ runDailyDueReminder: run } = await import('../src/services/staffNotification.service.js'));
   today = istanbulDate(new Date());
 
-  
-  
+  // Two of the agent's patients due today (one partly paid already), one
+  // due tomorrow (not counted).
   const dueToday = async (total: string) =>
     createActiveFile(h, total, { planType: 'CUSTOM', count: 1, intervalType: 'MONTHLY', firstDueDate: today, customLines: [{ dueDate: today, amount: total }] });
   const a = await dueToday('2000000');
@@ -34,7 +34,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
-  await h.close(); 
+  await h.close(); // users are deleted, their notifications with them
 }, 60_000);
 
 const inbox = async (actor: Harness['agent']): Promise<Inbox> => {
@@ -54,7 +54,7 @@ describe('daily due reminder', () => {
       type: 'DAILY_DUE_REMINDER',
       link: '/#banko',
       readAt: null,
-      body: 'Bugün vadesi gelen 2 hastanız var. Toplam beklenen tahsilat: 45.000,00 ₺.', 
+      body: 'Bugün vadesi gelen 2 hastanız var. Toplam beklenen tahsilat: 45.000,00 ₺.', // 15.000 + 30.000 still open
       payload: { date: iso, scope: 'AGENT', branchId: h.branch.id, patientCount: 2, installmentCount: 2, totals: [{ currency: 'TRY', amount: '4500000' }] },
     });
 
@@ -63,7 +63,7 @@ describe('daily due reminder', () => {
       payload: { scope: 'BRANCH', branchId: h.branch.id, patientCount: 2, unassignedPatientCount: 0, totals: [{ currency: 'TRY', amount: '4500000' }] },
     });
 
-    
+    // Accounting has no branch digest.
     expect((await inbox(h.accounting)).items).toEqual([]);
   });
 
@@ -77,14 +77,14 @@ describe('daily due reminder', () => {
 describe('the inbox', () => {
   it('marking read: own notification only, idempotent, unread count follows', async () => {
     const [n] = (await inbox(h.agent)).items;
-    expect((await h.call(h.manager, 'POST', `/notifications/${n!.id}/read`)).status).toBe(404); 
+    expect((await h.call(h.manager, 'POST', `/notifications/${n!.id}/read`)).status).toBe(404); // someone else's
 
     const first = await h.call(h.agent, 'POST', `/notifications/${n!.id}/read`);
     expect(first.status).toBe(200);
     const readAt = first.body['readAt'] as string;
     expect(readAt).not.toBeNull();
     const again = await h.call(h.agent, 'POST', `/notifications/${n!.id}/read`);
-    expect(again.body['readAt']).toBe(readAt); 
+    expect(again.body['readAt']).toBe(readAt); // the first read time is kept
     expect((await inbox(h.agent)).unreadCount).toBe(0);
     expect((await inbox(h.manager)).unreadCount).toBe(1);
   });

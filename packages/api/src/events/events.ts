@@ -2,8 +2,8 @@ import { EventEmitter } from 'node:events';
 
 import { logWithContext } from '../observability/logger.js';
 
-
-
+// §11 — exact catalogue. Not event sourcing: the ledger is the source of
+// truth, these are notifications about things that already committed.
 export type DomainEvent =
   | {
       type: 'CollectionPosted';
@@ -13,11 +13,11 @@ export type DomainEvent =
         customerId: string;
         amount: string;
         currency: string;
-        
-        
-        
-        
-        
+        // §11.2's fan-out handler needs branchId to invalidate the right
+        // dashboard cache slot and to emit dashboard:invalidate to
+        // branch:{id} — added here rather than looked up in the handler so
+        // the handler stays a lightweight consumer of what already
+        // happened, not a second query against ReceivableFile.
         branchId: string;
         assignedUserId: string | null;
       };
@@ -38,20 +38,20 @@ export type DomainEvent =
 export type DomainEventType = DomainEvent['type'];
 export type DomainEventOf<T extends DomainEventType> = Extract<DomainEvent, { type: T }>;
 
-
-
-
-
-
+// §11.1: events are emitted after commit, never inside the transaction —
+// services collect pending events and flush them on success (see
+// collection.service.ts's persistAndEmitEvent). This emitter is the "flush"
+// step; it is not itself transactional or durable — DomainEventLog is the
+// durable trail, written by the caller before calling emit().
 class DomainEventEmitter {
   private readonly emitter = new EventEmitter();
 
   on<T extends DomainEventType>(type: T, handler: (event: DomainEventOf<T>) => void | Promise<void>): void {
     this.emitter.on(type, (event: DomainEventOf<T>) => {
-      
-      
-      
-      
+      // Handlers never do work inline (§11.1) — they only ever enqueue a
+      // BullMQ job. If even that throws (e.g. Redis unreachable), it must
+      // not crash the process or block sibling handlers; it's logged and
+      // swallowed here rather than left as an unhandled rejection.
       Promise.resolve(handler(event)).catch((err: unknown) => {
         logWithContext('error', `domain event handler failed for ${type}`, {
           error: err instanceof Error ? err.message : err,

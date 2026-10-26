@@ -17,17 +17,17 @@ type EnrollFormProps = {
   onSuccess: () => void;
 };
 
-
-
-
-
+// §6.1 forced enrollment for ACCOUNTING / GENERAL_MANAGER / SYSTEM_ADMIN.
+// Three screens: set up the authenticator, confirm a code, save the
+// recovery codes. The session is only stored after the user confirms the
+// codes are saved — they are never shown again.
 export function EnrollForm({ enrollmentToken, onBack, onSuccess }: EnrollFormProps) {
   const setSession = useAuthStore((s) => s.setSession);
   const [completed, setCompleted] = useState<EnrollmentCompleteResponse | null>(null);
 
-  
-  
-  
+  // Explicit button, not an on-mount effect: every start call generates a
+  // new secret, and a double-run effect would show one the server already
+  // replaced.
   const start = useMutation({ mutationFn: () => loginEnrollStart(enrollmentToken) });
 
   const {

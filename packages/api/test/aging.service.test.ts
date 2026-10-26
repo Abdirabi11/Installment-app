@@ -7,16 +7,16 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { uniqueTestPhone } from './support/identity.js';
 
-
-
-
-
+// §12.2's nightly jobs against live Postgres, with a chunk size of 2 so a
+// handful of fixture rows crosses several chunk boundaries. Both jobs scan
+// the whole table, so every assertion looks only at this file's own rows —
+// never at the jobs' global counts.
 const envPath = fileURLToPath(new URL('../.env', import.meta.url));
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(readFileSync(envPath, 'utf-8'));
 if (!match?.[1]) {
   throw new Error('aging.service.test.ts requires a real DATABASE_URL in packages/api/.env to run against');
 }
-process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; 
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
 
 const TAG = `AGE-${Date.now()}`;
 const CHUNK = 2;
@@ -31,7 +31,7 @@ let userId: string;
 let customerId: string;
 const fileIds: string[] = [];
 
-
+// A calendar day `offset` days from `today`, as stored in Installment.dueDate (@db.Date).
 const day = (offset: number): Date => new Date(Date.UTC(today.year, today.month - 1, today.day + offset));
 
 const makeFile = async (
@@ -93,13 +93,13 @@ afterAll(async () => {
 describe('dailyStatusSweep (chunked)', () => {
   it('rolls every candidate across chunk boundaries, leaves the rest alone, and is idempotent on rerun', async () => {
     const { ids } = await makeFile('SWEEP', [
-      { offset: -1, amount: '100.00', paid: '0.00', status: 'PENDING' }, 
-      { offset: 0, amount: '100.00', paid: '0.00', status: 'PENDING' }, 
-      { offset: -2, amount: '100.00', paid: '0.00', status: 'DUE_TODAY' }, 
-      { offset: -3, amount: '100.00', paid: '40.00', status: 'PARTIAL' }, 
-      { offset: 10, amount: '100.00', paid: '0.00', status: 'PENDING' }, 
-      { offset: 5, amount: '100.00', paid: '30.00', status: 'PARTIAL' }, 
-      { offset: -9, amount: '100.00', paid: '0.00', status: 'OVERDUE' }, 
+      { offset: -1, amount: '100.00', paid: '0.00', status: 'PENDING' }, // -> OVERDUE
+      { offset: 0, amount: '100.00', paid: '0.00', status: 'PENDING' }, // -> DUE_TODAY
+      { offset: -2, amount: '100.00', paid: '0.00', status: 'DUE_TODAY' }, // -> OVERDUE
+      { offset: -3, amount: '100.00', paid: '40.00', status: 'PARTIAL' }, // -> PARTIAL_OVERDUE
+      { offset: 10, amount: '100.00', paid: '0.00', status: 'PENDING' }, // unchanged
+      { offset: 5, amount: '100.00', paid: '30.00', status: 'PARTIAL' }, // unchanged
+      { offset: -9, amount: '100.00', paid: '0.00', status: 'OVERDUE' }, // not a candidate
     ]);
 
     const first = await aging.dailyStatusSweep(today, now, CHUNK);
@@ -117,9 +117,9 @@ describe('dailyStatusSweep (chunked)', () => {
     ]);
     const [raced, untouched] = ids as [string, string];
 
-    
-    
-    
+    // Simulate a collection posting landing right after the sweep reads the
+    // chunk containing `raced`: it is now fully paid. (Patched by hand, not
+    // vi.spyOn — Prisma's delegates are proxies that spyOn's restore breaks.)
     const delegate = prisma.installment;
     const realFindMany = delegate.findMany;
     const racingFindMany = async (args: Parameters<typeof realFindMany>[0]) => {
@@ -140,8 +140,8 @@ describe('dailyStatusSweep (chunked)', () => {
   });
 
   it('completes an ACTIVE file whose balance is already zero once one of its installments changes status', async () => {
-    
-    
+    // A stale PARTIAL row that is in fact fully paid — the inconsistency this
+    // defensive check exists for.
     const { fileId, ids } = await makeFile('SETTLED', [
       { offset: -40, amount: '100.00', paid: '100.00', status: 'PAID' },
       { offset: -1, amount: '100.00', paid: '100.00', status: 'PARTIAL' },
@@ -161,10 +161,10 @@ describe('dailyStatusSweep (chunked)', () => {
 describe('agingTaskGenerator (chunked, bulk insert)', () => {
   it('creates one task per overdue installment+bucket across chunks, skips unassigned files, and never duplicates on rerun', async () => {
     const { fileId, ids } = await makeFile('TASKS', [
-      { offset: -3, amount: '100.00', paid: '0.00', status: 'OVERDUE' }, 
-      { offset: -20, amount: '100.00', paid: '0.00', status: 'OVERDUE' }, 
-      { offset: -45, amount: '100.00', paid: '50.00', status: 'PARTIAL_OVERDUE' }, 
-      { offset: 10, amount: '100.00', paid: '0.00', status: 'PENDING' }, 
+      { offset: -3, amount: '100.00', paid: '0.00', status: 'OVERDUE' }, // EARLY
+      { offset: -20, amount: '100.00', paid: '0.00', status: 'OVERDUE' }, // FOLLOW_UP
+      { offset: -45, amount: '100.00', paid: '50.00', status: 'PARTIAL_OVERDUE' }, // SERIOUS
+      { offset: 10, amount: '100.00', paid: '0.00', status: 'PENDING' }, // not overdue
     ]);
     const { fileId: unassignedFileId } = await makeFile('UNASSIGNED', [{ offset: -3, amount: '100.00', paid: '0.00', status: 'OVERDUE' }], false);
 

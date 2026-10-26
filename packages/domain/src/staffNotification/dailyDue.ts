@@ -2,22 +2,22 @@ import { formatCount, formatMinorUnits, STAFF_NOTIFICATION_TYPE_LABELS, type Dai
 
 import type { LocalDate } from '../schedule/localDate.js';
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// Günlük vade hatırlatması (client, 2026-10) — 10:00 İstanbul. Pure: the
+// caller injects today's open installments (effective due date = today,
+// §8.1) and the active staff; this decides who is told what.
+//
+// Scope is §13.1's, the same as the Banko Ekranı the notification links to:
+//   - a COLLECTION_AGENT hears about the files assigned to them in their
+//     own branch (an agent's scope is branch AND assignee — a file assigned
+//     to them in another branch is not on their screen, so not in their
+//     count);
+//   - every BRANCH_MANAGER of a branch hears the branch's totals, including
+//     patients no agent of that branch was told about (unassigned, or
+//     assigned to someone who is not an active agent there);
+//   - nobody else, and nobody with nothing due — an empty reminder is
+//     noise.
+// Patients are distinct customers; amounts are what is still open, summed
+// per currency (never across currencies).
 
 export type DueTodayInstallment = {
   readonly installmentId: string;
@@ -25,7 +25,7 @@ export type DueTodayInstallment = {
   readonly branchId: string;
   readonly assignedUserId: string | null;
   readonly currency: string;
-  readonly remaining: bigint; 
+  readonly remaining: bigint; // minor units still open
 };
 
 export type DigestStaffMember = {
@@ -90,7 +90,7 @@ export const buildDailyDueDigests = (input: {
     digests.push({ userId, title: STAFF_NOTIFICATION_TYPE_LABELS.DAILY_DUE_REMINDER, body: dailyDueMessage(payload), payload });
   };
 
-  
+  // Agents: their own files in their own branch.
   const byAgent = new Map<string, DueTodayInstallment[]>();
   for (const i of open) {
     if (!remindedByAgent(i)) continue;
@@ -111,7 +111,7 @@ export const buildDailyDueDigests = (input: {
     });
   }
 
-  
+  // Branch managers: the whole branch.
   const byBranch = new Map<string, DueTodayInstallment[]>();
   for (const i of open) {
     const list = byBranch.get(i.branchId) ?? [];

@@ -15,8 +15,8 @@ describe('socket join rate limiter (sliding window)', () => {
     expect(limiter.tryAcquire(0)).toBe(true);
     expect(limiter.tryAcquire(500)).toBe(true);
     expect(limiter.tryAcquire(999)).toBe(false);
-    expect(limiter.tryAcquire(1_000)).toBe(true); 
-    expect(limiter.tryAcquire(1_400)).toBe(false); 
+    expect(limiter.tryAcquire(1_000)).toBe(true); // the t=0 join has aged out
+    expect(limiter.tryAcquire(1_400)).toBe(false); // t=500 is still inside
     expect(limiter.tryAcquire(1_500)).toBe(true);
   });
 

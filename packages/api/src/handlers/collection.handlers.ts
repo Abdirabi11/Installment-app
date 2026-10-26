@@ -28,8 +28,8 @@ const requestMeta = (req: Request) => ({
 const requireIdempotencyKey = (req: Request): string => {
   const key = req.header('idempotency-key');
   if (!key) {
-    
-    
+    // Belt and suspenders — idempotencyMiddleware already enforces this
+    // upstream, but the handler must not proceed without it either.
     throw new DomainError('IDEMPOTENCY_KEY_REQUIRED', 'Idempotency-Key header is required');
   }
   return key;
@@ -47,7 +47,7 @@ export const postCollectionHandler = async (req: Request, res: Response): Promis
   const { fileId } = req.params as unknown as FileIdParamInput;
   const input = req.body as PostCollectionInput;
   const idempotencyKey = requireIdempotencyKey(req);
-  
+  // "Today" computed once per request and threaded down — §4.2.
   const collection = await postCollection(auth, fileId, input, idempotencyKey, getTraceContext(), requestMeta(req), new Date());
   res.status(201).json(collection);
 };

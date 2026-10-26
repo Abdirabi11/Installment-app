@@ -21,11 +21,11 @@ import { useAuthStore } from '@/store/auth.store';
 
 const formatDate = (iso: string): string => new Date(iso).toLocaleDateString('tr-TR');
 
-
-
-
-
-
+// §13.1 shared customer profile. A customer has one home branch; another
+// branch works the same profile — and opens its own files — only through a
+// grant ACCOUNTING or GENERAL_MANAGER makes here, with a reason that lands
+// in the audit trail. Branch staff see who else has access; the override
+// controls appear for ACCOUNTING / GM only (the server enforces the rule).
 export function BranchAccessPanel({ customerId }: { customerId: string }) {
   const role = useAuthStore((s) => s.user?.role);
   const canManage = canManageCustomerBranchAccess(role);
@@ -49,7 +49,7 @@ export function BranchAccessPanel({ customerId }: { customerId: string }) {
   const { homeBranch, grants } = query.data;
   const active = grants.filter((g) => g.revokedAt === null);
   const revoked = grants.filter((g) => g.revokedAt !== null);
-  
+  // Nothing to say to branch staff about an unshared customer.
   if (!canManage && active.length === 0) return null;
 
   return (

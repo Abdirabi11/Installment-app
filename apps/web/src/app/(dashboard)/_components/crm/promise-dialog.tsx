@@ -46,16 +46,16 @@ type Values = z.input<typeof schema>;
 type Parsed = z.output<typeof schema>;
 
 type PromiseDialogProps = {
-  customer?: PickedCustomer; 
+  customer?: PickedCustomer; // fixed (customer card); otherwise picked here
   initialChannel?: ChannelInput;
   initialFileId?: string;
-  
-  
+  // From the Görüşme Asistanı, already in input format ("2500,50",
+  // "YYYY-MM-DD"); empty when the AI found none. Labelled as AI proposals.
   initialAmount?: string;
   initialPromisedAt?: string;
   aiWarnings?: readonly InteractionDraftWarning[];
-  onClose: () => void; 
-  onSaved?: () => void; 
+  onClose: () => void; // cancelled — nothing saved
+  onSaved?: () => void; // defaults to onClose
 };
 
 const QUICK_DATES = [
@@ -65,8 +65,8 @@ const QUICK_DATES = [
   { label: 'Ay sonu', value: () => endOfMonthInput() },
 ] as const;
 
-
-
+// §23 — a customer's promise to pay an amount by a date. Its outcome is
+// never chosen here: see PROMISE_AUTO_STATUS_TEXT.
 export function PromiseDialog({
   customer: fixed,
   initialChannel = 'PHONE',

@@ -2,11 +2,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createActiveFile, day, iso, post, setupHarness, type Harness } from './support/moneyHarness.js';
 
-
-
-
-
-
+// Client requests after the beta pitch, through the real app:
+//  - the patient's name beside every file and collection (list + detail),
+//  - files searchable by patient name,
+//  - GET /reports/monthly-summary (figures are pinned in
+//    monthly-summary.repository.test.ts; here: scope, validation, wiring).
 
 let h: Harness;
 let customerName: string;
@@ -49,7 +49,7 @@ describe('patient name on files', () => {
   it('q finds a file by part of the patient name (case-insensitive) as well as by file number', async () => {
     const file = await oneFile();
     const fileNo = (await h.call(h.agent, 'GET', `/files/${file.fileId}`)).body['fileNo'] as string;
-    
+    // The harness names customers "<tag> Customer <n>": search the unique tail.
     const tail = customerName.split(' ').slice(-2).join(' ').toUpperCase();
     const byName = await h.call(h.agent, 'GET', `/files?q=${encodeURIComponent(`${h.tag} ${tail}`.toLowerCase())}`);
     expect((byName.body['items'] as Array<{ id: string }>).map((f) => f.id)).toContain(file.fileId);
@@ -82,7 +82,7 @@ describe('GET /reports/monthly-summary', () => {
     const file = await oneFile();
     expect((await post(h, h.agent, file.fileId, { amount: '10000' })).status).toBe(201);
     const t = day(0);
-    
+    // A single day is widened to its whole month (wholeMonthRange).
     const res = await h.call(h.agent, 'GET', range(iso(t).slice(0, 10), iso(t).slice(0, 10)));
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     const rows = res.body as unknown as Array<{ month: string | null; collectedAmount: string }>;
@@ -101,7 +101,7 @@ describe('GET /reports/monthly-summary', () => {
     expect(tooLong.body.error?.code).toBe('DATE_RANGE_TOO_LONG');
     const max = await h.call(h.agent, 'GET', range('2023-11-01', '2026-10-31'));
     expect(max.status).toBe(200);
-    expect((max.body as unknown as unknown[]).length).toBe(37); 
+    expect((max.body as unknown as unknown[]).length).toBe(37); // 36 months + total
   });
 
   it('400 without a date range', async () => {

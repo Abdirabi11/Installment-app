@@ -11,7 +11,7 @@ export type CreateInteractionRequest = {
   channel: ChannelInput;
   outcome: InteractionOutcomeInput;
   note?: string;
-  occurredAt?: string; 
+  occurredAt?: string; // ISO instant
 };
 
 export const searchInteractions = async (params: { customerId: string; fileId?: string; page?: number; pageSize?: number }): Promise<InteractionSearchResult> =>
@@ -20,8 +20,8 @@ export const searchInteractions = async (params: { customerId: string; fileId?: 
 export const createInteraction = async (input: CreateInteractionRequest, idempotencyKey: string): Promise<Interaction> =>
   (await apiClient.post<Interaction>('/interactions', input, idempotencyHeaders(idempotencyKey))).data;
 
-
-
+// Görüşme Asistanı. The draft call writes nothing, so it carries no
+// idempotency key — a retried draft is just another proposal.
 export const getAiAssistAvailability = async (): Promise<{ enabled: boolean }> =>
   (await apiClient.get<{ enabled: boolean }>('/interactions/draft/availability')).data;
 

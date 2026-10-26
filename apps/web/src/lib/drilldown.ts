@@ -11,10 +11,10 @@ import {
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMemo } from 'react';
 
-
-
-
-
+// Dashboard drill-down: the chart segments link to /files and /collections
+// with these filters in the URL; the list pages read them back from there.
+// The link builders and the reader live together so both sides always
+// speak the same URL.
 
 export const AGING_LABELS: Record<ExecutiveOverdueBucket, string> = {
   EARLY: '1–7 gün',
@@ -25,12 +25,12 @@ export const AGING_LABELS: Record<ExecutiveOverdueBucket, string> = {
 };
 export const HEALTH_LABELS: Record<FileHealthInput, string> = { ON_TIME: 'Zamanında', OVERDUE: 'Gecikmede' };
 
-
+// dueDateFrom/dueDateTo travel together: one window, one chip.
 export type Drilldown = {
   health?: FileHealthInput;
   agingBucket?: ExecutiveOverdueBucket;
   staffId?: string;
-  type?: ReceivableTypeInput; 
+  type?: ReceivableTypeInput; // Alacak Türü
   dueDateFrom?: string;
   dueDateTo?: string;
 };
@@ -44,56 +44,56 @@ const query = (params: Record<string, string | undefined>): string => {
   return q.toString();
 };
 
-
-
+// Active files, optionally overdue / in an aging bucket / in a branch /
+// assigned to one person.
 export const filesHref = (p: { health?: FileHealthInput; agingBucket?: ExecutiveOverdueBucket; branchId?: string; staffId?: string }): string =>
   `/files?${query({ status: 'ACTIVE', health: p.agingBucket ? 'OVERDUE' : p.health, agingBucket: p.agingBucket, branchId: p.branchId, staffId: p.staffId })}`;
 
-
-
+// Non-cancelled payments, optionally in a date window / branch / posted by
+// one person — the same set the dashboard's collection figures sum.
 export const collectionsHref = (p: { dateFrom?: string; dateTo?: string; branchId?: string; staffId?: string }): string =>
   `/collections?${query({ cancelled: 'false', dateFrom: p.dateFrom, dateTo: p.dateTo, branchId: p.branchId, staffId: p.staffId })}`;
 
-
-
-
+// Active files still owing on an installment whose effective due date
+// (§8.1) falls in [dueDateFrom, dueDateTo] — the month outlook's definition
+// (file.service dueWindowFilters), so a bar opens exactly what it sums.
 export const filesDueHref = (p: { dueDateFrom: string; dueDateTo: string }): string =>
   `/files?${query({ status: 'ACTIVE', dueDateFrom: p.dueDateFrom, dueDateTo: p.dueDateTo })}`;
 
-
-
+// Active files of one Alacak Türü — exactly the files a slice of the
+// dashboard's Tedavi / Ortodonti split counts (its activeFileCount).
 export const filesByTypeHref = (type: ReceivableTypeInput): string => `/files?${query({ status: 'ACTIVE', type })}`;
 
-
+// "2026-10-12" → "2026-10-11" (calendar arithmetic in UTC, no time zone).
 const dayBefore = (ymd: string): string => {
   const [y = 1970, m = 1, d = 1] = ymd.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
 };
 
-
-
+// "Bu Ay Geciken": owed on a day of this month before asOf (today's dues are
+// not late yet). On the 1st there is no such day — no link.
 export const monthOutlookMissedHref = (month: string, asOf: string): string | undefined => {
   const dueDateFrom = `${month}-01`;
   const dueDateTo = dayBefore(asOf);
   return dueDateTo < dueDateFrom ? undefined : filesDueHref({ dueDateFrom, dueDateTo });
 };
 
-
-
+// "Gelecek Ay Beklenen": owed on any day of next month (domain
+// monthOutlookWindow: nextMonthStart … nextMonthEnd).
 export const monthOutlookExpectedHref = (nextMonth: string): string => {
   const { dateFrom, dateTo } = monthRange(nextMonth);
   return filesDueHref({ dueDateFrom: dateFrom, dueDateTo: dateTo });
 };
 
-
+// "2026-09" → the first and last day of that month.
 export const monthRange = (yearMonth: string): { dateFrom: string; dateTo: string } => {
   const [y = 1970, m = 1] = yearMonth.split('-').map(Number);
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
   return { dateFrom: `${yearMonth}-01`, dateTo: `${yearMonth}-${String(last).padStart(2, '0')}` };
 };
 
-
-
+// The list pages' side: health / agingBucket / staffId / type / due window from the URL
+// (malformed values are ignored), and a way to drop one.
 export const useDrilldown = () => {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -107,7 +107,7 @@ export const useDrilldown = () => {
     if (staffId && UUID.test(staffId)) out.staffId = staffId;
     const type = receivableTypeSchema.safeParse(searchParams.get('type'));
     if (type.success) out.type = type.data;
-    
+    // The window only as a pair; the API refuses a malformed or reversed one.
     const dueDateFrom = searchParams.get('dueDateFrom');
     const dueDateTo = searchParams.get('dueDateTo');
     if (dueDateFrom && dueDateTo && ISO_DAY.test(dueDateFrom) && ISO_DAY.test(dueDateTo) && dueDateFrom <= dueDateTo) {
@@ -120,7 +120,7 @@ export const useDrilldown = () => {
   const clear = (key: DrilldownKey): void => {
     const params = new URLSearchParams(searchParams.toString());
     params.delete(key);
-    if (key === 'health') params.delete('agingBucket'); 
+    if (key === 'health') params.delete('agingBucket'); // a bucket only exists within "overdue"
     if (key === 'dueDateFrom' || key === 'dueDateTo') {
       params.delete('dueDateFrom');
       params.delete('dueDateTo');

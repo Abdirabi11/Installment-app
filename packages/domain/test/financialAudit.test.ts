@@ -4,9 +4,9 @@ import { describe, expect, it } from 'vitest';
 
 import { parseLiraDecimal, parseMinorUnits, presentFinancialAuditRow } from '../src/audit/financialAudit.js';
 
-
-
-
+// newValue shapes below are copied from what the services actually write
+// (collection.service, financial.service, fileLifecycle.service,
+// plan.service, file.service and the DEBT backfill migration).
 const row = (action: FinancialAuditAction, newValue: unknown, extra: { note?: string | null; entityAmount?: bigint | null } = {}) =>
   presentFinancialAuditRow({ action, newValue, note: extra.note ?? null, entityAmount: extra.entityAmount ?? null });
 
@@ -38,7 +38,7 @@ describe('parseLiraDecimal', () => {
     expect(parseLiraDecimal('1000')).toBe(100000n);
     expect(parseLiraDecimal('0.01')).toBe(1n);
     expect(parseLiraDecimal('0.10')).toBe(10n);
-    
+    // 0.1 + 0.2 territory: exact.
     expect(parseLiraDecimal('90071992547409.93')).toBe(9007199254740993n);
   });
 
@@ -146,7 +146,7 @@ describe('presentFinancialAuditRow', () => {
       for (const newValue of shapes) {
         const out = row(action, newValue);
         expect(out.amount === null || out.amount >= 0n, `${action} ${JSON.stringify(newValue)}`).toBe(true);
-        expect(out.details.allocationCount).toBeUndefined(); 
+        expect(out.details.allocationCount).toBeUndefined(); // none of these shapes carries an array
       }
     }
     expect(row('collection.post', { amount: 500000 }).amount).toBeNull();

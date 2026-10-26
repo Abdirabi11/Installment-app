@@ -7,10 +7,10 @@ import type { Role } from '@/lib/auth-types';
 
 type MenuItem = { label: string; href: string };
 
-
-
-
-
+// §3's main menu, as of this sprint. Every one of these now has a real
+// page — Görevler/Ödeme Sözleri/Raporlar are new this sprint, and Alacak
+// Dosyaları/Tahsilatlar (previously wired to routes with no page behind
+// them yet) now resolve to real list views too.
 const MENU_ITEMS: MenuItem[] = [
   { label: 'Gösterge Paneli', href: '/' },
   { label: 'Müşteriler', href: '/customers' },
@@ -21,9 +21,9 @@ const MENU_ITEMS: MenuItem[] = [
   { label: 'Raporlar', href: '/reports' },
 ];
 
-
-
-
+// The /admin screens the GENERAL_MANAGER may open — branch management
+// (MANAGE_BRANCHES) and the financial audit trail (VIEW_FINANCIAL_AUDIT) —
+// sit at the end of their main menu.
 const GENERAL_MANAGER_ITEMS: MenuItem[] = [
   { label: 'Şubeler', href: '/admin/branches' },
   { label: 'Finansal Denetim', href: '/admin/financial-audit' },
@@ -36,9 +36,9 @@ const ADMIN_ITEMS: MenuItem[] = [
   { label: 'Güvenlik & Denetim', href: '/admin/audit-logs' },
 ];
 
-
-
-
+// rbac.ts's VIEW_FILE/VIEW_DASHBOARD/VIEW_REPORTS all exclude SYSTEM_ADMIN
+// — it has no financial/customer data access at all (§13.2), so none of
+// this menu applies to that role. It gets exactly one link instead, below.
 const canViewMainMenu = (role: Role): boolean => role !== 'SYSTEM_ADMIN';
 
 type SidebarProps = {
@@ -52,8 +52,8 @@ export function Sidebar({ role, open, onClose }: SidebarProps) {
   const items = canViewMainMenu(role) ? [...MENU_ITEMS, ...(role === 'GENERAL_MANAGER' ? GENERAL_MANAGER_ITEMS : [])] : [];
   const isAdmin = role === 'SYSTEM_ADMIN';
 
-  
-  
+  // Admin sections have nested pages (/admin/users/<id>): prefix match.
+  // "Güvenlik & Denetim" also covers its Finansal Denetim tab.
   const isActive = (href: string): boolean =>
     pathname === href ||
     (href.startsWith('/admin/') && pathname.startsWith(`${href}/`)) ||
@@ -67,9 +67,9 @@ export function Sidebar({ role, open, onClose }: SidebarProps) {
     <>
       {open && <div className="fixed inset-0 z-20 bg-black/30 sm:hidden" onClick={onClose} aria-hidden="true" />}
       <aside
-        
-        
-        
+        // Mobile: an off-canvas drawer (fixed). sm and up: sticky to the
+        // viewport at full height while the page scrolls beside it; a menu
+        // taller than the screen scrolls inside the sidebar itself.
         className={`fixed inset-y-0 left-0 z-30 flex w-64 flex-col overflow-y-auto transform border-r border-slate-200 bg-white transition-transform duration-200 ease-in-out sm:sticky sm:top-0 sm:z-auto sm:h-screen sm:self-start sm:translate-x-0 ${
           open ? 'translate-x-0' : '-translate-x-full'
         }`}

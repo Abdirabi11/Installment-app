@@ -13,9 +13,9 @@ import {
   type Harness,
 } from './support/moneyHarness.js';
 
-
-
-
+// Sprint 3 — plans & activation, through the real routes. Amounts are minor
+// units (kuruş) as strings, as on the wire. Due dates for schedule shape are
+// fixed in 2030 so the assertions don't depend on the day the suite runs.
 
 let h: Harness;
 
@@ -152,8 +152,8 @@ describe('schedule generation', () => {
 describe('activation — the INV-1 gate', () => {
   it('refuses a plan whose installments + down payment ≠ total, and leaves no trace', async () => {
     const fileId = await createDraftFile(h, '100000', '20000');
-    
-    
+    // CUSTOM lines are taken verbatim at creation (INV-1 is not checked for
+    // a draft), so this mismatched draft reaches the gate: 20000 + 70000 ≠ 100000.
     const draft = await createPlan(fileId, {
       planType: 'CUSTOM',
       count: 2,
@@ -228,7 +228,7 @@ describe('activation — down payment and bookkeeping', () => {
     expect(dp?.receiptNo).toBeTruthy();
     expect(await h.prisma.collectionAllocation.count({ where: { collectionId: dp?.id ?? '' } })).toBe(0);
 
-    
+    // The debt first (the whole totalAmount), then the down payment's credit.
     const ledger = await readLedger(h, { fileId: file.fileId });
     expect(ledger).toEqual([
       expect.objectContaining({ entryType: 'DEBT', debit: '100000', credit: '0', sourceType: 'ReceivableFile', sourceId: file.fileId }),
@@ -307,7 +307,7 @@ describe('activation — only once', () => {
     ]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 422]);
     expect(await h.prisma.collection.count({ where: { fileId, isDownPayment: true } })).toBe(1);
-    
+    // One activation's bookkeeping, not two: one DEBT, one down-payment credit.
     expect((await readLedger(h, { fileId })).map((e) => e.entryType)).toEqual(['DEBT', 'COLLECTION']);
     expect(await h.prisma.auditLog.count({ where: { action: 'plan.activate', entityId: planId } })).toBe(1);
     await expectBooksBalance(h);

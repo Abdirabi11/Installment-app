@@ -1,36 +1,36 @@
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// Development data seeder — a realistic, time-travelled book of business so
+// the dashboard, aging report, statements and CRM timelines have something
+// to show: the client's ten İstanbul branches (Avcılar, Agora, Bahçeşehir,
+// Beylikdüzü, Beykent, Skule, Ambarlı, Ataşehir, Sefaköy, İstwest), each
+// with a branch manager and two agents, ~65
+// patients and corporate clients on dental treatment plans, and a payment
+// history that differs per branch so the executive branch comparison has a
+// real spread.
+//
+//   pnpm --filter @alacak-takip/api run seed:dev        (reads packages/api/.env)
+//
+// Safety: refuses to run unless NODE_ENV is explicitly "development" AND
+// DATABASE_URL points at a local database. Every run first WIPES all
+// business data (customers, files, plans, collections, ledger, advances,
+// refunds, promises, tasks, interactions, documents, …) and the users /
+// branches a previous run created (…@dev.alacak.test, owner@example.com,
+// accounting*@example.com, DEV-*), so it can be re-run for a fresh state.
+// Admin accounts and anything else are untouched.
+//
+// Standard logins (password AgentPassword2026!): owner@example.com — the
+// clinic owner, GENERAL_MANAGER with every permission the operation matrix
+// allows that role (§13.2); accounting@example.com — ACCOUNTING lead, plus
+// accounting.staff1/2@example.com (ACCOUNTING, no extra permissions). Both
+// roles require TOTP, enrolled on first login.
+// audit_logs rows stay: they are append-only by design (INV-9).
+//
+// Every financial fact is produced by the real services — createFile,
+// activatePlan, postCollection, applyAdvance, issueRefund, cancelCollection,
+// evaluatePromises, dailyStatusSweep — called with `now` set in the past.
+// Ledger entries, allocations, advances, receipt numbers and installment
+// statuses are therefore exactly what production would have written; the
+// script ends by running the nightly reconciliation and fails if it finds
+// a single mismatch.
 import { randomUUID } from 'node:crypto';
 
 import {
@@ -68,18 +68,18 @@ import { createTask, updateTask } from '../src/services/task.service.js';
 
 const PASSWORD = 'AgentPassword2026!';
 const EMAIL_DOMAIN = 'dev.alacak.test';
-
+// The standard demo logins, outside EMAIL_DOMAIN so they are easy to type.
 const OWNER_EMAIL = 'owner@example.com';
 const ACCOUNTING_EMAIL = 'accounting@example.com';
-
-
+// The rest of the accounting team: the role only, no sensitive permissions
+// (refunds and cancellations stay with the lead, accounting@example.com).
 const ACCOUNTING_STAFF = [
   { email: 'accounting.staff1@example.com', fullName: 'Burak Aydın' },
   { email: 'accounting.staff2@example.com', fullName: 'Selin Koç' },
 ];
 const STANDARD_EMAILS = [OWNER_EMAIL, ACCOUNTING_EMAIL, ...ACCOUNTING_STAFF.map((a) => a.email)];
-
-
+// Everything the operation matrix (§13.2) lets a GENERAL_MANAGER do on
+// top of the role baseline. Each still needs a fresh TOTP step-up at use.
 const OWNER_PERMISSIONS: Permission[] = [
   'RESTRUCTURE_APPROVE',
   'COLLECTION_CANCEL',
@@ -93,7 +93,7 @@ const OWNER_PERMISSIONS: Permission[] = [
 const BRANCH_PREFIX = 'DEV-';
 const META = { ip: '127.0.0.1', userAgent: 'seed-dev-data' } as const;
 
-
+// ══════════ Safety ══════════
 const assertSafeToRun = (): void => {
   if (process.env['NODE_ENV'] !== 'development') {
     throw new Error(`Refusing to seed: NODE_ENV is "${process.env['NODE_ENV'] ?? '(unset)'}", not "development". This script wipes business data.`);
@@ -107,9 +107,9 @@ const assertSafeToRun = (): void => {
   }
 };
 
-
-
-
+// ══════════ Time — everything relative to the real "today" ══════════
+// Business days are UTC calendar dates, exactly as the services compute them
+// (localDate.util.ts toLocalDate); events are stamped 10:00–17:00 Istanbul.
 const NOW = new Date();
 const DAY_MS = 86_400_000;
 const utcMidnight = Date.UTC(NOW.getUTCFullYear(), NOW.getUTCMonth(), NOW.getUTCDate());
@@ -125,7 +125,7 @@ const at = (offset: number, hh = 10, mm = 0): Date => {
 };
 const dayOffsetOf = (d: Date): number => Math.round((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - utcMidnight) / DAY_MS);
 
-
+// Deterministic "randomness" — the same data on every run.
 let seed = 20260929;
 const rand = (): number => {
   seed = (seed + 0x6d2b79f5) | 0;
@@ -136,7 +136,7 @@ const rand = (): number => {
 };
 const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)] as T;
 
-
+// A checksum-valid (but fictitious) TCKN.
 const tckn = (): string => {
   const d = [1 + Math.floor(rand() * 9), ...Array.from({ length: 8 }, () => Math.floor(rand() * 10))];
   const odd = (d[0] ?? 0) + (d[2] ?? 0) + (d[4] ?? 0) + (d[6] ?? 0) + (d[8] ?? 0);
@@ -147,12 +147,12 @@ const tckn = (): string => {
 };
 const vkn = (): string => String(1_000_000_000 + Math.floor(rand() * 8_999_999_999)).slice(0, 10);
 
-
+// ══════════ Wipe ══════════
 const wipe = async (): Promise<void> => {
   const seededUsers = (
     await prisma.user.findMany({ where: { OR: [{ email: { endsWith: `@${EMAIL_DOMAIN}` } }, { email: { in: STANDARD_EMAILS } }] }, select: { id: true } })
   ).map((u) => u.id);
-  
+  // Children before parents; everything business-side goes.
   await prisma.reconciliationFinding.deleteMany({});
   await prisma.domainEventLog.deleteMany({});
   await prisma.notificationDeliveryLog.deleteMany({});
@@ -172,9 +172,9 @@ const wipe = async (): Promise<void> => {
   await prisma.installment.deleteMany({});
   await prisma.installmentPlan.deleteMany({});
   await prisma.receivableFile.deleteMany({});
-  
-  
-  
+  // §13.1 branch-access grants are append-only (trigger). This dev wipe is
+  // the one place they go: the trigger is lifted for this transaction only
+  // (ALTER TABLE is transactional), so a failure leaves it in force.
   await prisma.$transaction([
     prisma.$executeRaw`ALTER TABLE "CustomerBranchAccess" DISABLE TRIGGER customer_branch_access_no_rewrite`,
     prisma.customerBranchAccess.deleteMany({}),
@@ -187,15 +187,15 @@ const wipe = async (): Promise<void> => {
   await prisma.session.deleteMany({ where: { userId: { in: seededUsers } } });
   await prisma.user.deleteMany({ where: { id: { in: seededUsers } } });
   await prisma.branch.deleteMany({ where: { code: { startsWith: BRANCH_PREFIX }, users: { none: {} } } });
-  
+  // Dashboard aggregates are cached in Redis (60 s) — drop them.
   const keys = await redis.keys('dashboard:v1:*');
   if (keys.length > 0) await redis.del(...keys);
   console.log(`• wiped business data and ${seededUsers.length} previously seeded users`);
 };
 
-
-
-
+// ══════════ Organisation ══════════
+// The client's ten branches (all İstanbul), each with a branch manager and
+// two collection agents.
 type Actor = { id: string; name: string; auth: AuthContext };
 const actor = (id: string, name: string, role: Role, branchId: string | null): Actor => ({
   id,
@@ -272,10 +272,10 @@ const seedOrganisation = async (): Promise<Org> => {
   const passwordHash = await hashPassword(PASSWORD);
   const grantor = (await prisma.user.findFirst({ where: { role: 'SYSTEM_ADMIN' }, select: { id: true } }))?.id;
 
-  
-  
-  
-  
+  // `login` is a full address or a name under EMAIL_DOMAIN. Permission
+  // grants go the way admin.service's grantPermission does them: only to a
+  // role the matrix makes eligible, each with its permission.grant audit
+  // row in the same transaction (§13, INV-8).
   const mk = async (login: string, fullName: string, role: Role, branchId: string | null, permissions: Permission[] = []): Promise<Actor> => {
     const email = login.includes('@') ? login : `${login}@${EMAIL_DOMAIN}`;
     for (const permission of permissions) {
@@ -319,11 +319,11 @@ const seedOrganisation = async (): Promise<Org> => {
   return { branches, managers, agents, elif, owner };
 };
 
-
-
-
-
-
+// ══════════ Customers ══════════
+// Patients and corporate clients. The first fourteen carry the hand-written
+// scenarios (targeted payment, manual split, overpayment + refund, advance
+// applied, cancelled payment, weekly plan, …); generated patients below fill
+// every branch out with its own payment-behaviour mix.
 type CustomerSpec = {
   no: string;
   type: 'INDIVIDUAL' | 'COMPANY';
@@ -334,7 +334,7 @@ type CustomerSpec = {
   branch: BranchKey;
   agent: AgentKey;
   consent: boolean;
-  sinceDays: number; 
+  sinceDays: number; // customer since
 };
 
 const SCENARIO_CUSTOMERS: readonly CustomerSpec[] = [
@@ -354,18 +354,18 @@ const SCENARIO_CUSTOMERS: readonly CustomerSpec[] = [
   { no: 'DEV-C014', type: 'INDIVIDUAL', name: 'Elif Aksoy', phone: '05391234514', address: 'Dizdariye Mah. Mimar Sinan Cad. No:9, Büyükçekmece/İstanbul', branch: 'byk', agent: 'tolga', consent: true, sinceDays: 12 },
 ];
 
-
+// ══════════ Files, plans and history ══════════
 type PlanSpec = { count: number; firstDue: number; interval?: 'MONTHLY' | 'WEEKLY' };
 type Payment = { day: number; amount: bigint; method: PaymentMethod; mode?: 'TARGET_LAST_OPEN' | 'MANUAL_TWO'; advance?: 'ADVANCE'; note?: string };
 type FileSpec = {
   customer: string;
   description: string;
   type: 'TEDAVI' | 'ORTODONTI';
-  total: bigint; 
+  total: bigint; // TRY minor units
   downPayment?: bigint;
-  openedDay: number; 
+  openedDay: number; // activation day (negative = past)
   plan: PlanSpec;
-  
+  // Given the installments (seq, due offset, amount), what was paid when.
   payments: (inst: ReadonlyArray<{ seq: number; due: number; amount: bigint }>) => Payment[];
 };
 
@@ -373,16 +373,16 @@ const TL = (n: number): bigint => BigInt(Math.round(n * 100));
 const METHODS: readonly PaymentMethod[] = ['CASH', 'TRANSFER', 'EFT', 'CREDIT_CARD'];
 const before = (inst: { due: number }, days: number) => inst.due - days;
 
-
+// Pay each installment due by today, on the due date or up to 3 days before.
 const onTime = (inst: ReadonlyArray<{ seq: number; due: number; amount: bigint }>): Payment[] =>
   inst.filter((i) => i.due <= 0).map((i) => ({ day: before(i, Math.floor(rand() * 4)), amount: i.amount, method: pick(METHODS) }));
-
+// Paid the first n, then stopped.
 const stoppedAfter = (n: number) => (inst: ReadonlyArray<{ seq: number; due: number; amount: bigint }>): Payment[] => onTime(inst).slice(0, n);
 
 const SCENARIO_FILES: readonly FileSpec[] = [
-  
+  // ── Six months in, stopped paying after two: 3–4 months overdue (90+ bucket) ──
   { customer: 'DEV-C001', description: 'İmplant tedavisi (4 adet)', type: 'TEDAVI', total: TL(36_000), openedDay: -182, plan: { count: 12, firstDue: -165 }, payments: stoppedAfter(2) },
-  
+  // ── Paid late every month, then only half: PARTIAL_OVERDUE ──
   {
     customer: 'DEV-C002', description: 'Ortodonti Tedavisi', type: 'ORTODONTI', total: TL(24_000), openedDay: -175, plan: { count: 8, firstDue: -160 },
     payments: (inst) => [
@@ -390,60 +390,60 @@ const SCENARIO_FILES: readonly FileSpec[] = [
       { day: -8, amount: TL(1_500), method: 'CASH' as const, note: 'Taksidin yarısı' },
     ],
   },
-  
+  // ── Company, large file, never paid a single installment: everything overdue ──
   { customer: 'DEV-C003', description: 'Çalışan ağız ve diş sağlığı anlaşması', type: 'TEDAVI', total: TL(185_000), downPayment: TL(25_000), openedDay: -150, plan: { count: 10, firstDue: -120 }, payments: () => [] },
-  
+  // ── Perfectly on time ──
   { customer: 'DEV-C004', description: 'Zirkonyum kaplama (8 diş)', type: 'TEDAVI', total: TL(54_000), downPayment: TL(9_000), openedDay: -180, plan: { count: 9, firstDue: -150 }, payments: onTime },
-  
+  // ── Paid off in full → COMPLETED ──
   {
     customer: 'DEV-C005', description: 'Diş implantı', type: 'TEDAVI', total: TL(18_000), openedDay: -130, plan: { count: 4, firstDue: -110 },
     payments: (inst) => inst.map((i) => ({ day: Math.min(before(i, 2), -3), amount: i.amount, method: 'CREDIT_CARD' as const })),
   },
-  
+  // ── Overpaid the last installment → COMPLETED + an ADVANCE left over (untouched) ──
   {
     customer: 'DEV-C006', description: 'Kurumsal diş bakım paketi', type: 'TEDAVI', total: TL(60_000), openedDay: -115, plan: { count: 3, firstDue: -90 },
     payments: (inst) => inst.map((i, n) => ({ day: before(i, 1), amount: n === inst.length - 1 ? i.amount + TL(2_750) : i.amount, method: 'TRANSFER' as const, ...(n === inst.length - 1 ? { advance: 'ADVANCE' as const } : {}) })),
   },
-  
+  // ── Two missed, then a TARGETED payment on the newest (older overdue acknowledged) ──
   {
     customer: 'DEV-C007', description: 'Tam ağız rehabilitasyonu', type: 'TEDAVI', total: TL(42_000), openedDay: -92, plan: { count: 6, firstDue: -75 },
     payments: (inst) => [{ day: -5, amount: inst[2]?.amount ?? 0n, method: 'EFT' as const, mode: 'TARGET_LAST_OPEN' as const, note: 'Müşteri 3. taksidi ödemek istedi' }],
   },
-  
+  // ── Recent, on time so far ──
   { customer: 'DEV-C008', description: 'Şeffaf plak ortodonti', type: 'ORTODONTI', total: TL(30_000), openedDay: -58, plan: { count: 6, firstDue: -30 }, payments: onTime },
-  
+  // ── Overdue since ~3 months, a MANUAL split once ──
   {
     customer: 'DEV-C009', description: 'Üst çene protez', type: 'TEDAVI', total: TL(21_000), openedDay: -190, plan: { count: 7, firstDue: -170 },
     payments: (inst) => [
       ...onTime(inst).slice(0, 3),
       { day: (inst[3]?.due ?? -80) + 20, amount: (inst[3]?.amount ?? 0n) / 2n + (inst[4]?.amount ?? 0n) / 2n, method: 'CASH' as const, mode: 'MANUAL_TWO' as const, note: 'İki taksite bölerek ödedi' },
-      
+      // Today — so "collected today" on the dashboard is not zero.
       { day: 0, amount: TL(1_000), method: 'TRANSFER' as const, note: 'Havale dekontu kontrol edildi' },
     ],
   },
-  
+  // ── Company, on time; its overpayment later applied to a second file ──
   {
     customer: 'DEV-C010', description: 'Personel implant programı #1', type: 'TEDAVI', total: TL(96_000), downPayment: TL(16_000), openedDay: -178, plan: { count: 4, firstDue: -150 },
     payments: (inst) => inst.map((i, n) => ({ day: before(i, 2), amount: n === inst.length - 1 ? i.amount + TL(5_000) : i.amount, method: 'TRANSFER' as const, ...(n === inst.length - 1 ? { advance: 'ADVANCE' as const } : {}) })),
   },
   { customer: 'DEV-C010', description: 'Personel implant programı #2', type: 'TEDAVI', total: TL(48_000), openedDay: -40, plan: { count: 6, firstDue: -10 }, payments: () => [] },
-  
+  // ── 30-ish days overdue ──
   { customer: 'DEV-C011', description: 'Diş beyazlatma + dolgu', type: 'TEDAVI', total: TL(9_600), openedDay: -148, plan: { count: 6, firstDue: -125 }, payments: stoppedAfter(4) },
-  
+  // ── On time, weekly plan ──
   { customer: 'DEV-C012', description: 'Periodontal tedavi seansları', type: 'TEDAVI', total: TL(8_400), openedDay: -100, plan: { count: 12, firstDue: -84, interval: 'WEEKLY' }, payments: onTime },
-  
+  // ── Company, 60-ish days overdue ──
   { customer: 'DEV-C013', description: 'Kurumsal check-up anlaşması', type: 'TEDAVI', total: TL(72_000), openedDay: -68, plan: { count: 4, firstDue: -60 }, payments: stoppedAfter(1) },
-  
+  // ── Brand new, first due next month ──
   { customer: 'DEV-C014', description: 'Gülüş tasarımı (lamina)', type: 'TEDAVI', total: TL(27_000), downPayment: TL(3_000), openedDay: -6, plan: { count: 8, firstDue: 24 }, payments: () => [] },
 ];
 
 
-
-
-
-
-
-
+// ══════════ Generated patients — each branch its own behaviour mix ══════════
+// So the executive dashboard's branch comparison has a real spread:
+// Bahçeşehir and Ataşehir pay on time, Beylikdüzü and Sefaköy mostly,
+// Avcılar and Ambarlı are middling, Skule and İstwest slip, Agora carries
+// the overdue weight and Beykent (new, with defaulted payers) trails.
+// 'defaulted' paid only the first installment, then vanished.
 type Behaviour = 'onTime' | 'late' | 'stopped' | 'defaulted' | 'partial' | 'completed' | 'new';
 const BRANCH_MIX: Record<BranchKey, readonly Behaviour[]> = {
   bhc: ['onTime', 'onTime', 'completed', 'onTime', 'completed', 'late'],
@@ -461,7 +461,7 @@ const BRANCH_MIX: Record<BranchKey, readonly Behaviour[]> = {
 const FIRST_NAMES = ['Ali', 'Ayşe', 'Burak', 'Cemile', 'Deniz', 'Ebru', 'Ferhat', 'Gizem', 'Halil', 'İrem', 'Kadir', 'Leyla', 'Melek', 'Necati', 'Özge', 'Pınar', 'Recep', 'Sevgi', 'Tuğba', 'Uğur', 'Volkan', 'Yasemin', 'Zafer', 'Bahar', 'Cengiz', 'Dilek', 'Eren', 'Filiz', 'Gökhan', 'Hande'];
 const LAST_NAMES = ['Acar', 'Bozkurt', 'Coşkun', 'Demirci', 'Erdoğan', 'Güler', 'Işık', 'Karaca', 'Metin', 'Oral', 'Sarı', 'Tekin', 'Uysal', 'Yalçın', 'Zengin', 'Aslan', 'Baysal', 'Cömert', 'Duman', 'Ekinci'];
 const STREETS = ['Atatürk Cad.', 'Cumhuriyet Cad.', 'Gül Sok.', 'Lale Sok.', 'İstiklal Cad.', 'Menekşe Sok.', 'Barış Cad.', 'Papatya Sok.'];
-
+// Treatments with realistic price ranges (TL) and installment counts.
 const TREATMENTS: ReadonlyArray<{ name: string; min: number; max: number; counts: readonly number[] }> = [
   { name: 'İmplant tedavisi', min: 25_000, max: 60_000, counts: [6, 8, 10, 12] },
   { name: 'Ortodonti tedavisi', min: 20_000, max: 45_000, counts: [8, 10, 12] },
@@ -587,7 +587,7 @@ const seedFilesAndHistory = async (org: Org, customers: Map<string, { id: string
     const seeded: SeededFile = { id: file.id, fileNo: file.fileNo, customerId: c.id, agent: c.agent, spec, installments };
     files.push(seeded);
 
-    
+    // History, oldest first, each posted "on the day".
     const payments = spec.payments(installments).filter((p) => p.amount > 0n && p.day <= 0 && p.day >= spec.openedDay).sort((a, b) => a.day - b.day);
     for (const p of payments) {
       const current = await prisma.installment.findMany({ where: { planId: plan.id }, orderBy: { seq: 'asc' } });
@@ -626,8 +626,8 @@ const seedFilesAndHistory = async (org: Org, customers: Map<string, { id: string
     }
   }
 
-  
-  
+  // A mistaken payment, cancelled by the branch manager the next day
+  // (REVERSAL in the ledger — the statement shows both).
   const onTimeFile = files.find((f) => f.spec.customer === 'DEV-C008');
   if (onTimeFile) {
     const oops = await postCollection(
@@ -643,7 +643,7 @@ const seedFilesAndHistory = async (org: Org, customers: Map<string, { id: string
     collections++;
   }
 
-  
+  // Başkent Mobilya's leftover from file #1 applied to file #2; Boğaziçi's stays banked.
   const baskent = customers.get('DEV-C010');
   const second = files.find((f) => f.spec.description.endsWith('#2'));
   if (baskent && second) {
@@ -652,7 +652,7 @@ const seedFilesAndHistory = async (org: Org, customers: Map<string, { id: string
       await applyAdvance(baskent.agent.auth, applyAdvanceSchema.parse({ advanceId: adv.id, fileId: second.id, amount: TL(5_000).toString() }), undefined, META, at(-9, 14, 20));
     }
   }
-  
+  // Accounting refunds part of Boğaziçi Diş Kliniği's overpayment; the rest stays as an advance.
   const bogazici = customers.get('DEV-C006');
   const bogaziciFile = files.find((f) => f.spec.customer === 'DEV-C006');
   if (bogazici && bogaziciFile) {
@@ -669,7 +669,7 @@ const seedFilesAndHistory = async (org: Org, customers: Map<string, { id: string
   return { files, posted };
 };
 
-
+// ══════════ CRM: promises, interactions, tasks ══════════
 const seedCrm = async (org: Org, files: SeededFile[]) => {
   const byCustomer = (no: string) => files.find((f) => f.spec.customer === no);
   let promises = 0;
@@ -696,7 +696,7 @@ const seedCrm = async (org: Org, files: SeededFile[]) => {
     interactions++;
   };
 
-  
+  // Ahmet Kaya — stopped paying; a broken promise, then a fresh one.
   const ahmet = byCustomer('DEV-C001');
   await talk(ahmet, -100, 10, 'PHONE', 'UNREACHABLE', 'Telefon kapalı.');
   await talk(ahmet, -98, 14, 'SMS', 'OTHER', 'Gecikme bildirimi SMS olarak gönderildi.');
@@ -707,14 +707,14 @@ const seedCrm = async (org: Org, files: SeededFile[]) => {
   await talk(ahmet, -3, 12, 'PHONE', 'PROMISE_GIVEN', 'Önümüzdeki hafta 3.000 TL ödeyecek.');
   await promise(ahmet, -3, 5, TL(3_000), 'PHONE', 'Maaş yatınca');
 
-  
+  // Fatma Öztürk — always late but pays; kept most promises.
   const fatma = byCustomer('DEV-C002');
   await talk(fatma, -70, 11, 'PHONE', 'WILL_PAY', 'Her ay 15-20 gün geç ödüyor, bu ay da ödeyecek.');
   await promise(fatma, -60, -45, TL(3_000), 'PHONE');
   await talk(fatma, -15, 15, 'WHATSAPP', 'WILL_PAY_PARTIAL', 'Bu ay taksidin yarısını ödeyebileceğini yazdı.');
   await promise(fatma, -12, -6, TL(3_000), 'WHATSAPP', 'Yarısı bu hafta');
 
-  
+  // Anadolu Yapı — never paid; dispute, legal route looming.
   const anadolu = byCustomer('DEV-C003');
   await talk(anadolu, -110, 10, 'EMAIL', 'OTHER', 'Fatura ve ödeme planı muhasebeye e-postayla iletildi.');
   await talk(anadolu, -85, 11, 'PHONE', 'DISPUTES', 'Anlaşma kapsamı dışındaki tedavilerin faturalandığını iddia ediyor.');
@@ -722,20 +722,20 @@ const seedCrm = async (org: Org, files: SeededFile[]) => {
   await promise(anadolu, -30, -20, TL(20_000), 'PHONE', 'Fatura itirazı çözülürse ödeme');
   await talk(anadolu, -10, 10, 'PHONE', 'LEGAL_MATTER', 'Avukatlarıyla görüşmemizi istediler.');
 
-  
+  // Hüseyin Şahin — targeted payment after a promise.
   const huseyin = byCustomer('DEV-C007');
   await talk(huseyin, -30, 13, 'PHONE', 'UNREACHABLE', null);
   await talk(huseyin, -12, 17, 'PHONE', 'PROMISE_GIVEN', 'Önce 3. taksidi ödemek istiyor.');
   await promise(huseyin, -12, -4, TL(7_000), 'PHONE');
 
-  
+  // İbrahim Doğan — overdue, Beylikdüzü.
   const ibrahim = byCustomer('DEV-C009');
   await talk(ibrahim, -60, 10, 'SMS', 'OTHER', 'Hatırlatma SMS’i.');
   await talk(ibrahim, -58, 11, 'PHONE', 'WILL_PAY', 'Prim ödemesi gelince kapatacağını söylüyor.');
   await talk(ibrahim, -2, 15, 'PHONE', 'PAID_TO_VERIFY', 'Havale yaptığını söylüyor — dekont istendi.');
   await promise(ibrahim, -2, 3, TL(6_000), 'PHONE', 'Dekont gelince kontrol');
 
-  
+  // Zehra Kılıç — no consent to SMS; phone only; a cancelled promise.
   const zehra = byCustomer('DEV-C011');
   await talk(zehra, -25, 14, 'PHONE', 'PROMISE_GIVEN', 'Cuma ödeyecek.');
   const zp = await promise(zehra, -25, 2, TL(1_600), 'PHONE');
@@ -744,17 +744,17 @@ const seedCrm = async (org: Org, files: SeededFile[]) => {
     await promise(zehra, -25, 2, TL(3_200), 'PHONE', 'İki taksit');
   }
 
-  
+  // Ege Tekstil — company, overdue.
   const ege = byCustomer('DEV-C013');
   await talk(ege, -20, 10, 'EMAIL', 'OTHER', 'Mutabakat e-postası gönderildi.');
   await talk(ege, -7, 16, 'PHONE', 'WILL_PAY', 'Müşterilerinden tahsilat bekliyorlar, ay sonu ödeyecekler.');
   await promise(ege, -7, 7, TL(18_000), 'PHONE');
 
-  
+  // A friendly word with the on-time customers too.
   await talk(byCustomer('DEV-C004'), -35, 12, 'SMS', 'OTHER', 'Düzenli ödeme için teşekkür SMS’i.');
   await talk(byCustomer('DEV-C014'), -6, 11, 'IN_PERSON', 'WILL_PAY', 'Tedavi planı ve ödeme takvimi muayenede anlatıldı.');
 
-  
+  // Manual tasks: some open, one in progress, some done.
   const task = async (f: SeededFile | undefined, type: string, due: number, priority: string, owner?: Actor) => {
     if (!f) return null;
     const t = await createTask(f.agent.auth, createTaskSchema.parse({ customerId: f.customerId, fileId: f.id, type, dueDate: ld(due), ownerId: (owner ?? f.agent).id, priority }));
@@ -775,7 +775,7 @@ const seedCrm = async (org: Org, files: SeededFile[]) => {
   console.log(`• ${interactions} interactions, ${promises} promises (1 cancelled), ${tasks} manual tasks`);
 };
 
-
+// ══════════ Back-date "created" timestamps for display ══════════
 const backdateCustomers = async (customers: Map<string, { id: string }>) => {
   for (const spec of CUSTOMERS) {
     const c = customers.get(spec.no);
@@ -783,7 +783,7 @@ const backdateCustomers = async (customers: Map<string, { id: string }>) => {
   }
 };
 
-
+// ══════════ Main ══════════
 const main = async (): Promise<void> => {
   assertSafeToRun();
   console.log(`Seeding development data (today = ${NOW.toISOString().slice(0, 10)})`);
@@ -821,14 +821,14 @@ const main = async (): Promise<void> => {
   const { files } = await seedFilesAndHistory(org, customers);
   await seedCrm(org, files);
 
-  
+  // What the nightly jobs would have done by today.
   const today = ld(0);
   const sweep = await dailyStatusSweep(today, NOW);
   const aging = await agingTaskGenerator(today, NOW);
   const evaluated = await evaluatePromises(today, NOW);
   console.log(`• nightly jobs: status sweep ${JSON.stringify(sweep)}, aging tasks ${JSON.stringify(aging)}, promises ${JSON.stringify(evaluated)}`);
 
-  
+  // Proof: the books reconcile.
   const recon = await runNightlyReconciliation(NOW);
   if (recon.totalMismatches > 0) {
     const findings = await prisma.reconciliationFinding.findMany({ take: 10 });

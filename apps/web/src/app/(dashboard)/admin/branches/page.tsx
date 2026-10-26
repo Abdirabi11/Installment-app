@@ -30,7 +30,7 @@ export default function BranchesPage() {
     );
   }
 
-  
+  // Every branch list (this table, the user screens, the branch filters) reloads.
   const done = (message: string): void => {
     setDialog(null);
     setNotice(message);

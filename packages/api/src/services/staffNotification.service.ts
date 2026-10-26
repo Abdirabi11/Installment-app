@@ -16,9 +16,9 @@ import { NotFoundError } from '../security/errors.js';
 import { localDateToJsDate } from './localDate.util.js';
 import { decimalToMinorUnits } from './money.util.js';
 
-
-
-
+// §39 in-app staff notifications — the header bell. Not §17's customer
+// messages (notification.service.ts): nothing here leaves the system, every
+// row belongs to exactly one user, and a user only ever reads their own.
 
 export const toStaffNotificationDto = (n: StaffNotification): StaffNotificationDto => ({
   id: n.id,
@@ -31,10 +31,10 @@ export const toStaffNotificationDto = (n: StaffNotification): StaffNotificationD
   createdAt: n.createdAt.toISOString(),
 });
 
-
-
-
-
+// ══════════ Daily due reminder — 10:00 İstanbul (sweep queue) ══════════
+// Today's open installments by effective due date (§8.1: a carried
+// remainder is owed on the date it moved to), on the plan in force of an
+// ACTIVE file — exactly what the Banko Ekranı's "Bugün" tab lists.
 const dueTodayRowSchema = z.object({
   installmentId: z.string().uuid(),
   customerId: z.string().uuid(),
@@ -69,9 +69,9 @@ const readDueToday = async (today: LocalDate): Promise<DueTodayInstallment[]> =>
 
 export type DailyDueReminderResult = { recipients: number; created: number };
 
-
-
-
+// Safe to re-run or retry: one row per (day, user) by dedupeKey, inserted
+// with skipDuplicates, and only newly inserted rows are pushed over the
+// socket — a retry after a crash never notifies anyone twice.
 export const runDailyDueReminder = async (today: LocalDate): Promise<DailyDueReminderResult> => {
   const [installments, staff] = await Promise.all([
     readDueToday(today),
@@ -101,7 +101,7 @@ export const runDailyDueReminder = async (today: LocalDate): Promise<DailyDueRem
   return { recipients: digests.length, created: created.length };
 };
 
-
+// ══════════ The caller's own inbox ══════════
 export const listStaffNotifications = async (auth: AuthContext, query: StaffNotificationListQuery): Promise<StaffNotificationListDto> => {
   const [items, unreadCount] = await Promise.all([
     prisma.staffNotification.findMany({
@@ -114,8 +114,8 @@ export const listStaffNotifications = async (auth: AuthContext, query: StaffNoti
   return { items: items.map(toStaffNotificationDto), unreadCount };
 };
 
-
-
+// Marking read is naturally idempotent (the first readAt is kept), and only
+// ever touches the caller's own row — someone else's id is "not found".
 export const markStaffNotificationRead = async (auth: AuthContext, id: string, now: Date): Promise<StaffNotificationDto> => {
   await prisma.staffNotification.updateMany({ where: { id, userId: auth.userId, readAt: null }, data: { readAt: now } });
   const row = await prisma.staffNotification.findFirst({ where: { id, userId: auth.userId } });

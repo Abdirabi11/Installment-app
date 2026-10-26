@@ -9,11 +9,11 @@ import type { NotificationJob } from '../jobs/queues.js';
 import { istanbulDate, localDateToJsDate, toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits } from './money.util.js';
 
-
-
-
-
-
+// ══════════ §17 notifications ══════════
+// One BullMQ job per logical message (NotificationJob). processNotification
+// is its body and is safe to run any number of times: the delivery log's
+// unique dedupeKey records the outcome, and a message that was sent — or
+// deliberately not sent — is never processed again.
 
 export type NotificationDeps = {
   senders: Record<Channel, MessageSender>;
@@ -29,7 +29,7 @@ export type NotificationOutcome =
   | 'skipped-disabled'
   | 'skipped-no-address';
 
-
+// Also the BullMQ jobId, so no ':' (BullMQ rejects it in custom ids).
 export const dedupeKeyFor = (job: NotificationJob): string => {
   switch (job.kind) {
     case 'collection-receipt':
@@ -69,8 +69,8 @@ const customerSelect = {
   channelPreference: true,
 } as const satisfies Prisma.CustomerSelect;
 
-
-
+// Re-read at send time: a reminder queued an hour ago is dropped if the
+// installment has been paid since. null = no longer applicable ("obsolete").
 const loadContext = async (job: NotificationJob, today: LocalDate): Promise<Context | null> => {
   switch (job.kind) {
     case 'collection-receipt': {
@@ -78,8 +78,8 @@ const loadContext = async (job: NotificationJob, today: LocalDate): Promise<Cont
         where: { id: job.collectionId },
         include: { file: { select: { fileNo: true, customer: { select: customerSelect } } } },
       });
-      
-      
+      // No receipt for a cancelled payment, or for money moved out of an
+      // advance (no new cash arrived — §9).
       if (!c || c.cancelledAt || c.fundedByAdvanceId) return null;
       return {
         template: 'COLLECTION_RECEIPT',
@@ -102,7 +102,7 @@ const loadContext = async (job: NotificationJob, today: LocalDate): Promise<Cont
         vars: {
           amountMinor: decimalToMinorUnits(i.amount) - decimalToMinorUnits(i.paidAmount),
           currency: i.plan.file.currency,
-          
+          // §8.1: a carried remainder is owed on the date it moved to.
           date: toLocalDate(i.carriedDueDate ?? i.dueDate),
           fileNo: i.plan.file.fileNo,
         },
@@ -123,9 +123,9 @@ const loadContext = async (job: NotificationJob, today: LocalDate): Promise<Cont
   }
 };
 
-
-
-
+// Preferred channel first, then the other. Automated collection SMS is
+// skipped while the İYS legal gate is off (§17, Q7) — e-mail is still used
+// if the customer has an address.
 type ChannelDecision = { channel: Channel; to: string } | { skip: 'SKIPPED_DISABLED' | 'SKIPPED_NO_ADDRESS' };
 
 export const chooseChannel = (customer: Recipient, template: TemplateName, automatedDebtorSmsEnabled: boolean): ChannelDecision => {
@@ -143,9 +143,9 @@ export const chooseChannel = (customer: Recipient, template: TemplateName, autom
 };
 
 const TERMINAL: ReadonlyArray<string> = ['SENT', 'SKIPPED_NO_CONSENT', 'SKIPPED_DISABLED', 'SKIPPED_NO_ADDRESS'];
-
-
-
+// A SENDING row older than this belongs to a worker that died mid-send; it
+// may be taken over. (Accepted edge: if that worker's provider call did go
+// through, the message is sent twice — at-least-once, never zero.)
 const STALE_SENDING_MS = 10 * 60 * 1000;
 
 const isUniqueViolation = (err: unknown): boolean =>
@@ -163,13 +163,13 @@ const recordSkip = async (
     });
     return true;
   } catch (err) {
-    if (isUniqueViolation(err)) return false; 
+    if (isUniqueViolation(err)) return false; // another run got there first
     throw err;
   }
 };
 
-
-
+// Atomically take ownership of the send. Returns false if another run owns
+// it or already finished it.
 const claim = async (dedupeKey: string, base: Prisma.NotificationDeliveryLogUncheckedCreateInput, now: Date): Promise<boolean> => {
   try {
     await prisma.notificationDeliveryLog.create({ data: { ...base, status: 'SENDING', attempts: 1 } });
@@ -197,7 +197,7 @@ export const processNotification = async (job: NotificationJob, deps: Notificati
   if (!context) return 'obsolete';
   const { template, customer } = context;
 
-  
+  // KVKK: no consent, no message — and the decision is recorded.
   if (!customer.communicationConsent) {
     return (await recordSkip(dedupeKey, template, customer, 'SKIPPED_NO_CONSENT')) ? 'skipped-no-consent' : 'duplicate';
   }
@@ -245,14 +245,14 @@ export const processNotification = async (job: NotificationJob, deps: Notificati
       where: { dedupeKey },
       data: { status: 'FAILED', error: (err instanceof Error ? err.message : String(err)).slice(0, 1000) },
     });
-    throw err; 
+    throw err; // BullMQ retries with backoff; the log says why
   }
 };
 
-
-
-
-
+// ══════════ notification-dispatch (§12.2, hourly) ══════════
+// Finds what should be said today and enqueues one job per message, with
+// the dedupe key as jobId. Messages already recorded are not enqueued again;
+// anything that slips through is still stopped by processNotification.
 export const dispatchDueNotifications = async (
   today: LocalDate,
   enqueue: (job: NotificationJob, jobId: string) => Promise<void>,

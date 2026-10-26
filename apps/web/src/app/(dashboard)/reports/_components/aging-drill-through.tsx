@@ -10,11 +10,11 @@ const PAGE_SIZE = 50;
 
 export type AgingCell = { branchId: string | null; bucket: string };
 
-
-
-
-
-
+// §30 "drill-through per row": the installments behind one branch+bucket
+// cell of the aging report, most overdue first. The endpoint is paginated
+// (a CRITICAL bucket across all branches can hold thousands of rows), so
+// the list grows a page at a time with "Daha Fazla Yükle" rather than
+// fetching everything up front.
 export function AgingDrillThrough({ cell, onClose }: { cell: AgingCell; onClose: () => void }) {
   const lookups = useLookupNames();
 

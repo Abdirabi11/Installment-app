@@ -23,7 +23,7 @@ describe('ratioBps', () => {
   });
 
   it('is exact for kuruş amounts far beyond Number.MAX_SAFE_INTEGER', () => {
-    const whole = 10n ** 20n; 
+    const whole = 10n ** 20n; // 1e18 TL in kuruş
     expect(ratioBps(whole / 4n, whole)).toBe(2500);
     expect(ratioBps(whole - 1n, whole)).toBe(9999);
   });
@@ -114,7 +114,7 @@ describe('rankBranches', () => {
 
   it('falls back to Turkish name order, then id, so the result never depends on input order', () => {
     const rows = [row('2', 'Çankaya', 5000, 5000), row('1', 'Cihangir', 5000, 5000), row('3', 'Çankaya', 5000, 5000)];
-    const expected = ['1', '2', '3']; 
+    const expected = ['1', '2', '3']; // C < Ç in Turkish; equal names by id
     expect(rankBranches(rows).map((r) => r.branchId)).toEqual(expected);
     expect(rankBranches([...rows].reverse()).map((r) => r.branchId)).toEqual(expected);
   });

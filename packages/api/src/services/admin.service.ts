@@ -15,15 +15,15 @@ import { rolesEligibleForPermission } from '../security/rbac.js';
 import { writeAuditLog } from './audit.service.js';
 import { lockUserSessions } from './session.service.js';
 
-
-
-
-
-
-
-
-
-
+// ══════════ SYSTEM_ADMIN user & permission management — §13, §14 ══════════
+// Every mutation writes its AuditLog row inside the same transaction as the
+// change itself (INV-8): actor, action, target, old/new value, the stated
+// reason, IP, user agent and request id. Secrets — passwords, hashes, TOTP
+// secrets, recovery codes — never appear in an audit row.
+//
+// RBAC (MANAGE_USERS / MANAGE_USER_SECURITY) is enforced at the route; these
+// functions additionally refuse to let an admin target themselves where that
+// would defeat the control (self-grant, self 2FA reset).
 
 type Meta = { ip: string | null; userAgent: string | null };
 
@@ -63,9 +63,9 @@ const loadTarget = async (tx: Prisma.TransactionClient, userId: string) => {
   return user;
 };
 
-
-
-
+// TERMINATE_SESSIONS is shared with GENERAL_MANAGER; only a SYSTEM_ADMIN
+// may see or end a SYSTEM_ADMIN's sessions, so the clinic owner's account,
+// if hijacked, cannot lock out the administrators who would respond.
 const assertMayManageSessionsOf = (actor: AuthContext, target: { role: Role }): void => {
   if (target.role === 'SYSTEM_ADMIN' && actor.role !== 'SYSTEM_ADMIN') {
     throw new ForbiddenError("Only a system administrator can manage an administrator's sessions", 'TARGET_NOT_ALLOWED');
@@ -74,13 +74,13 @@ const assertMayManageSessionsOf = (actor: AuthContext, target: { role: Role }): 
 
 const refuseSelf = (actor: AuthContext, targetUserId: string, what: string): void => {
   if (actor.userId === targetUserId) {
-    
-    
+    // Separation of duties (§25.1): the admin who controls a security
+    // setting must not be the one it applies to.
     throw new DomainError('CANNOT_TARGET_SELF', `An administrator cannot ${what} on their own account`);
   }
 };
 
-
+// ── Users ──────────────────────────────────────────────────────────────────
 
 export type UserListResult = { items: AdminUserDto[]; total: number; page: number; pageSize: number };
 
@@ -111,8 +111,8 @@ export const getUser = async (userId: string): Promise<AdminUserDto> => {
   return user;
 };
 
-
-
+// 24 random bytes, base64url: 192 bits. Returned exactly once, to the admin,
+// for handing to the new user out of band; only its Argon2id hash is stored.
 const generateTemporaryPassword = (): string => randomBytes(24).toString('base64url');
 
 export const createUser = async (
@@ -132,16 +132,16 @@ export const createUser = async (
         throw new DomainError('BRANCH_NOT_FOUND', 'branchId must reference an active branch');
       }
     }
-    
-    
+    // Case-insensitive: "Ali@x.com" and "ali@x.com" must not become two
+    // accounts that the unique index would happily allow.
     const clash = await tx.user.findFirst({ where: { email: { equals: input.email, mode: 'insensitive' } } });
     if (clash) {
       throw new DomainError('EMAIL_TAKEN', 'A user with this email already exists');
     }
 
     const created = await tx.user.create({
-      
-      
+      // mustChangePassword: the administrator has seen this password; the
+      // account can do nothing but replace it until the user has.
       data: { email: input.email, fullName: input.fullName, role: input.role, branchId, passwordHash, mustChangePassword: true },
       select: userDtoSelect,
     });
@@ -163,7 +163,7 @@ export const createUser = async (
   return { user, temporaryPassword };
 };
 
-
+// ── Permissions ────────────────────────────────────────────────────────────
 
 const grantSnapshot = (g: { permission: Permission; grantedBy: string; grantedAt: Date; expiresAt: Date | null }) => ({
   permission: g.permission,
@@ -172,8 +172,8 @@ const grantSnapshot = (g: { permission: Permission; grantedBy: string; grantedAt
   expiresAt: g.expiresAt?.toISOString() ?? null,
 });
 
-
-
+// Grant, or re-grant with a new expiry. The audit row carries the previous
+// grant (if any) as oldValue, so a changed expiry is as visible as a new grant.
 export const grantPermission = async (
   actor: AuthContext,
   targetUserId: string,
@@ -192,8 +192,8 @@ export const grantPermission = async (
     if (!target.isActive) {
       throw new DomainError('USER_INACTIVE', 'Cannot grant permissions to an inactive user');
     }
-    
-    
+    // A grant to a role the operation matrix never lets use it would be a
+    // dormant privilege waiting for a role change — refuse it outright.
     const eligible = rolesEligibleForPermission(input.permission);
     if (!eligible.includes(target.role)) {
       throw new DomainError(
@@ -216,8 +216,8 @@ export const grantPermission = async (
       action: 'permission.grant',
       entityType: 'UserPermission',
       entityId: `${targetUserId}:${input.permission}`,
-      
-      
+      // Omitted (not null) when there was no previous grant — Prisma rejects
+      // a bare null for a Json column.
       ...(previous ? { oldValue: grantSnapshot(previous) } : {}),
       newValue: { targetUserId, permission: input.permission, grantedBy: actor.userId, expiresAt: expiresAt?.toISOString() ?? null },
       ip: meta.ip,
@@ -229,8 +229,8 @@ export const grantPermission = async (
   });
 };
 
-
-
+// Takes effect on the target's very next request: rbacMiddleware reads the
+// grant from the database each time, it is never cached in the token.
 export const revokePermission = async (
   actor: AuthContext,
   targetUserId: string,
@@ -262,7 +262,7 @@ export const revokePermission = async (
     return tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
   });
 
-
+// ── Sessions ───────────────────────────────────────────────────────────────
 
 export type AdminSessionDto = {
   id: string;
@@ -284,10 +284,10 @@ export const listActiveSessions = async (actor: AuthContext, targetUserId: strin
   });
 };
 
-
-
-
-
+// sessionId given: terminate that one session (its whole rotation family, so
+// no sibling row keeps its tokens alive). Omitted: every session of the user.
+// Audited under auth.session_revoked, so terminations also appear on the
+// §14.1 security screen as SESSION_REVOKED. Open sockets are cut after commit.
 export const terminateSessions = async (
   actor: AuthContext,
   targetUserId: string,
@@ -337,14 +337,14 @@ export const terminateSessions = async (
   return { revoked: result.revoked };
 };
 
+// ── 2FA reset ──────────────────────────────────────────────────────────────
 
-
-
-
-
-
-
-
+// For a lost or compromised authenticator. Clears the secret and every unused
+// recovery code, and terminates all sessions — they were MFA-verified with
+// the device being retired. A mandatory-MFA role is then forced through
+// enrollment at next login (and gets fresh recovery codes there); other
+// roles sign in with their password and may re-enroll. Used recovery codes
+// are kept: they are the record of past recoveries.
 export const resetTotp = async (
   actor: AuthContext,
   targetUserId: string,
@@ -385,13 +385,13 @@ export const resetTotp = async (
   return result;
 };
 
-
-
-
-
-
-
-
+// The administrator corrects a user's display name and/or sign-in email.
+// The row is locked first so the audit row's oldValue is what was actually
+// replaced, even when two administrators edit at once. Fields submitted
+// unchanged are not changes; nothing changed writes no audit row. Sessions
+// are untouched: neither is a credential (the password and 2FA stay), and
+// the user sees the change at their next sign-in or refresh. An email must
+// stay unique, compared case-insensitively as on create.
 export const updateUser = async (
   actor: AuthContext,
   targetUserId: string,
@@ -407,7 +407,7 @@ export const updateUser = async (
     if (fullName === undefined && newEmail === undefined) {
       return tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
     }
-    
+    // Only a different address can clash; a letter-case fix of one's own cannot.
     if (newEmail !== undefined && newEmail.toLowerCase() !== target.email.toLowerCase()) {
       const clash = await tx.user.findFirst({ where: { email: { equals: newEmail, mode: 'insensitive' }, id: { not: targetUserId } } });
       if (clash) {
@@ -433,27 +433,27 @@ export const updateUser = async (
     return user;
   });
 
-
+// ── Role & branch ──────────────────────────────────────────────────────────
 
 const ASSIGNABLE: ReadonlySet<Role> = new Set<Role>(['COLLECTION_AGENT', 'BRANCH_MANAGER']);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// Changing who someone is (§13.1: what they may see is their role and
+// branch). MANAGE_USER_SECURITY at the route: a SYSTEM_ADMIN with a fresh
+// 2FA step-up — promoting an account to GENERAL_MANAGER or SYSTEM_ADMIN is
+// what a hijacked admin session would do first. In one transaction, with
+// its audit row ("user.role_change", always audited per §14):
+//   - never on the administrator's own account (separation of duties; also
+//     what keeps at least one SYSTEM_ADMIN in place);
+//   - refused while the person still holds open work the change would
+//     strand — DRAFT/ACTIVE files, live customers, active branch-access
+//     grants assigned to them, open tasks — whenever they leave their
+//     branch or stop being assignable; those are reassigned first (§13.1:
+//     work is assigned only within the record's own branch);
+//   - sensitive permissions the new role may not hold are revoked (§13: a
+//     grant only means something for a role the matrix lets use it);
+//   - every session ends and open sockets are cut: an access token carries
+//     the role and branch for up to 15 minutes, and the old ones must not
+//     outlive the change. A role that needs 2FA enrols at next sign-in.
 export const changeUserAccess = async (
   actor: AuthContext,
   targetUserId: string,
@@ -536,23 +536,23 @@ export const changeUserAccess = async (
   return { user: result.user, sessionsRevoked: result.sessionsRevoked, permissionsRevoked: result.permissionsRevoked };
 };
 
+// ── Password reset ─────────────────────────────────────────────────────────
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// A staff member locked out of their account (forgotten password, or the
+// login limiter after failed attempts). MANAGE_USER_SECURITY at the route —
+// SYSTEM_ADMIN with a fresh 2FA step-up — since a reset hands the admin a
+// working password for someone else's account. In one transaction with its
+// audit row ("user.password_reset", never the password or its hash):
+//   - never on the administrator's own account (they change their own
+//     password themselves, knowing the current one);
+//   - a new random temporary password (as on create), Argon2id-hashed,
+//     with mustChangePassword: the account can do nothing but replace it;
+//   - every session ends and open sockets are cut, so whoever held the old
+//     password keeps nothing.
+// 2FA is left as it is: a lost phone is resetTotp, a separate decision.
+// The per-account login limiter is cleared afterwards, so the person can
+// sign in now rather than when its 15-minute window runs out. An inactive
+// account may be reset (e.g. before reactivation) but still cannot sign in.
 export const resetPassword = async (
   actor: AuthContext,
   targetUserId: string,
@@ -562,7 +562,7 @@ export const resetPassword = async (
   meta: Meta,
 ): Promise<{ user: AdminUserDto; temporaryPassword: string; sessionsRevoked: number }> => {
   refuseSelf(actor, targetUserId, 'reset the password');
-  
+  // Argon2id is deliberately slow: hash before the transaction opens.
   const temporaryPassword = generateTemporaryPassword();
   const passwordHash = await hashPassword(temporaryPassword);
 
@@ -590,8 +590,8 @@ export const resetPassword = async (
   });
 
   disconnectUser(targetUserId);
-  
-  
+  // Same key as authAccountRateLimiter (rate-limit-redis: prefix + key). A
+  // failure here only means the person waits out the window: logged, not fatal.
   await redis.del(`rl:auth-account:acct:${result.email.trim().toLowerCase()}`).catch((err: unknown) => {
     logWithContext('warn', 'password reset: could not clear the login rate limit', {
       userId: targetUserId,
@@ -601,14 +601,14 @@ export const resetPassword = async (
   return { user: result.user, temporaryPassword, sessionsRevoked: result.sessionsRevoked };
 };
 
+// ── Deactivation ───────────────────────────────────────────────────────────
 
-
-
-
-
-
-
-
+// Offboarding / suspected compromise. The account can no longer sign in
+// (login checks isActive), and every existing token dies on its next request
+// (assertSessionAlive checks isActive) — its sessions are also revoked here
+// explicitly, and open sockets cut, so nothing depends on that check alone.
+// Data, permissions and history stay: deactivation is reversible and nothing
+// is deleted.
 export const deactivateUser = async (
   actor: AuthContext,
   targetUserId: string,
@@ -617,8 +617,8 @@ export const deactivateUser = async (
   trace: TraceContext | undefined,
   meta: Meta,
 ): Promise<{ user: AdminUserDto; sessionsRevoked: number }> => {
-  
-  
+  // Also what guarantees at least one active SYSTEM_ADMIN always remains: the
+  // actor is one, and cannot be the target.
   refuseSelf(actor, targetUserId, 'deactivate');
 
   const result = await prisma.$transaction(async (tx) => {

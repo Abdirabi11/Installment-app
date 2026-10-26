@@ -21,12 +21,12 @@ const RISK_LEVEL_LABELS: Record<RiskLevelInput, string> = {
   VERY_HIGH: 'Çok Yüksek',
 };
 
-
-
-
-
-
-
+// searchCustomerSchema (packages/shared) treats these as four separate,
+// mutually exclusive lookups — nationalId/passportNo/taxNo are exact
+// blind-index matches (§6.2: computeBlindIndex over the *whole* value), not
+// a fuzzy substring search the way `q` (name/phone/customerNo) is. A mode
+// selector keeps that distinction explicit instead of one field that
+// silently guesses which kind of value was typed.
 type SearchMode = 'q' | 'nationalId' | 'passportNo' | 'taxNo';
 
 const SEARCH_MODE_CONFIG: Record<SearchMode, { label: string; placeholder: string; maxLength: number; inputMode: 'text' | 'numeric' }> = {

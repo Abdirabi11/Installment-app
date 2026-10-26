@@ -23,21 +23,21 @@ const CUSTOMER_TYPE_LABELS: Record<'INDIVIDUAL' | 'COMPANY', string> = {
   COMPANY: 'Kurumsal',
 };
 
-
-
-
-
-
+// Untouched optional fields (second phone, e-mail, passport) submit as "" —
+// fold them to undefined so the shared schema treats them as not given
+// rather than invalid (lib/form-values.ts). A blank required field (phone,
+// address, the TCKN / Vergi No the customer type calls for) then fails the
+// shared schema's required-field rule.
 const resolver: Resolver<CreateCustomerInput> = (values, context, options) =>
   zodResolver(createCustomerSchema)(blankToUndefined(values) as CreateCustomerInput, context, options);
 
 export default function NewCustomerPage() {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
-  
-  
-  
-  
+  // constrainToScope (customer.service.ts) forces branchId/assignedUserId
+  // for COLLECTION_AGENT/BRANCH_MANAGER regardless of what's submitted — the
+  // field is locked here to match, rather than letting them edit a value
+  // the server is going to overwrite anyway.
   const branchLocked = user?.role === 'COLLECTION_AGENT' || user?.role === 'BRANCH_MANAGER';
 
   const {
@@ -57,7 +57,7 @@ export default function NewCustomerPage() {
     },
   });
 
-  
+  // One key for this form: a double-click or retry creates one customer.
   const [idempotencyKey] = useState(newIdempotencyKey);
 
   const isCompany = watch('type') === 'COMPANY';

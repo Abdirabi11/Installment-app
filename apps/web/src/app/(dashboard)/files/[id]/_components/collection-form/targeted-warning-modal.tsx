@@ -12,16 +12,16 @@ type TargetedWarningModalProps = {
   olderOverdue: InstallmentRow[];
   currency: string;
   pending: boolean;
-  onConfirm: () => void; 
+  onConfirm: () => void; // post anyway, with targetedAcknowledged
   onSwitchToAuto: () => void;
   onCancel: () => void;
 };
 
-
-
-
-
-
+// §9 WARN_OLDER_OVERDUE_EXISTS: a TARGETED payment would leave older,
+// already-overdue installments unpaid. Allowed — the customer may insist —
+// but only as a deliberate choice, recorded on the audit row
+// (targetedAcknowledged). The safer path, AUTO (oldest first), is offered
+// as a real alternative, not just "cancel".
 export function TargetedWarningModal({ target, olderOverdue, currency, pending, onConfirm, onSwitchToAuto, onCancel }: TargetedWarningModalProps) {
   const confirmRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {

@@ -5,8 +5,8 @@ import { dateInputToLocalDate, localDateToDateInput, utcToday } from '@/lib/loca
 import { parseMajorAmountToMinorUnits } from '@/lib/money-input';
 import type { Plan } from '@/lib/plan-types';
 
-
-
+// One installment as the posting form sees it. Built from the same fields
+// collection.service.ts snapshots, so allocate() here and there agree.
 export type InstallmentRow = {
   id: string;
   seq: number;
@@ -14,7 +14,7 @@ export type InstallmentRow = {
   amount: bigint;
   paidAmount: bigint;
   remaining: bigint;
-  overdue: boolean; 
+  overdue: boolean; // unpaid and due before (server) today
 };
 
 const compare = (a: LocalDate, b: LocalDate): number => a.year - b.year || a.month - b.month || a.day - b.day;
@@ -28,8 +28,8 @@ export const buildRows = (plan: Plan, today: LocalDate): InstallmentRow[] =>
     return { id: i.id, seq: i.seq, dueDate, amount, paidAmount, remaining, overdue: remaining > 0n && compare(dueDate, today) < 0 };
   });
 
-
-
+// Unpaid installments due before the target and before today — exactly
+// allocate()'s WARN_OLDER_OVERDUE_EXISTS condition, listed for the modal.
 export const olderOverdueThan = (rows: InstallmentRow[], targetId: string): InstallmentRow[] => {
   const target = rows.find((r) => r.id === targetId);
   if (!target) return [];
@@ -46,9 +46,9 @@ export type ManualState = {
   total: bigint;
 };
 
-
-
-
+// Reads the per-installment inputs of the MANUAL table: blank = not paid
+// towards; unparsable or over the installment's remaining = a row error
+// (INV-3), reported next to that row rather than as one engine message.
 export const readManual = (rows: InstallmentRow[], inputs: Readonly<Record<string, string>>): ManualState => {
   const splits: ManualState['splits'] = [];
   const issues: ManualState['issues'] = {};
@@ -78,20 +78,20 @@ export const buildMode = (kind: ModeKind, targetedInstallmentId: string, manual:
   return manual.splits.length > 0 ? { kind: 'MANUAL', splits: manual.splits } : null;
 };
 
-
+// The same pure function the server runs inside the posting transaction.
 export const previewAllocation = (amount: bigint | null, rows: InstallmentRow[], mode: AllocationMode | null, today: LocalDate) =>
   amount === null || amount <= 0n || mode === null ? null : allocate(amount, toSnapshot(rows), mode, today);
 
-
-
+// "Today" as the API computes it for allocation (UTC calendar date), stable
+// across renders — it only changes when the day does.
 export const useServerToday = (): LocalDate => {
   const key = localDateToDateInput(utcToday());
   return useMemo(() => dateInputToLocalDate(key), [key]);
 };
 
-
-
-
+// A correction (§17) cancels the original first, then posts the
+// replacement against the installments as they are *after* that reversal —
+// so the preview must add the original's allocations back.
 export const withAllocationsReversed = (rows: InstallmentRow[], allocations: ReadonlyArray<{ installmentId: string; amount: string }>, today: LocalDate): InstallmentRow[] =>
   rows.map((r) => {
     const reversed = allocations.filter((a) => a.installmentId === r.id).reduce((s, a) => s + BigInt(a.amount), 0n);

@@ -2,9 +2,9 @@ import type { Money } from './money.js';
 
 const MINOR_UNITS_PER_MAJOR = 100n;
 
-
-
-
+// String-based conversion avoids routing bigint minor units through a float
+// intermediate for large amounts; Intl.NumberFormat still needs a number,
+// so this is only ever used at the presentation boundary, never for comparison.
 export const toMajorUnitsString = (m: Money): string => {
   const negative = m.amount < 0n;
   const abs = negative ? -m.amount : m.amount;

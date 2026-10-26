@@ -1,7 +1,7 @@
 import type { TaskPriorityInput, TaskStatusInput, TaskTypeInput } from '@alacak-takip/shared';
 import type { ListFilterParams } from './list-filters';
 
-
+// Mirrors packages/api/src/services/task.service.ts's TaskDto.
 export type Task = {
   id: string;
   customerId: string;

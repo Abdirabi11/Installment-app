@@ -20,10 +20,10 @@ import { useAuthStore } from '@/store/auth.store';
 
 type KpiDef = { key: keyof DashboardKpis; label: string; kind: 'money' | 'count' | 'score' };
 
-
-
-
-
+// The repository's actual eleven fields (packages/api/src/repositories/sql/
+// reports.repository.ts's DashboardKpis) — §16 calls this "10 indicators",
+// the real query returns one more; the grid follows what the endpoint
+// returns.
 const KPI_DEFS: KpiDef[] = [
   { key: 'totalOutstandingBalance', label: 'Toplam Açık Alacak', kind: 'money' },
   { key: 'totalOverdueAmount', label: 'Toplam Gecikmiş Alacak', kind: 'money' },
@@ -38,7 +38,7 @@ const KPI_DEFS: KpiDef[] = [
   { key: 'averageRiskScore', label: 'Ortalama Risk Skoru', kind: 'score' },
 ];
 
-
+// Turkish formatting for every KPI: 405.700,00 ₺ · 1.234 · 42,5
 const formatKpi = (def: KpiDef, kpis: DashboardKpis): string => {
   const value = kpis[def.key];
   if (def.kind === 'money') return formatDashboardAmount(String(value));
@@ -88,11 +88,11 @@ export default function DashboardPage() {
     queryFn: () => getDashboard(filters),
   });
 
-  
-  
-  
-  
-  
+  // §21: joins branch:{branchId} and refetches on dashboard:invalidate —
+  // this is what keeps the KPIs live without the 60s cache TTL (§16) being
+  // felt by anyone watching the screen. Passing filters.branchId lets
+  // ACCOUNTING/GENERAL_MANAGER follow whichever branch they've actually
+  // filtered to instead of always their own.
   useRealtimeDashboard(filters.branchId);
 
   if (!user) {
@@ -100,9 +100,9 @@ export default function DashboardPage() {
   }
 
   const isForbidden = isAxiosError(query.error) && query.error.response?.status === 403;
-  
-  
-  
+  // The owner / general manager and accounting (every branch) and a branch
+  // manager (their own branch — the API scopes it) get the visual summary
+  // first; the detailed indicators stay underneath.
   const isExecutive = user.role === 'GENERAL_MANAGER' || user.role === 'ACCOUNTING' || user.role === 'BRANCH_MANAGER';
 
   return (

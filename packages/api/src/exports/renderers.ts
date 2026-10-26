@@ -19,24 +19,24 @@ import {
 import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 
-
-
-
-
-
-
-
-
-
-
-
+// §16 — report files, rendered by the report-export worker. Every report
+// goes through the shared report columns (@alacak-takip/shared — the same
+// ones the web table uses): Turkish headers, branch and staff names instead
+// of ids, amounts in lira rather than raw kuruş, roll-up rows emphasised.
+// Each format presents a cell its own way:
+//   PDF   — a branded, paged report in IBM Plex Sans (the PDF standard
+//           fonts cannot draw ş, ğ, ı, İ or ₺): summary cards, a grouped
+//           table with the unit in the header ("Aktif Borç (₺)");
+//   Excel — real numbers with ₺ / % / date formats, so they can be summed;
+//   CSV   — ";"-separated, decimal comma, UTF-8 with BOM: how a Turkish-
+//           locale Excel opens a CSV into columns and reads the numbers.
 export type { ReportRow };
 
 export type ReportDocument = {
   reportType: ReportTypeInput;
   title: string;
-  
-  
+  // What the report covers, shown under the title: period, scope,
+  // generation time — { label: 'Dönem', value: '01.09.2026 – 30.09.2026' }.
   meta: ReadonlyArray<{ label: string; value: string }>;
   rows: readonly ReportRow[];
   lookups: ReportLookups;
@@ -55,9 +55,9 @@ const cellsOf = (doc: ReportDocument): { columns: readonly ReportColumn[]; body:
   };
 };
 
-
-const EXCEL_SHEET_NAME_MAX = 31; 
-
+// ══════════ Excel ══════════
+const EXCEL_SHEET_NAME_MAX = 31; // Excel's own hard limit
+// Characters Excel refuses in a sheet name.
 const sheetName = (title: string): string => title.replace(/[\\/?*[\]:]/g, '-').slice(0, EXCEL_SHEET_NAME_MAX);
 
 const MONEY_FORMAT = '#,##0.00 "₺"';
@@ -65,8 +65,8 @@ const COUNT_FORMAT = '#,##0';
 const RATIO_FORMAT = '0.0%';
 const DATE_FORMAT = 'dd.mm.yyyy';
 
-
-
+// An İstanbul calendar date as the UTC-midnight Date Excel stores for it,
+// so the sheet shows the same day the office sees.
 const istanbulCalendarDate = (d: Date): Date => {
   const [day = 1, month = 1, year = 1970] = new Intl.DateTimeFormat('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Istanbul' })
     .format(d)
@@ -75,9 +75,9 @@ const istanbulCalendarDate = (d: Date): Date => {
   return new Date(Date.UTC(year, month - 1, day));
 };
 
-
-
-
+// A spreadsheet number is a double, the one place an amount leaves bigint:
+// built from the exact decimal text and exact for any amount below 2^53
+// kuruş (≈ 90 trillion ₺). Beyond that it is written as text, never rounded.
 const MAX_EXACT_MINOR = BigInt(Number.MAX_SAFE_INTEGER);
 const excelValue = (cell: ReportCell): { value: ExcelJS.CellValue; numFmt?: string } => {
   switch (cell.kind) {
@@ -133,7 +133,7 @@ export const buildExcelWorkbook = async (doc: ReportDocument): Promise<Buffer> =
         });
       }
     }
-    
+    // Header stays in view; filter arrows on it.
     sheet.views = [{ state: 'frozen', ySplit: header.number }];
     sheet.autoFilter = { from: { row: header.number, column: 1 }, to: { row: header.number, column: columns.length } };
   }
@@ -144,18 +144,18 @@ export const buildExcelWorkbook = async (doc: ReportDocument): Promise<Buffer> =
   return Buffer.from(await workbook.xlsx.writeBuffer());
 };
 
-
-
-
-
-
-
-
-
-
-
-
-
+// ══════════ CSV ══════════
+// ";" separators and a decimal comma: a Turkish-locale Excel splits a CSV
+// on ";" and reads "405700,00" as a number (a ","-separated file opens as
+// one column). UTF-8 with a byte-order mark so Turkish letters survive; CRLF
+// line endings; RFC 4180 quoting.
+//
+// Formula injection: a spreadsheet treats a cell starting with = + - @ (or
+// tab / carriage return) as a formula, so a name like "=HYPERLINK(...)"
+// would run when an accountant opens the export. Such text is prefixed with
+// an apostrophe (OWASP's advice). Numbers are left alone — a negative amount
+// like -1500,50 is data, not a formula — so only values that are not plain
+// numbers get the prefix.
 const CSV_SEPARATOR = ';';
 const FORMULA_START = /^[=+\-@\t\r]/;
 const PLAIN_NUMBER = /^-?\d+([.,]\d+)?$/;
@@ -187,7 +187,7 @@ const csvValue = (cell: ReportCell): string => {
   }
 };
 
-
+// Units move into the header, so the cells stay plain numbers.
 const csvHeader = (column: ReportColumn, sample: ReportCell | undefined): string => {
   const unit = sample?.kind === 'money' ? ' (₺)' : sample?.kind === 'ratio' ? ' (%)' : '';
   return csvCell(`${column.header}${unit}`);
@@ -207,16 +207,16 @@ export const buildCsv = (doc: ReportDocument): Buffer => {
   return Buffer.from(`${BOM}${lines.join('\r\n')}\r\n`, 'utf8');
 };
 
-
-
-
-
+// ══════════ PDF ══════════
+// IBM Plex Sans (@ibm/plex-sans, pinned — OFL, free to embed; every Turkish
+// letter and ₺, digits of equal width so amounts line up in columns). The
+// WOFF build: fontkit, which PDFKit embeds fonts with, fails on WOFF2.
 const require = createRequire(import.meta.url);
 const plex = (weight: string): string => require.resolve(`@ibm/plex-sans/fonts/complete/woff/IBMPlexSans-${weight}.woff`);
 const FONT = { regular: plex('Regular'), medium: plex('Medium'), semibold: plex('SemiBold'), bold: plex('Bold') } as const;
 type FontName = keyof typeof FONT;
 
-
+// Slate neutrals and one emerald accent — the web app's palette.
 const INK = '#0F172A';
 const BODY = '#1E293B';
 const MUTED = '#64748B';
@@ -240,7 +240,7 @@ export const CONFIDENTIALITY_NOTICE =
 
 const upper = (text: string): string => text.toLocaleUpperCase('tr-TR');
 
-
+// Table text: amounts without the ₺ — the unit is in the column header.
 const pdfCellText = (cell: ReportCell): string => (cell.kind === 'money' && cell.minor !== null ? formatMinorUnitsPlain(cell.minor) : cellText(cell));
 const pdfHeader = (column: ReportColumn, sample: ReportCell | undefined, grouped: boolean): string => {
   const base = grouped && column.shortHeader ? column.shortHeader : column.header;
@@ -263,7 +263,7 @@ export const buildPdfReport = async (doc: ReportDocument): Promise<Buffer> =>
     const bottom = H - PAGE_MARGIN - FOOTER_SPACE;
     const font = (name: FontName, size: number, color: string): PDFKit.PDFDocument => pdf.font(name).fontSize(size).fillColor(color);
 
-    
+    // ── Brand band, on every page ──
     const drawBand = (): void => {
       pdf.rect(0, 0, W, BAND_HEIGHT).fill(INK);
       pdf.roundedRect(left, (BAND_HEIGHT - 12) / 2, 12, 12, 3).fill(ACCENT);
@@ -272,7 +272,7 @@ export const buildPdfReport = async (doc: ReportDocument): Promise<Buffer> =>
     };
     drawBand();
 
-    
+    // ── Title and what the report covers ──
     let y = BAND_HEIGHT + 24;
     font('bold', 20, INK).text(doc.title, left, y, { lineBreak: false });
     y += 32;
@@ -288,7 +288,7 @@ export const buildPdfReport = async (doc: ReportDocument): Promise<Buffer> =>
     }
     y += 34;
 
-    
+    // ── Summary cards ──
     const highlights: Highlight[] = reportHighlights(doc.reportType, doc.rows);
     if (highlights.length > 0) {
       const gap = 12;
@@ -322,8 +322,8 @@ export const buildPdfReport = async (doc: ReportDocument): Promise<Buffer> =>
         return Math.max(...texts.map((t, i) => pdf.heightOfString(t, { width: (widths[i] ?? 0) - 2 * CELL_PAD_X, characterSpacing: spacing })));
       };
 
-      
-      
+      // Header: an optional group row ("DOSYA" over its columns), then the
+      // column labels, then a firm rule.
       const drawHeader = (): void => {
         if (grouped) {
           let i = 0;
@@ -358,7 +358,7 @@ export const buildPdfReport = async (doc: ReportDocument): Promise<Buffer> =>
           pdf.addPage();
           drawBand();
           y = BAND_HEIGHT + 22;
-          drawHeader(); 
+          drawHeader(); // every page opens with the column headers
         }
         if (emphasis === 'total') {
           pdf.rect(left, y, usable, h).fill(TOTAL_FILL);
@@ -372,13 +372,13 @@ export const buildPdfReport = async (doc: ReportDocument): Promise<Buffer> =>
       }
     }
 
-    
+    // ── Footer on every page: confidentiality, and where you are ──
     const range = pdf.bufferedPageRange();
     for (let i = range.start; i < range.start + range.count; i++) {
       pdf.switchToPage(i);
-      
-      
-      
+      // Text inside the bottom margin would make PDFKit open a new, empty
+      // page; the footer lives there, so the margin is lifted while it is
+      // written.
       pdf.page.margins.bottom = 0;
       const fy = H - PAGE_MARGIN - 10;
       pdf.moveTo(left, fy - 8).lineTo(left + usable, fy - 8).lineWidth(0.5).strokeColor(RULE).stroke();

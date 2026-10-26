@@ -56,8 +56,8 @@ reportRouter.get(
   getAgingReportHandler,
 );
 
-
-
+// §30 — "drill-through per row": the individual installments behind one
+// branch+bucket cell of the aging report above.
 reportRouter.get(
   '/reports/aging/drill-through',
   authMiddleware,
@@ -85,7 +85,7 @@ reportRouter.get(
   getStaffPerformanceHandler,
 );
 
-
+// Aylık Özet: billed / collected / uncollected per calendar month.
 reportRouter.get(
   '/reports/monthly-summary',
   authMiddleware,
@@ -95,10 +95,10 @@ reportRouter.get(
   getMonthlySummaryHandler,
 );
 
-
-
-
-
+// §6.4 — "Report generation — 10 per hour per user, queued". Applied only to
+// the export endpoints (the live report endpoints above run synchronously
+// against the same SQL and stay under globalApiRateLimiter like any other
+// read).
 reportRouter.post(
   '/reports/exports',
   authMiddleware,

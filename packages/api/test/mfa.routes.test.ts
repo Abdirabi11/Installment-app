@@ -7,17 +7,17 @@ import type { PrismaClient, Role as RoleType } from '@prisma/client';
 import { importPKCS8, SignJWT } from 'jose';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-
-
-
-
-
+// §6.1 2FA enforcement, end to end through the real app (auth routes, auth
+// middleware, RBAC, Socket.IO handshake) against live Postgres and Redis.
+// The question every test here answers: is there any path by which a
+// mandatory-MFA role (ACCOUNTING / GENERAL_MANAGER / SYSTEM_ADMIN) acts with
+// a password alone?
 const envPath = fileURLToPath(new URL('../.env', import.meta.url));
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(readFileSync(envPath, 'utf-8'));
 if (!match?.[1]) {
   throw new Error('mfa.routes.test.ts requires a real DATABASE_URL in packages/api/.env to run against');
 }
-process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; 
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
 
 const PASSWORD = 'Correct-Horse-Battery-9';
 const TAG = `MFA-${Date.now()}`;
@@ -72,8 +72,8 @@ const makeUser = async (role: RoleType, name: string, totpSecret?: string): Prom
 
 const login = (email: string): Promise<Res> => call('POST', '/auth/login', { body: { email, password: PASSWORD } });
 
-
-
+// A token with no `mfa` claim at all — exactly what a session minted by the
+// password-only login that existed before enforcement would carry.
 const legacyAccessToken = async (user: { id: string }, role: RoleType, sessionId: string): Promise<string> => {
   const key = await importPKCS8(process.env['JWT_ACCESS_PRIVATE_KEY'] as string, 'RS256');
   return new SignJWT({ role, branchId: null, sessionId })
@@ -84,8 +84,8 @@ const legacyAccessToken = async (user: { id: string }, role: RoleType, sessionId
     .sign(key);
 };
 
-
-
+// Socket.IO over the long-polling transport: open, send the CONNECT packet
+// with the token, read the reply — "40…" connected, "44…" refused.
 const socketHandshake = async (token: string): Promise<'connected' | 'refused'> => {
   const open = await fetch(`${baseUrl}/socket.io/?EIO=4&transport=polling`);
   const sid = (JSON.parse((await open.text()).slice(1)) as { sid: string }).sid;
@@ -110,9 +110,9 @@ beforeAll(async () => {
   const { initSocketServer } = await import('../src/realtime/socket.js');
   const { redis } = await import('../src/redis.js');
 
-  
-  
-  
+  // The auth routes share a 5-per-15-min per-IP budget and every request
+  // here comes from 127.0.0.1; clear this suite's auth limiter counters
+  // before each test so they measure the auth logic, not the limiter.
   resetAuthRateLimits = async () => {
     const keys = await redis.keys('rl:auth-*');
     if (keys.length > 0) await redis.del(...keys);
@@ -182,7 +182,7 @@ describe('password-only sessions of mandatory-MFA roles are dead on every surfac
     const { session } = await createSession(user.id, { ip: null, userAgent: null }, null);
 
     for (const token of [
-      await legacyAccessToken(user, Role[role], session.id), 
+      await legacyAccessToken(user, Role[role], session.id), // pre-enforcement token: no claim
       await signAccessToken({ sub: user.id, role: Role[role], branchId: null, sessionId: session.id, mfa: false }),
     ]) {
       const res = await call('GET', path, { token });
@@ -221,7 +221,7 @@ describe('forced enrollment at login', () => {
     const start = await call('POST', '/auth/login/enroll/start', { body: { enrollmentToken } });
     expect(start.status).toBe(200);
     const secret = start.body['secret'] as string;
-    expect(start.body['otpauthUrl']).toMatch(/^otpauth:\/\/totp\
+    expect(start.body['otpauthUrl']).toMatch(/^otpauth:\/\/totp\//);
 
     const wrong = await call('POST', '/auth/login/enroll/verify', { body: { enrollmentToken, code: '000000' } });
     expect(wrong.status).toBe(401);
@@ -236,7 +236,7 @@ describe('forced enrollment at login', () => {
     expect(new Set(recoveryCodes).size).toBe(10);
     for (const c of recoveryCodes) expect(c).toMatch(/^[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}$/);
 
-    
+    // Stored hashed only — no stored value equals any plaintext code.
     const stored = await prisma.recoveryCode.findMany({ where: { userId: admin.id } });
     expect(stored).toHaveLength(10);
     const plain = new Set(recoveryCodes.flatMap((c) => [c, c.replace(/-/g, '')]));
@@ -245,7 +245,7 @@ describe('forced enrollment at login', () => {
     expect((await prisma.user.findUniqueOrThrow({ where: { id: admin.id } })).totpEnabled).toBe(true);
     expect(await securityEvents(admin.id, 'auth.totp_enrolled')).toBe(1);
 
-    
+    // The new session is MFA-verified and the token works.
     const audit = await call('GET', '/admin/audit-logs', { token: ok.body['accessToken'] as string });
     expect(audit.status, JSON.stringify(audit.body)).toBe(200);
   });
@@ -295,8 +295,8 @@ describe('TOTP challenge and step-up', () => {
     expect((await call('POST', '/auth/step-up', { token, body: { code: '000000' } })).status).toBe(401);
     expect(await securityEvents(gm.id, 'auth.step_up_failed')).toBe(1);
 
-    
-    
+    // The login consumed the current time step; the next step's code (inside
+    // the ±1 window) is fresh — and then spent.
     const next = generateTotpCode(secret, Date.now() + 30_000);
     expect((await call('POST', '/auth/step-up', { token, body: { code: next } })).status).toBe(200);
     expect((await call('POST', '/auth/step-up', { token, body: { code: next } })).status).toBe(401);

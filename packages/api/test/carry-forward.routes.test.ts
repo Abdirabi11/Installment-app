@@ -11,11 +11,11 @@ import {
   type Harness,
 } from './support/moneyHarness.js';
 
-
-
-
-
-
+// §8.1 Devreden Bakiye through the real routes: an underpaid installment's
+// remainder is carried to the next open installment and falls due on its
+// date. The ledger never moves — amounts, allocations and contractual due
+// dates stay as posted — only the derived caches (status, carriedDueDate)
+// follow, and the §12.3 oracle (expectBooksBalance) recomputes both.
 let h: Harness;
 
 beforeAll(async () => {
@@ -36,8 +36,8 @@ const iso = (offset: number): string => {
   return new Date(Date.UTC(d.year, d.month - 1, d.day)).toISOString();
 };
 
-
-
+// The client's example: three installments of 20.000 ₺, the first already
+// past its date.
 const threeOf20k = (): Promise<ActiveFile> =>
   createActiveFile(h, '6000000', {
     planType: 'CUSTOM',
@@ -67,15 +67,15 @@ describe('Devreden Bakiye — underpayment carries forward', () => {
     expect((await post(h, h.agent, file.fileId, { amount: '1800000' })).status).toBe(201);
 
     const rows = await readInstallments(h, file.planId);
-    
+    // Nothing in the ledger moved: amounts as contracted, the payment on #1.
     expect(rows.map((r) => [r.seq, r.amount, r.paidAmount])).toEqual([
       [1, '2000000', '1800000'],
       [2, '2000000', '0'],
       [3, '2000000', '0'],
     ]);
-    
+    // #1 is past its own date but its remainder is now owed on #2's date.
     expect(rows[0]?.status).toBe('PARTIAL');
-    expect(rows[0]?.dueDate).toBe(iso(-10)); 
+    expect(rows[0]?.dueDate).toBe(iso(-10)); // contractual date unchanged
     expect(await carriedDueDate(i1!.id)).toBe(iso(20));
     expect(await carriedDueDate(i2!.id)).toBeNull();
     expect(await carriedDueDate(i3!.id)).toBeNull();
@@ -85,7 +85,7 @@ describe('Devreden Bakiye — underpayment carries forward', () => {
     expect(plan[1]).toMatchObject({ amount: '2000000', carriedIn: '200000', carriedOut: '0', carriedToSeq: null });
     expect(plan[2]).toMatchObject({ carriedIn: '0', carriedOut: '0' });
 
-    
+    // Not on the overdue lists.
     const overdue = await h.call(h.agent, 'GET', `/files?health=OVERDUE&pageSize=100`);
     expect((overdue.body['items'] as { id: string }[]).map((f) => f.id)).not.toContain(file.fileId);
 
@@ -170,7 +170,7 @@ describe('Devreden Bakiye — what does not carry', () => {
     const file = await threeOf20k();
     expect((await post(h, h.agent, file.fileId, { amount: '1800000' })).status).toBe(201);
     const [i1] = file.installments;
-    
+    // Simulate a lost cache write: no carry, status as before the rule.
     await h.prisma.installment.update({ where: { id: i1!.id }, data: { carriedDueDate: null, status: 'PARTIAL_OVERDUE' } });
 
     const { checkInstallmentStatus } = await import('../src/services/reconciliation.service.js');

@@ -4,8 +4,8 @@ import type { ReactNode } from 'react';
 
 import { useAuthStore } from '@/store/auth.store';
 
-
-
+// UX gate only: a non-admin never renders the page, so its queries never
+// run. rbacMiddleware is the actual boundary on every /admin route.
 export function AdminOnly({ children }: { children: ReactNode }) {
   const role = useAuthStore((s) => s.user?.role);
   if (role !== 'SYSTEM_ADMIN') {

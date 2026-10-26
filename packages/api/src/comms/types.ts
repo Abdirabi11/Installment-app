@@ -1,11 +1,11 @@
-
-
+// §17 — every outbound channel sits behind this one interface, so the
+// notification worker never knows (or cares) which provider is behind it.
 export type Channel = 'EMAIL' | 'SMS';
 
 export type OutboundMessage = {
   channel: Channel;
-  to: string; 
-  subject?: string; 
+  to: string; // e-mail address or E.164 phone number
+  subject?: string; // e-mail only
   text: string;
 };
 

@@ -20,19 +20,19 @@ import { fileScopeFilter } from './file.service.js';
 import { istanbulDate, istanbulDbDate, localDateToJsDate, toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits } from './money.util.js';
 
-
-
-
-
-
-
+// ══════════ Görüşme Asistanı — AI-assisted interaction drafts ══════════
+// Proposes, never persists. The response pre-fills the agent's form; saving
+// goes through POST /interactions, /promises and /tasks like a hand-typed
+// entry, so validation, RBAC, idempotency and audit are exactly theirs.
+// Because nothing is written, this endpoint needs no idempotency key or
+// row lock: a retried draft is just another proposal.
 
 export type InteractionDraftDto = {
   outcome: string;
   channel: string | null;
   summary: string;
-  
-  
+  // amount: kuruş as a string, like every other money field in the API.
+  // Dates: LocalDate objects, the shape POST /promises and /tasks accept.
   promise: { promisedAt: LocalDate | null; amount: string | null; currency: string | null } | null;
   suggestedTask: { type: string; dueDate: LocalDate | null; priority: string } | null;
   warnings: InteractionDraftWarning[];
@@ -47,9 +47,9 @@ const isoOf = (d: LocalDate): string =>
 
 type FileFigures = NonNullable<ExtractionContext['file']> & { outstandingMinor: bigint };
 
-
-
-
+// Open, overdue and next-due figures of the file's ACTIVE plan, in bigint
+// kuruş. Only the plan in force counts: superseded/cancelled plans' rows
+// are history.
 const fileFigures = async (fileId: string, currency: string, today: LocalDate): Promise<FileFigures> => {
   const todayDb = localDateToJsDate(today);
   const rows = await prisma.installment.findMany({
@@ -65,7 +65,7 @@ const fileFigures = async (fileId: string, currency: string, today: LocalDate): 
     const remaining = decimalToMinorUnits(r.amount) - decimalToMinorUnits(r.paidAmount);
     if (remaining <= 0n) continue;
     outstanding += remaining;
-    
+    // §8.1: a carried remainder is owed on the date it moved to.
     const owedOn = r.carriedDueDate ?? r.dueDate;
     if (owedOn.getTime() < todayDb.getTime()) {
       overdue += remaining;
@@ -112,7 +112,7 @@ export const draftInteraction = async (
     throw new ServiceUnavailableError('AI_ASSIST_DISABLED', 'AI assistance is not enabled on this installation');
   }
 
-  
+  // Scope first: nothing about an out-of-scope customer reaches the model.
   const customer = await prisma.customer.findFirst({ where: { id: input.customerId, ...customerScopeFilter(auth) }, select: { id: true } });
   if (!customer) {
     throw new NotFoundError('Customer not found');
@@ -164,9 +164,9 @@ export const draftInteraction = async (
     noteRedacted: redaction.redacted,
   });
 
-  
-  
-  
+  // The record of what the model was asked and proposed — minus the note
+  // itself, which is personal data and stays out of the logs; its hash
+  // lets a disputed draft be matched to the saved interaction.
   logWithContext('info', 'ai draft produced', {
     userId: auth.userId,
     customerId: input.customerId,

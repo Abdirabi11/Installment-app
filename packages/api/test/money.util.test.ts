@@ -17,7 +17,7 @@ describe('decimalToMinorUnits', () => {
   });
 
   it('handles very large amounts without float precision loss', () => {
-    
+    // Well beyond Number.MAX_SAFE_INTEGER (2^53-1 ≈ 9.007e15) once in kuruş.
     expect(decimalToMinorUnits(new Prisma.Decimal('123456789012345.67'))).toBe(12_345_678_901_234_567n);
   });
 });

@@ -11,10 +11,10 @@ import type {
   RequestExportResult,
 } from './report-types';
 
-
-
-
-
+// financial-summary/collections/staff-performance require dateFrom+dateTo
+// (report.service.ts throws DATE_RANGE_REQUIRED server-side for the export
+// endpoint if missing); aging/cash-flow are point-in-time snapshots and
+// never take a date range — reports.repository.ts's own query comments.
 const LIVE_REPORT_PATHS: Record<ReportTypeInput, string> = {
   FINANCIAL_SUMMARY: '/reports/financial-summary',
   COLLECTION_REPORT: '/reports/collections',
@@ -29,7 +29,7 @@ export const getReport = async (reportType: ReportTypeInput, filters: ReportFilt
   return response.data;
 };
 
-
+// §30 drill-through, paginated server-side (max 100 per page).
 export const getAgingDrillThrough = async (params: {
   bucket: string;
   branchId?: string;

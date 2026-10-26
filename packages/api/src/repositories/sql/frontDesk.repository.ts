@@ -7,17 +7,17 @@ import type { AuthContext } from '../../security/authContext.js';
 import { ForbiddenError } from '../../security/errors.js';
 import { decimalToMinorUnits } from '../../services/money.util.js';
 
-
-
-
-
-
-
-
-
-
-
-
+// ══════════ Banko Ekranı — the front-desk lists ══════════
+// Three paginated lists for a branch user's dashboard: installments coming
+// due, collections taken, installments missed. Raw SQL because the
+// "still owes something" test compares two columns (amount > paidAmount),
+// which Prisma's query builder cannot express, and each list needs a
+// count and a sum next to its page.
+//
+// §13.1: every function takes the AuthContext and applies the scope itself
+// — fileScopeSql is the SQL twin of file.service.ts's fileScopeFilter, so
+// an agent sees exactly the files they can open, a branch manager their
+// branch, and nothing here can widen that.
 
 const fileScopeSql = (auth: AuthContext): Prisma.Sql => {
   switch (auth.role) {
@@ -35,8 +35,8 @@ const fileScopeSql = (auth: AuthContext): Prisma.Sql => {
   }
 };
 
-
-
+// Calendar days bound as "YYYY-MM-DD" literals, never Date parameters cast
+// with ::date (which would pass through the session TimeZone).
 const sqlDay = (d: Date): string => d.toISOString().slice(0, 10);
 
 const decimalLike = z
@@ -71,14 +71,14 @@ const runPaged = async <T>(
   };
 };
 
-
+// ── Installments still owing something, on live files ──────────────────────
 
 const installmentRowSchema = z
   .object({
     installmentId: z.string().uuid(),
     fileId: z.string().uuid(),
     fileNo: z.string(),
-    fileType: receivableTypeSchema, 
+    fileType: receivableTypeSchema, // Tedavi / Ortodonti — the list badge
     customerId: z.string().uuid(),
     customerName: z.string(),
     seq: z.coerce.number().int(),
@@ -96,8 +96,8 @@ const installmentRowSchema = z
     customerId: r.customerId,
     customerName: r.customerName,
     seq: r.seq,
-    dueDate: r.dueDate, 
-    daysOverdue: r.daysOverdue, 
+    dueDate: r.dueDate, // "YYYY-MM-DD"
+    daysOverdue: r.daysOverdue, // 0 when not yet due
     currency: r.currency,
     amount: minor(r.amount),
     paidAmount: minor(r.paidAmount),
@@ -105,8 +105,8 @@ const installmentRowSchema = z
   }));
 export type FrontDeskInstallment = z.output<typeof installmentRowSchema>;
 
-
-
+// The plan in force on an ACTIVE file (not completed, written off or
+// cancelled), the installment not cancelled and not fully paid.
 const openInstallmentsSql = (auth: AuthContext, dueCondition: Prisma.Sql): Prisma.Sql => Prisma.sql`
   FROM "Installment" i
   JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
@@ -118,10 +118,10 @@ const openInstallmentsSql = (auth: AuthContext, dueCondition: Prisma.Sql): Prism
     AND ${fileScopeSql(auth)}
 `;
 
-
-
-
-
+// §8.1 Devreden Bakiye: an open remainder is owed on its effective due date
+// — the date of the installment it was carried to, its own otherwise. Both
+// lists and the days-late figure read it, so a carried 2.000 ₺ shows up with
+// the installment it moved to, not as missed.
 const effectiveDueSql = Prisma.sql`COALESCE(i."carriedDueDate", i."dueDate")`;
 
 const installmentSelect = (asOf: Date): Prisma.Sql => Prisma.sql`
@@ -131,7 +131,7 @@ const installmentSelect = (asOf: Date): Prisma.Sql => Prisma.sql`
   f.currency, i.amount, i."paidAmount"
 `;
 
-
+// Alması Gereken Taksitler: due within [from, to], soonest first.
 export const listExpectedInstallments = (auth: AuthContext, asOf: Date, from: Date, to: Date, page: Page): Promise<FrontDeskPage<FrontDeskInstallment>> =>
   runPaged(
     openInstallmentsSql(auth, Prisma.sql`${effectiveDueSql} >= ${sqlDay(from)}::date AND ${effectiveDueSql} <= ${sqlDay(to)}::date`),
@@ -142,8 +142,8 @@ export const listExpectedInstallments = (auth: AuthContext, asOf: Date, from: Da
     installmentRowSchema,
   );
 
-
-
+// Alamadığı Taksitler: past due and unpaid (in part or in full), the most
+// recently missed first — the ones a call can still rescue.
 export const listMissedInstallments = (auth: AuthContext, asOf: Date, page: Page): Promise<FrontDeskPage<FrontDeskInstallment>> =>
   runPaged(
     openInstallmentsSql(auth, Prisma.sql`${effectiveDueSql} < ${sqlDay(asOf)}::date`),
@@ -154,7 +154,7 @@ export const listMissedInstallments = (auth: AuthContext, asOf: Date, page: Page
     installmentRowSchema,
   );
 
-
+// ── Collections taken ──────────────────────────────────────────────────────
 
 const collectionRowSchema = z
   .object({
@@ -176,10 +176,10 @@ const collectionRowSchema = z
   .transform((r) => ({ ...r, amount: minor(r.amount) }));
 export type FrontDeskCollection = z.output<typeof collectionRowSchema>;
 
-
-
-
-
+// Aldığı Taksitler: cash taken in [from, to] (paidAt), newest first.
+// Cancelled collections and advance applications (money already counted
+// when it first came in) are left out. For an agent: what they posted
+// themselves, on their own files; for a branch manager: the branch's.
 export const listCollectedPayments = (auth: AuthContext, from: Date, to: Date, page: Page): Promise<FrontDeskPage<FrontDeskCollection>> => {
   const postedBy = auth.role === Role.COLLECTION_AGENT ? Prisma.sql`AND col."createdById" = ${auth.userId}::uuid` : Prisma.empty;
   return runPaged(

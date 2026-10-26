@@ -14,9 +14,9 @@ import { validate } from '../middlewares/validate.middleware.js';
 
 export const documentRouter: RouterType = Router();
 
-
-
-
+// Viewing tier — same as View file/statement (§13.2). Upload and download
+// have no rbacMiddleware: any authenticated non-admin may use them, limited
+// by §13.1 scope inside the service (SYSTEM_ADMIN is refused there).
 documentRouter.get(
   '/documents',
   authMiddleware,
@@ -26,10 +26,10 @@ documentRouter.get(
   searchDocumentsHandler,
 );
 
-
-
-
-
+// §18 — the only upload path: the file streams through the API, so scope,
+// the size cap, the type/magic-byte check and hashing all happen before
+// anything is stored. Raw body (the file itself, Content-Type = its type);
+// metadata in the query. No body parser runs for these content types.
 documentRouter.post(
   '/documents',
   authMiddleware,

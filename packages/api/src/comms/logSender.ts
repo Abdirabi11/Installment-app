@@ -4,9 +4,9 @@ import { logWithContext } from '../observability/logger.js';
 import { maskRecipient } from './mask.js';
 import type { Channel, MessageSender, OutboundMessage, SendResult } from './types.js';
 
-
-
-
+// COMMS_MODE=log — the default. Renders and records like the real thing,
+// but only writes a (masked) log line: a dev machine or CI run can never
+// text or e-mail a real debtor.
 export class LogSender implements MessageSender {
   readonly provider = 'log';
   constructor(readonly channel: Channel) {}

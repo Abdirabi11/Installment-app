@@ -22,9 +22,9 @@ export const getDocumentDownloadUrl = async (documentId: string): Promise<{ down
   return response.data;
 };
 
-
-
-
+// Mirrors the API's own checks so the user hears about an obvious problem
+// before waiting for an upload. The API enforces all of them regardless
+// (plus the magic-byte check, which only it can do reliably).
 export const checkDocumentFile = (file: File): string | null => {
   if (!(documentExtensionOf(file.name) in DOCUMENT_TYPES_BY_EXTENSION)) {
     return 'Yalnızca PDF, JPEG veya PNG dosyaları yüklenebilir.';
@@ -43,10 +43,10 @@ const sha256Hex = async (file: File): Promise<string> => {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 };
 
-
-
-
-
+// §18 — the file streams through the API (never straight to storage): raw
+// body, metadata in the query, SHA-256 so the API can prove it received
+// exactly these bytes. Content-Type comes from the extension, not
+// File.type, which browsers report inconsistently.
 export const uploadDocument = async (
   input: { customerId?: string; fileId?: string; type: DocumentTypeInput; file: File },
   idempotencyKey: string,

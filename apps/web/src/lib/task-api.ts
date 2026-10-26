@@ -23,7 +23,7 @@ export type CreateTaskRequest = {
   priority?: TaskPriorityInput;
 };
 
-
-
+// The owner must be an active staff member who can see the file — checked
+// server-side (TASK_OWNER_INVALID).
 export const createTask = async (input: CreateTaskRequest, idempotencyKey: string): Promise<Task> =>
   (await apiClient.post<Task>('/tasks', input, idempotencyHeaders(idempotencyKey))).data;

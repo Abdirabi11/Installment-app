@@ -14,8 +14,8 @@ import type {
   CustomerSearchResult,
 } from './customer-types';
 
-
-
+// Identity-number lookups go in a POST body, never the URL (KVKK: URLs end
+// up in access logs and browser history); everything else stays a GET.
 export const searchCustomers = async (params: CustomerSearchParams): Promise<CustomerSearchResult> => {
   const byIdentifier = params.nationalId !== undefined || params.passportNo !== undefined || params.taxNo !== undefined;
   const response = byIdentifier
@@ -39,8 +39,8 @@ export const updateCustomer = async (id: string, input: UpdateCustomerInput, ide
   return response.data;
 };
 
-
-
+// §13.1 shared customer profile: who else works this customer, and the
+// ACCOUNTING / GENERAL_MANAGER override that grants or revokes it.
 export const customerBranchAccessKey = (customerId: string) => ['customer', customerId, 'branch-access'] as const;
 
 export const listCustomerBranchAccess = async (customerId: string): Promise<CustomerBranchAccessList> => {

@@ -2,10 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createActiveFile, day, post, setupHarness, type Actor, type Harness } from './support/moneyHarness.js';
 
-
-
-
-
+// branchId / dateFrom / dateTo on the five main lists. Two isolated
+// branches (A and B), each with a customer, file, payment, promise and task
+// made through the real API. ACCOUNTING (all branches) narrows by branch
+// and day; a branch manager can only ever narrow inside their own branch.
 let A: Harness;
 let B: Harness;
 
@@ -15,7 +15,7 @@ let b: Branch;
 
 const ymd = (d: { year: number; month: number; day: number }): string =>
   `${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
-
+// createdAt / openedAt are filtered by İstanbul calendar day.
 const istanbulDay = (offset = 0): string => new Date(Date.now() + 3 * 3_600_000 + offset * 86_400_000).toISOString().slice(0, 10);
 
 const build = async (h: Harness): Promise<Branch> => {
@@ -60,7 +60,7 @@ beforeAll(async () => {
 }, 180_000);
 
 afterAll(async () => {
-  
+  // The harness removes customers, files and money; promises and tasks are this suite's own.
   const customerIds = [a?.customerId, b?.customerId].filter((x): x is string => typeof x === 'string');
   await A.prisma.collectionTask.deleteMany({ where: { customerId: { in: customerIds } } });
   await A.prisma.paymentPromise.deleteMany({ where: { customerId: { in: customerIds } } });
@@ -74,8 +74,8 @@ const ids = async (actor: Actor, path: string): Promise<string[]> => {
   return (res.body['items'] as Array<{ id: string }>).map((i) => i.id);
 };
 
-
-
+// Each list, the record a branch owns on it, and a query that isolates
+// that branch's own rows from everything else in the database.
 const lists = (x: Branch, branchId: string) => [
   { name: 'customers', path: `/customers?q=${x.customerNo}&branchId=${branchId}`, id: x.customerId },
   { name: 'files', path: `/files?customerId=${x.customerId}&branchId=${branchId}`, id: x.fileId },
@@ -94,14 +94,14 @@ describe('branchId', () => {
     for (const l of lists(b, B.branch.id)) {
       expect(await ids(A.manager, l.path), l.name).toEqual([]);
     }
-    
+    // …while their own branch still works with and without the filter.
     for (const l of lists(a, A.branch.id)) expect(await ids(A.manager, l.path), l.name).toContain(l.id);
   });
 });
 
 describe('dateFrom / dateTo (whole days, inclusive)', () => {
-  
-  
+  // Each list's date: customers createdAt and files openedAt (today, İstanbul);
+  // collections paidAt (today); promises promisedAt (+5); tasks dueDate (+7).
   const cases = () => [
     { name: 'customers', base: `/customers?q=${a.customerNo}`, id: a.customerId, on: istanbulDay(0), before: istanbulDay(-1), after: istanbulDay(1) },
     { name: 'files', base: `/files?customerId=${a.customerId}`, id: a.fileId, on: istanbulDay(0), before: istanbulDay(-1), after: istanbulDay(1) },

@@ -15,7 +15,7 @@ const TODAY = { year: 2026, month: 10, day: 9 };
 const ctx = (over: Partial<InteractionDraftContext> = {}): InteractionDraftContext => ({
   today: TODAY,
   maxPromiseDays: 90,
-  outstanding: 8_400_000n, 
+  outstanding: 8_400_000n, // 84.000,00 ₺
   noteRedacted: false,
   ...over,
 });
@@ -45,10 +45,10 @@ describe('parseLiraAmount — decimal string to kuruş, no floats', () => {
 
   it.each([
     '',
-    '15.000,00', 
+    '15.000,00', // Turkish grouping — ambiguous, rejected
     '15,000',
     '15000,50',
-    '15000.505', 
+    '15000.505', // sub-kuruş
     '-500',
     '+500',
     '1e4',
@@ -57,7 +57,7 @@ describe('parseLiraAmount — decimal string to kuruş, no floats', () => {
     '.50',
     '50.',
     'NaN',
-    '10000000000000', 
+    '10000000000000', // 14 digits: beyond any plausible promise
   ])('rejects %j', (input) => {
     expect(parseLiraAmount(input)).toBeNull();
   });

@@ -16,9 +16,9 @@ export type AuditEntryInput = {
   note?: string;
 };
 
-
-
-
+// INV-8: called with the same `tx` the business mutation runs in, so the
+// audit row commits or rolls back atomically with it. INV-9 (immutability)
+// is enforced in the database — see prisma/migrations/*_audit_immutability.
 export const writeAuditLog = async (
   tx: Prisma.TransactionClient,
   trace: TraceContext | undefined,
@@ -40,13 +40,13 @@ export const writeAuditLog = async (
   });
 };
 
-
-
-
-
-
-
-
+// ══════════ §14.1 — security audit ══════════
+// Separate from the financial audit trail above but stored in the same
+// audit_logs table, distinguished by a dedicated `action` vocabulary. These
+// four events never happen inside a business-mutation transaction — a
+// failed login has no business row to commit alongside it, so INV-8 (audit
+// row lives or dies with its transaction) doesn't apply here — hence no
+// `tx` parameter, unlike writeAuditLog above.
 export type SecurityEventType =
   | 'LOGIN_FAILED'
   | 'STEP_UP_FAILED'
@@ -62,13 +62,13 @@ const SECURITY_EVENT_ACTIONS: Record<SecurityEventType, string> = {
   PERMISSION_DENIED: 'authz.permission_denied',
   SESSION_REVOKED: 'auth.session_revoked',
   MFA_ENROLLMENT_FAILED: 'auth.mfa_enrollment_failed',
-  
-  
+  // Not a failure, but always worth a look: a recovery code means the
+  // user's authenticator was unavailable — or someone else has the codes.
   RECOVERY_CODE_USED: 'auth.recovery_code_used',
-  
-  
-  
-  
+  // §13.1: a registration refused because the TCKN / VKN / phone already
+  // belongs to a customer. The refusal tells the caller that the person is
+  // a patient of some branch, so each one is recorded: a run of them from
+  // one user is someone probing identity numbers.
   DUPLICATE_CUSTOMER_BLOCKED: 'customer.duplicate_blocked',
 };
 
@@ -121,11 +121,11 @@ export type SecurityAuditLogResult = {
   pageSize: number;
 };
 
-
-
-
-
-
+// §14.1: "surfaced on an admin screen: failed logins by account and IP,
+// step-up failures, permission denials, ... refresh-token reuse
+// detections." Always scoped to exactly these four action values — this is
+// the security screen, not a general-purpose audit_logs browser (that's a
+// different, unimplemented endpoint over the financial trail).
 export const getSecurityAuditLog = async (query: SecurityAuditLogQueryInput): Promise<SecurityAuditLogResult> => {
   const actions = query.eventType ? [SECURITY_EVENT_ACTIONS[query.eventType]] : Object.values(SECURITY_EVENT_ACTIONS);
 

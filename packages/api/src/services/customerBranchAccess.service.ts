@@ -11,19 +11,19 @@ import { writeAuditLog } from './audit.service.js';
 import { lockBranchForReference } from './branch.service.js';
 import { customerScopeFilter } from './customer.service.js';
 
-
-
-
-
-
-
-
-
-
-
-
-
-
+// ══════════ §13.1 shared customer profile (client, 2026-10) ══════════
+// A customer has one home branch. When the patient walks into another
+// branch, that branch cannot register them again (TCKN / VKN / phone are
+// unique); ACCOUNTING or GENERAL_MANAGER grants it access to the existing
+// profile instead, and it then opens its own receivable file. A grant is
+// never deleted: a revoke stamps revokedAt (a trigger refuses anything
+// else), so who could see a patient, and when, stays answerable.
+//
+// Concurrency: grant and revoke lock the customer row FOR UPDATE; file
+// creation holds it FOR SHARE while it checks the branch is authorised. A
+// revoke therefore never slips between that check and the file insert, and
+// two grants for the same branch serialise (the partial unique index
+// CustomerBranchAccess_one_active_key is the backstop).
 
 type Meta = { ip: string | null; userAgent: string | null };
 
@@ -48,8 +48,8 @@ export type CustomerBranchAccessListDto = {
 
 type AccessRow = Prisma.CustomerBranchAccessGetPayload<{ include: { branch: { select: { name: true } } } }>;
 
-
-
+// The user ids on a grant have no foreign keys (like Customer.assignedUserId),
+// so names are resolved in one lookup; a missing user reads as null.
 const toDtos = async (rows: readonly AccessRow[]): Promise<CustomerBranchAccessDto[]> => {
   const userIds = [...new Set(rows.flatMap((r) => [r.assignedUserId, r.grantedById, r.revokedById]).filter((v): v is string => v !== null))];
   const users = userIds.length > 0 ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, fullName: true } }) : [];
@@ -75,8 +75,8 @@ const toDto = async (row: AccessRow): Promise<CustomerBranchAccessDto> => {
   return dto;
 };
 
-
-
+// Who else works this customer. Anyone who can open the profile sees its
+// active grants; ACCOUNTING and GENERAL_MANAGER also see revoked ones.
 export const listCustomerBranchAccess = async (auth: AuthContext, customerId: string): Promise<CustomerBranchAccessListDto> => {
   const customer = await prisma.customer.findFirst({ where: { id: customerId, ...customerScopeFilter(auth) }, select: { branchId: true } });
   if (!customer) {
@@ -105,8 +105,8 @@ const lockCustomer = async (tx: Prisma.TransactionClient, customerId: string): P
 };
 
 const assertOverrideRole = (auth: AuthContext): void => {
-  
-  
+  // rbacMiddleware already gates the route (MANAGE_CUSTOMER_BRANCH_ACCESS);
+  // repeated here so the service cannot be reached by another path without it.
   if (auth.role !== Role.ACCOUNTING && auth.role !== Role.GENERAL_MANAGER) {
     throw new ForbiddenError('Only ACCOUNTING or GENERAL_MANAGER can manage customer branch access', 'ROLE_NOT_ELIGIBLE');
   }
@@ -125,7 +125,7 @@ export const grantCustomerBranchAccess = async (
   const row = await prisma
     .$transaction(async (tx) => {
       const customer = await lockCustomer(tx, customerId);
-      
+      // Holds the branch against a concurrent delete, like any reference to it.
       await lockBranchForReference(tx, input.branchId);
       const branch = await tx.branch.findUniqueOrThrow({ where: { id: input.branchId }, select: { isActive: true } });
       const active = await tx.customerBranchAccess.findMany({ where: { customerId, revokedAt: null }, select: { branchId: true } });
@@ -146,8 +146,8 @@ export const grantCustomerBranchAccess = async (
             throw new DomainError('BRANCH_INACTIVE', 'Access cannot be granted to an inactive branch');
         }
       }
-      
-      
+      // The grant's assignee works the customer at the granted branch, so
+      // the §13.1 assignment rule applies to that branch.
       if (input.assignedUserId !== undefined) {
         await assertAssignableInBranch(tx, input.assignedUserId, input.branchId);
       }
@@ -162,7 +162,7 @@ export const grantCustomerBranchAccess = async (
         },
         include: { branch: { select: { name: true } } },
       });
-      
+      // INV-8: in the same transaction as the grant.
       await writeAuditLog(tx, trace, {
         userId: auth.userId,
         action: 'customer.branch_access.grant',

@@ -14,9 +14,9 @@ import { getApiErrorMessage } from '@/lib/errors';
 import { useExecutiveSummary } from '@/lib/executive-api';
 import { formatBps, formatCount } from '@/lib/money-format';
 
-
-
-
+// The owner / general-manager view: the whole business at a glance —
+// how much of the debt is in, what is coming, what is late, which branch
+// is doing best. Big type, few words, every figure also drawn.
 
 const parseYmd = (ymd: string): number => {
   const [y = 1970, m = 1, d = 1] = ymd.split('-').map(Number);
@@ -74,7 +74,7 @@ export function ExecutiveSummary({ dateFrom, dateTo }: { dateFrom?: string | und
   );
 }
 
-
+// ── 1. Portfolio: total debt vs collected ─────────────────────────────────
 function PortfolioHero({ s }: { s: Summary }) {
   const t = s.total;
   const segments: Segment[] = [
@@ -109,11 +109,11 @@ function PortfolioHero({ s }: { s: Summary }) {
   );
 }
 
-
+// ── 2. Cash flow: this period, the trend, what is coming ──────────────────
 function CashFlowCard({ s }: { s: Summary }) {
   const t = s.total;
-  
-  
+  // Apple Health style: picking a bar re-points the figures above the
+  // chart at that month; the chart itself stays put.
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
   const picked = s.monthlyCollections.find((m) => m.month === selectedMonth) ?? null;
 
@@ -123,7 +123,7 @@ function CashFlowCard({ s }: { s: Summary }) {
         collected: picked.amount,
         due: picked.dueInMonth,
         paidOfDue: picked.paidOfDueInMonth,
-        
+        // Same rule as the server's periodCollectionBps (floored, null when nothing was due).
         bps: shareBps(picked.paidOfDueInMonth, BigInt(picked.dueInMonth)),
         href: collectionsHref(monthRange(picked.month)),
       }
@@ -183,10 +183,10 @@ function CashFlowCard({ s }: { s: Summary }) {
 
       <CollectionsTrend
         monthly={s.monthlyCollections}
-        
-        
+        // The resolved month, not the raw state: if a refetch rolls the six
+        // months forward past the selection, nothing stays faded.
         selected={picked?.month ?? null}
-        
+        // A second tap on the selected bar clears it, as in Health.
         onSelect={(month) => setSelectedMonth((prev) => (prev === month ? null : month))}
       />
 
@@ -204,8 +204,8 @@ function CashFlowCard({ s }: { s: Summary }) {
   );
 }
 
-
-
+// The six-month trend. The selected month (or, with none, the current one)
+// is drawn in colour; with a selection the other bars fade back.
 function CollectionsTrend({
   monthly,
   selected,
@@ -252,7 +252,7 @@ function CollectionsTrend({
   );
 }
 
-
+// ── 3. Risk: healthy vs overdue, and how late ─────────────────────────────
 function RiskCard({ s }: { s: Summary }) {
   const router = useRouter();
   const t = s.total;
@@ -323,7 +323,7 @@ function RiskCard({ s }: { s: Summary }) {
   );
 }
 
-
+// ── 4. People, most cash first ───────────────────────────────────────────
 const PERSONNEL_PREVIEW = 8;
 
 function PersonnelScorecard({ s }: { s: Summary }) {
@@ -399,7 +399,7 @@ function PersonRow({ p, maxCash, period, top }: { p: ExecutivePersonnel; maxCash
   );
 }
 
-
+// ── 5. Branches, best first ───────────────────────────────────────────────
 function BranchComparison({ s }: { s: Summary }) {
   const branches = s.branches;
   const showWinner = branches.length > 1 && branches[0]?.periodCollectionBps !== null;

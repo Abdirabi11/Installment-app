@@ -2,11 +2,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createActiveFile, day, expectBooksBalance, post, readInstallments, setupHarness, type Harness } from './support/moneyHarness.js';
 
-
-
-
-
-
+// Collection posting controls (domain collection/controls.ts) through the
+// real route. Defaults (env.ts): backdating window 3 days, ceiling
+// 1.000.000 ₺ per collection, agents may bank at most 10.000 ₺ of overpayment
+// and never flag one for refund. "Today" is the İstanbul date, so the
+// fixtures keep a day of margin either side of the UTC dates they build.
 let h: Harness;
 
 beforeAll(async () => {
@@ -21,8 +21,8 @@ afterAll(async () => {
   await h.close();
 }, 60_000);
 
-
-
+// Two installments of 600,00: #1 due 20 days ago (overdue), #2 in 10 days.
+// Activation moved 60 days back, as if the file had been opened then.
 const overdueFile = async () => {
   const file = await createActiveFile(h, '120000', {
     planType: 'CUSTOM',
@@ -116,12 +116,12 @@ describe('amounts', () => {
   });
 
   it('an agent may bank a small overpayment but not a large one; a manager may', async () => {
-    const file = await overdueFile(); 
-    const small = await post(h, h.agent, file.fileId, { amount: '130000', remainderDisposition: { kind: 'ADVANCE' } }); 
+    const file = await overdueFile(); // 1.200,00 open
+    const small = await post(h, h.agent, file.fileId, { amount: '130000', remainderDisposition: { kind: 'ADVANCE' } }); // 100,00 over
     expect(small.status, JSON.stringify(small.body)).toBe(201);
 
     const second = await overdueFile();
-    const large = await post(h, h.agent, second.fileId, { amount: '5120000', remainderDisposition: { kind: 'ADVANCE' } }); 
+    const large = await post(h, h.agent, second.fileId, { amount: '5120000', remainderDisposition: { kind: 'ADVANCE' } }); // 50.000,00 over
     expect(large.body.error?.code).toBe('OVERPAYMENT_REQUIRES_SUPERVISOR');
     expect((await post(h, h.manager, second.fileId, { amount: '5120000', remainderDisposition: { kind: 'ADVANCE' } })).status).toBe(201);
     await expectBooksBalance(h);

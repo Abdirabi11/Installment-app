@@ -4,10 +4,10 @@ import { z } from 'zod';
 import { prisma } from '../../db.js';
 import { decimalToMinorUnits } from '../../services/money.util.js';
 
-
-
-
-
+// §16 — named raw-SQL report queries, Zod-validated rows, no ORM
+// query-builder gymnastics. Prisma maps NUMERIC/DECIMAL columns coming back
+// from $queryRaw to Prisma.Decimal instances (not plain strings/numbers) —
+// see statement.repository.ts for the same note.
 const decimalLikeSchema = z
   .custom<Prisma.Decimal | string | number>(
     (val) => val instanceof Prisma.Decimal || typeof val === 'string' || typeof val === 'number',
@@ -15,31 +15,31 @@ const decimalLikeSchema = z
   )
   .transform((val) => new Prisma.Decimal(String(val)));
 
-
-
-
+// $queryRaw returns COUNT(...) as `bigint` (Postgres int8), which the
+// pg driver already hands back as a JS `bigint` — but a FILTER'd COUNT that
+// matches zero rows still needs a schema that accepts it, hence z.coerce.
 const countSchema = z.coerce.bigint();
 
 const minorUnits = (d: Prisma.Decimal): string => decimalToMinorUnits(d).toString();
 
-
-
-
-
+// A branchId of `null`/`undefined` disables the filter entirely — Prisma's
+// $queryRaw requires an explicit ::uuid cast on every interpolated
+// parameter (it binds params as `text` by default), and Postgres has no
+// implicit uuid = text operator.
 const branchFilterSql = (branchId: string | undefined) =>
   branchId ? Prisma.sql`AND f."branchId" = ${branchId}::uuid` : Prisma.empty;
 
-
-
-
-
-
-
-
-
-
-
-
+// ══════════════════════════════════════════════════════════════════════
+// Financial summary — §29. Grouped by branch via GROUPING SETS so one
+// query returns per-branch rows AND a grand-total row (branchId IS NULL
+// marks the total). Installment and Collection facts are pre-aggregated to
+// one row per file in their own CTEs *before* being joined to file_base —
+// joining un-aggregated child rows directly would fan out the join
+// (one row per installment × one row per collection) and silently
+// double/triple-count SUMs. This is the one correctness trap in every
+// multi-child-table financial rollup, so every report below follows the
+// same pre-aggregate-then-join shape.
+// ══════════════════════════════════════════════════════════════════════
 const financialSummaryRowSchema = z.object({
   branchId: z.string().uuid().nullable(),
   branchName: z.string().nullable(),
@@ -123,14 +123,14 @@ export const getFinancialSummary = async (
   }));
 };
 
-
-
-
-
-
-
-
-
+// ══════════════════════════════════════════════════════════════════════
+// Collection report — §29. daily/weekly/monthly × branch/staff/method/
+// account, all in one query via GROUPING SETS: each row belongs to exactly
+// one breakdown dimension, identified by the `dimension` column (derived
+// from GROUPING() bitmasks, not guessed from which columns are non-null —
+// a real branch/staff/method/account id can itself be NULL, e.g. an
+// unassigned account, so NULL-checking the value would misclassify rows).
+// ══════════════════════════════════════════════════════════════════════
 const collectionReportRowSchema = z.object({
   period: z.coerce.date(),
   branchId: z.string().uuid().nullable(),
@@ -165,20 +165,20 @@ export const getCollectionReport = async (
 ): Promise<CollectionReportRow[]> => {
   const unit = DATE_TRUNC_UNIT[groupBy];
   const staffFilterSql = filters.staffId ? Prisma.sql`AND c."createdById" = ${filters.staffId}::uuid` : Prisma.empty;
-  
-  
-  
+  // Enum column compared as text to sidestep needing the literal Postgres
+  // enum type name for an interpolated (bound) parameter — casting the
+  // column instead of the parameter works the same and is simpler here.
   const methodFilterSql = filters.method ? Prisma.sql`AND c.method::text = ${filters.method}::text` : Prisma.empty;
 
-  
-  
-  
-  
-  
-  
-  
-  
-  
+  // `period` is computed once in a CTE and referenced by column name
+  // afterward. Repeating date_trunc(${unit}, ...) inline in both the SELECT
+  // list and every GROUPING SETS tuple looks equivalent, but each ${unit}
+  // interpolation is its own bound parameter ($1, $6, $7, ...) — Postgres's
+  // GROUP BY expression matching is syntactic, and two calls with different
+  // parameter placeholders are not recognised as the same grouping
+  // expression even when bound to an identical value at execution time,
+  // which fails with "column must appear in the GROUP BY clause". A CTE
+  // sidesteps this entirely: there's only one date_trunc call anywhere.
   const rows = await prisma.$queryRaw`
     WITH base AS (
       SELECT
@@ -235,30 +235,30 @@ export const getCollectionReport = async (
   }));
 };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// ══════════════════════════════════════════════════════════════════════
+// Aging report — §30. Bucket ranges here are the CASE-expression mirror of
+// packages/domain/src/aging/aging.ts's DEFAULT_AGING_BUCKETS. They must be
+// kept in sync by hand: this query buckets millions of rows in the
+// database rather than round-tripping every overdue installment through
+// bucketFor() in application code, so it cannot call the pure function
+// directly the way aging.service.ts does. If DEFAULT_AGING_BUCKETS ever
+// changes, this CASE expression needs the same edit.
+//
+// `asOf` — "today" for every point-in-time query in this file — is passed
+// in by the caller as the İstanbul calendar day (localDate.util.ts's
+// istanbulDbDate), never Postgres's CURRENT_DATE: that follows the database
+// session's TimeZone setting, which differs between deployments (UTC in the
+// postgres image) and is a day behind İstanbul from 00:00 to 03:00.
+// ══════════════════════════════════════════════════════════════════════
+// Bound as the literal day "YYYY-MM-DD", not a Date: a timestamp parameter
+// cast with ::date would pass through the session TimeZone again.
 const sqlDay = (d: Date): string => d.toISOString().slice(0, 10);
 
-
-
-
-
-
+// §8.1 Devreden Bakiye: the date an installment's open remainder is owed on
+// — the date of the installment it was carried to, its own otherwise.
+// Everything that measures lateness (aging buckets, days overdue, days
+// until due) reads this; cohort figures ("due in the period", the monthly
+// summary) keep the contractual dueDate.
 const effectiveDueSql = Prisma.sql`COALESCE(i."carriedDueDate", i."dueDate")`;
 
 const agingBucketCaseSql = (asOf: Date) => Prisma.sql`
@@ -323,8 +323,8 @@ export const getAgingReport = async (asOf: Date, branchId?: string): Promise<Agi
   }));
 };
 
-
-
+// Drill-through per row (§30): the individual overdue installments behind
+// one branch+bucket cell of the aggregate report above.
 const agingDrillThroughRowSchema = z.object({
   installmentId: z.string().uuid(),
   fileId: z.string().uuid(),
@@ -352,11 +352,11 @@ export type AgingDrillThroughPage = {
   pageSize: number;
 };
 
-
-
-
-
-
+// One page of the installments behind a bucket cell. Ordered by daysOverdue
+// DESC with the installment id as a tiebreaker — many installments share a
+// due date, and without a total order LIMIT/OFFSET could repeat or skip rows
+// across pages. The count is a separate query (not COUNT(*) OVER ()) so a
+// page past the end still reports the real total.
 export const getAgingDrillThrough = async (
   asOf: Date,
   bucket: string,
@@ -409,12 +409,12 @@ export const getAgingDrillThrough = async (
   };
 };
 
-
-
-
-
-
-
+// ══════════════════════════════════════════════════════════════════════
+// 30/60/90 cash flow projection — §31. Point-in-time (as of today), so no
+// date range input. Already-overdue amounts fall into the 0-30 bucket
+// (negative daysUntilDue <= 30) — standard cash-flow convention: overdue
+// money is "due now", not excluded from the projection.
+// ══════════════════════════════════════════════════════════════════════
 const cashFlowRowSchema = z.object({
   branchId: z.string().uuid().nullable(),
   due0To30: decimalLikeSchema,
@@ -469,21 +469,21 @@ export const getCashFlowProjection = async (asOf: Date, branchId?: string): Prom
   }));
 };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// ══════════════════════════════════════════════════════════════════════
+// Staff performance — §33, KPI = collected ÷ due. "due" is read as: the
+// installment amount that became due (dueDate in range) on files assigned
+// to that staff member — their portfolio's workload for the period.
+// "collected" is what they personally posted (Collection.createdById) in
+// the same window. Neither definition is spelled out in ARCHITECTURE.md
+// (§33 gives only the ratio, not its operands), so this is a documented
+// choice, not a literal spec quote.
+//
+// due/collected are unioned as separate tagged rows rather than joined —
+// summing two independently-aggregated facts through a join key would
+// require pre-aggregating each side to one row per staff first anyway
+// (the same fan-out trap noted above); UNION ALL + one outer SUM avoids it
+// without an extra CTE per side.
+// ══════════════════════════════════════════════════════════════════════
 const staffPerformanceRowSchema = z.object({
   staffId: z.string().uuid(),
   staffName: z.string(),
@@ -498,9 +498,9 @@ export type StaffPerformanceRow = {
   branchId: string | null;
   dueAmount: string;
   collectedAmount: string;
-  
-  
-  
+  // number, not bigint — a ratio/percentage, not money (§4.1 only binds
+  // currency to bigint minor units). null when dueAmount is zero (no
+  // portfolio workload to measure against, not a 0% or 100% score).
   kpi: number | null;
 };
 
@@ -554,23 +554,23 @@ export const getStaffPerformance = async (
   });
 };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// ══════════════════════════════════════════════════════════════════════
+// Dashboard KPIs — §4, "10 indicators, 6 filters". ARCHITECTURE.md's §4
+// heading is "Core invariants", not this table — like other §-references in
+// the reporting table, it points at the original client spec's numbering,
+// which isn't reproduced verbatim here. The 10 indicators below are this
+// implementation's reasoned choice, built from what the schema actually
+// tracks (files, installments, collections, tasks, promises, risk).
+//
+// Every indicator is its own scalar subquery against one shared, filtered
+// `scoped_files` CTE, rather than one big join-and-GROUP-BY. A single join
+// chain (files -> installments -> collections -> tasks -> promises) would
+// fan out at every one-to-many edge and silently multiply unrelated sums —
+// the same trap noted on getFinancialSummary above, just worse with five
+// child tables instead of two. Ten independent subqueries cost more
+// planning time but each is trivially correct on its own, which matters
+// more for a dashboard callers will screenshot and dispute if it's wrong.
+// ══════════════════════════════════════════════════════════════════════
 const dashboardKpiRowSchema = z.object({
   totalFileCount: countSchema,
   activeFileCount: countSchema,
@@ -706,24 +706,24 @@ export const getDashboardKpis = async (
   };
 };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// ══════════════════════════════════════════════════════════════════════
+// Executive summary — the owner / general-manager view. Per branch plus an
+// all-branches total (GROUPING SETS), in one pass so every figure on the
+// page comes from the same snapshot:
+//   - portfolio (ACTIVE files): file total, and the open balance of their
+//     ACTIVE plans split into not-yet-overdue and overdue (by installment
+//     status, as the dashboard does), overdue further aged by days past due
+//     and not-yet-overdue by days until due;
+//   - the same portfolio by Alacak Türü (TEDAVI / ORTODONTI): active file
+//     count, file total and open balance per type, so the dashboard's type
+//     split comes from this very snapshot and adds up to the totals (the
+//     service checks it: domain splitByReceivableType);
+//   - period: cash collected (non-cancelled collections, any file status —
+//     a file completed this month was still collected this month) and the
+//     installments due in the window with what has been paid on them.
+// Per-file pre-aggregation first: joining installments and collections
+// straight onto files would multiply one by the other.
+// ══════════════════════════════════════════════════════════════════════
 const executiveRowSchema = z.object({
   branchId: z.string().uuid().nullable(),
   branchName: z.string().nullable(),
@@ -754,7 +754,7 @@ const executiveRowSchema = z.object({
 
 export type ExecutiveTypeRow = { type: ReceivableType; activeFileCount: number; totalDebt: bigint; outstanding: bigint };
 
-
+// Money as bigint minor units; the service derives ratios and ranking.
 export type ExecutiveRow = {
   branchId: string | null;
   branchName: string | null;
@@ -768,20 +768,20 @@ export type ExecutiveRow = {
   collectedInPeriod: bigint;
   dueInPeriod: bigint;
   paidOfDueInPeriod: bigint;
-  
+  // Tedavi first, then Ortodonti (ReceivableType order).
   byType: ExecutiveTypeRow[];
 };
 
-
-
-
-
-
+// The executive queries' branch scope. undefined = every branch (GM /
+// ACCOUNTING); a branch manager's own branchId otherwise. The service
+// decides it from the caller's role — never from the request. Each query
+// applies it at every level that touches branch data (files, branches,
+// users), so a missed join cannot widen what a scoped caller sees.
 export type ExecutiveScope = { branchId?: string | undefined };
 
 const fileScopeSql = (scope: ExecutiveScope) => (scope.branchId ? Prisma.sql`AND f."branchId" = ${scope.branchId}::uuid` : Prisma.empty);
 
-
+// Dates are YYYY-MM-DD calendar dates; asOf is "today", injected.
 export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf: string, scope: ExecutiveScope = {}): Promise<ExecutiveRow[]> => {
   const rows = await prisma.$queryRaw`
     WITH inst AS (
@@ -920,14 +920,14 @@ const monthlyTrendRowSchema = z.object({
 
 export type MonthlyTrendRow = { month: string; amount: bigint; dueInMonth: bigint; paidOfDueInMonth: bigint };
 
-
-
-
-
-
-
-
-
+// Per calendar month in [fromDate, asOf]: cash collected (non-cancelled, by
+// "paidAt") and the installments due that month with what has been paid on
+// them — the same rules as getExecutiveFigures' collectedInPeriod /
+// dueInPeriod / paidOfDueInPeriod (ACTIVE plans of live files), so a month
+// reads exactly like the period figures for that window. Cash and dues are
+// separate row sources stacked with UNION ALL before grouping; joining
+// collections to installments would multiply one by the other. Months with
+// nothing in them are absent (the service zero-fills).
 export const getMonthlyTrend = async (fromDate: string, asOf: string, scope: ExecutiveScope = {}): Promise<MonthlyTrendRow[]> => {
   const rows = await prisma.$queryRaw`
     WITH facts AS (
@@ -968,20 +968,20 @@ const monthOutlookRowSchema = z.object({
 
 export type MonthOutlookRow = { collectedThisMonth: bigint; missedThisMonth: bigint; expectedNextMonth: bigint };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// The dashboard's month outlook bars (all dates YYYY-MM-DD, İstanbul):
+//  · collectedThisMonth — cash in from the 1st to today: non-cancelled
+//    collections by "paidAt", the same rule as collectedInPeriod.
+//  · missedThisMonth — still unpaid on open installments whose effective
+//    due date (§8.1: COALESCE(carriedDueDate, dueDate)) fell this month
+//    before today. A carried remainder is owed on the date it moved to, so
+//    it is not "missed" until then — and if it moved into next month it is
+//    next month's expectation instead. Today's dues are not missed yet.
+//  · expectedNextMonth — still unpaid on open installments whose effective
+//    due date falls in next month, carried remainders included.
+// Both installment figures read the plan in force of ACTIVE files only (a
+// completed or written-off file has nothing left to collect) and the
+// remaining amount (amount - paidAmount) per installment, so an early or
+// partial payment is not counted twice and the carry never double-counts.
 export const getMonthOutlook = async (
   monthStart: string,
   today: string,
@@ -1018,7 +1018,7 @@ export const getMonthOutlook = async (
       ) AS "expectedNextMonth"
   `;
   const [row] = z.array(monthOutlookRowSchema).length(1).parse(rows);
-  if (!row) throw new Error('month outlook: no row'); 
+  if (!row) throw new Error('month outlook: no row'); // unreachable: length(1)
   return {
     collectedThisMonth: decimalToMinorUnits(row.collectedThisMonth),
     missedThisMonth: decimalToMinorUnits(row.missedThisMonth),
@@ -1036,19 +1036,19 @@ const personnelRowSchema = z.object({
 
 export type PersonnelRow = { staffId: string; name: string; collectedInPeriod: bigint; activeFiles: number; overdueFiles: number };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
+// Per person, in scope, for the dashboard's Personel Performansı. Each
+// figure uses the definition of the list it links to, so a number and the
+// list behind it always agree:
+//   - collectedInPeriod: non-cancelled cash posted by them ("createdById",
+//     as /collections?staffId) in [dateFrom, dateTo];
+//   - activeFiles / overdueFiles: ACTIVE files assigned to them
+//     ("assignedUserId", as /files?staffId), overdue = an ACTIVE plan with
+//     an OVERDUE / PARTIAL_OVERDUE installment (file.service's
+//     hasOverdueInstallment, /files?health=OVERDUE).
+// Who is listed: every active agent and branch manager of the scope (so an
+// idle agent shows up as zero rather than disappearing), plus anyone else
+// with cash or files in it — e.g. accounting posting a payment. Cash and
+// files are aggregated per person in separate CTEs before the join.
 export const getPersonnelPerformance = async (dateFrom: string, dateTo: string, scope: ExecutiveScope = {}): Promise<PersonnelRow[]> => {
   const rows = await prisma.$queryRaw`
     WITH cash AS (
@@ -1102,42 +1102,42 @@ export const getPersonnelPerformance = async (dateFrom: string, dateTo: string, 
     }));
 };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// ══════════════════════════════════════════════════════════════════════
+// Vadeye Göre Aylık Özet — the client's five-column layout (their sketch,
+// 2026-10). One row per calendar month in [start, end] (whole months,
+// widened by the caller with the domain's wholeMonthRange), every month
+// present with zeros, plus a total row (month NULL).
+//
+//   newDebtAmount     Toplam Borçlandırma — Σ totalAmount of the files
+//                     activated (sold) that month: the month of the file's
+//                     first plan activation, on the İstanbul calendar;
+//                     openedAt for a file without an activation time.
+//                     DRAFT files (never sold) and CANCELLED files (the sale
+//                     reversed) are left out.
+//   expectedAmount    Alınması Gereken — Σ amount of installments due that
+//                     month.
+//   collectedAmount   Alınan — Σ paidAmount of those same installments,
+//                     whenever it was paid.
+//   uncollectedAmount Alınamayan — expected − collected, exactly.
+//   activeFileCount   Aktif Dosya — distinct files with an installment due
+//                     that month (the files behind "Alınması Gereken"). On
+//                     the total row each file counts once, not once per
+//                     month.
+//
+// Installments: the plans in force (status ACTIVE — plans stay ACTIVE
+// after their file is paid off; a cancelled file's plan and installments
+// are CANCELLED), cancelled installments excluded. paidAmount is kept in
+// the posting transaction and checked nightly by reconciliation; an
+// overpayment goes to an advance, so paidAmount never exceeds amount.
+//
+// The two cohorts (files sold, installments due) are aggregated on their
+// own — each with GROUPING SETS, so the total row's distinct count is a
+// real distinct count — and joined to the month list afterwards.
+// Timezones: due dates are @db.Date (to_char on ::timestamp, never a bare
+// date that Postgres would route through timestamptz and the session
+// TimeZone); activation times are UTC timestamps, converted explicitly
+// with AT TIME ZONE 'UTC' then 'Europe/Istanbul'.
+// ══════════════════════════════════════════════════════════════════════
 const monthlySummaryRowSchema = z.object({
   month: z.string().regex(/^\d{4}-\d{2}$/).nullable(),
   newDebtAmount: decimalLikeSchema,
@@ -1148,7 +1148,7 @@ const monthlySummaryRowSchema = z.object({
 });
 
 export type MonthlySummaryRow = {
-  month: string | null; 
+  month: string | null; // "2026-10"; null on the total row
   newDebtAmount: string;
   expectedAmount: string;
   collectedAmount: string;
@@ -1161,7 +1161,7 @@ export const getMonthlySummary = async (
   end: Date,
   filters: { branchId?: string; staffId?: string } = {},
 ): Promise<MonthlySummaryRow[]> => {
-  
+  // A staff filter is a portfolio: the files assigned to that person.
   const staffFilterSql = filters.staffId ? Prisma.sql`AND f."assignedUserId" = ${filters.staffId}::uuid` : Prisma.empty;
 
   const rows = await prisma.$queryRaw`

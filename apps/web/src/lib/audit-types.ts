@@ -1,8 +1,8 @@
 import type { SecurityEventTypeInput } from '@alacak-takip/shared';
 
-
-
-
+// Mirrors packages/api/src/services/audit.service.ts's SecurityAuditLogEntry
+// — §14.1's four categories, distinct from the financial AuditLog's own
+// action vocabulary (plan.activate, collection.post, ...).
 export type SecurityAuditLogEntry = {
   id: string;
   occurredAt: string;

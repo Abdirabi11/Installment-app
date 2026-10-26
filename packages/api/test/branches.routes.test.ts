@@ -5,13 +5,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setupHarness, type Actor, type Harness } from './support/moneyHarness.js';
 import { uniqueTestPhone, uniqueTestTckn } from './support/identity.js';
 
-
-
-
+// Şube Yönetimi — /admin/branches, MANAGE_BRANCHES (SYSTEM_ADMIN and
+// GENERAL_MANAGER). The harness branch has users and a customer, so it is
+// the "not empty" case; fresh branches made here are the empty ones.
 let h: Harness;
 let gm: Actor;
 let admin: Actor;
-const made: string[] = []; 
+const made: string[] = []; // branch ids this suite created
 const madeCustomers: string[] = [];
 
 const code = (): string => `T${randomUUID().slice(0, 8).toUpperCase()}`;
@@ -84,7 +84,7 @@ describe('creating and editing branches', () => {
     const res = await h.call(gm, 'GET', '/admin/branches');
     expect(res.status).toBe(200);
     const mine = (res.body['items'] as Array<{ id: string; userCount: number; customerCount: number }>).find((b) => b.id === h.branch.id);
-    expect(mine?.userCount).toBeGreaterThanOrEqual(2); 
+    expect(mine?.userCount).toBeGreaterThanOrEqual(2); // harness agent + manager
     expect(mine?.customerCount).toBeGreaterThanOrEqual(1);
   });
 });

@@ -4,11 +4,11 @@ import { logWithContext } from '../observability/logger.js';
 import { jobFailuresTotal, jobsDeadLetteredTotal } from '../observability/metrics.js';
 import type { DeadLetterJob } from './queues.js';
 
-
-
-
-
-
+// Called for every failed attempt of every job (worker 'failed' event).
+// Counts it; and once the job has used all its attempts, copies it to the
+// dead-letter queue (§12.2) and raises the alert line. The DLQ jobId is
+// derived from the original, so a duplicate 'failed' event can't file the
+// same job twice.
 export const handleJobFailure = async <D, R, N extends string>(
   queueName: string,
   job: Job<D, R, N> | undefined,
@@ -56,9 +56,9 @@ export const handleJobFailure = async <D, R, N extends string>(
   return 'dead-lettered';
 };
 
-
-
-
+// Wires handleJobFailure onto a worker. A failure inside the handler itself
+// (e.g. Redis down while dead-lettering) is logged, never thrown into
+// BullMQ's event emitter.
 export const attachFailureHandling = <D, R, N extends string>(worker: Worker<D, R, N>, deadLetter: Queue<DeadLetterJob>): void => {
   worker.on('failed', (job, err) => {
     handleJobFailure(worker.name, job, err, deadLetter).catch((handlerErr: unknown) => {

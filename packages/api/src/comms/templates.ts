@@ -1,9 +1,9 @@
 import { currencySchema, format as formatMoney } from '@alacak-takip/shared';
 import type { LocalDate } from '@alacak-takip/domain';
 
-
-
-
+// §17 "Template rendering is centralised, Turkish and English, with the
+// customer's language on the customer record." SMS text is kept short and
+// plain (one segment where possible); e-mail adds a subject.
 export type TemplateName = 'COLLECTION_RECEIPT' | 'DUE_REMINDER' | 'OVERDUE_NOTICE' | 'PROMISE_REMINDER';
 export type Language = 'TR' | 'EN';
 
@@ -11,7 +11,7 @@ export type TemplateVars = {
   customerName: string;
   amountMinor: bigint;
   currency: string;
-  date: LocalDate; 
+  date: LocalDate; // payment date, due date or promised date
   fileNo: string;
   receiptNo?: string;
 };
@@ -85,7 +85,7 @@ export const renderTemplate = (template: TemplateName, language: Language, vars:
   };
 };
 
-
-
-
+// Automated collection messages — the ones the İYS legal gate
+// (AUTOMATED_DEBTOR_SMS_ENABLED) covers for SMS. A receipt is transactional:
+// the customer just paid and is told so.
 export const isAutomatedCollectionMessage = (template: TemplateName): boolean => template !== 'COLLECTION_RECEIPT';

@@ -82,11 +82,11 @@ export default function FileDetailPage() {
   }
 
   const file = fileQuery.data;
-  
-  
-  
-  
-  
+  // What is still owed = the unpaid part of the active plan's installments.
+  // Not the statement's last running balance: plan activation writes no DEBT
+  // ledger line, so a file's statement starts at 0 and runs negative with
+  // every payment (−150.00 after paying 150 of 600). Until the ledger
+  // records the debt, the installments are the source of truth here.
   const remainingBalance = planQuery.data
     ? planQuery.data.installments.reduce((sum, i) => sum + (BigInt(i.amount) - BigInt(i.paidAmount)), 0n).toString()
     : file.totalAmount;

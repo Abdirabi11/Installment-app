@@ -25,22 +25,22 @@ const RISK_LEVEL_LABELS: Record<RiskLevelInput, string> = {
 type DashboardFiltersBarProps = {
   role: Role;
   filters: DashboardFilters;
-  
-  
-  
-  
+  // One patch per user action; value === '' means "clear this filter". The
+  // page owns the DashboardFilters object and turns the patch into URL
+  // search params in a single update (two separate updates in one tick
+  // would each start from the same stale URL, and the second would win).
   onChange: (patch: Partial<Record<keyof DashboardFilters, string>>) => void;
 };
 
-
-
-
-
-
-
-
-
-
+// §16's "6 filters": branchId/staffId/dateFrom/dateTo/riskLevel/fileStatus
+// (dashboardFilterSchema, packages/shared) — there is no seventh
+// "receivable type" filter on this endpoint, so none is offered here.
+// Branch and Staff are shown only for the roles resolveBranchStaffScope
+// (packages/api/src/security/scope.ts) actually honors them for — an
+// agent's branch/staff are forced to their own regardless of what's sent,
+// and a branch manager's branch is forced too, so a control that couldn't
+// change anything isn't shown. Both are dropdowns of names from
+// /lookups/branches and /lookups/staff (value = the id).
 export function DashboardFiltersBar({ role, filters, onChange }: DashboardFiltersBarProps) {
   const canFilterByBranch = role === 'ACCOUNTING' || role === 'GENERAL_MANAGER';
   const canFilterByStaff = canFilterByBranch || role === 'BRANCH_MANAGER';
@@ -72,7 +72,7 @@ export function DashboardFiltersBar({ role, filters, onChange }: DashboardFilter
           <span className="text-slate-600">Şube</span>
           <BranchSelect
             value={filters.branchId ?? ''}
-            
+            // A staff member picked under another branch no longer fits.
             onChange={(id) => onChange({ branchId: id, staffId: '' })}
           />
         </label>

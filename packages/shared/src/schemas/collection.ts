@@ -14,8 +14,8 @@ export const allocationModeSchema = z.discriminatedUnion('kind', [
 ]);
 export type AllocationModeInput = z.infer<typeof allocationModeSchema>;
 
-
-
+// Remainder disposition — INV-7: posting cannot proceed without one when
+// the allocation leaves money over.
 export const remainderDispositionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('ADVANCE') }),
   z.object({ kind: z.literal('REFUND') }),
@@ -31,19 +31,19 @@ export const postCollectionSchema = z.object({
   description: z.string().max(1000).optional(),
   mode: allocationModeSchema,
   remainderDisposition: remainderDispositionSchema.optional(),
-  
-  
-  
+  // Acknowledgement of WARN_OLDER_OVERDUE_EXISTS for a TARGETED posting —
+  // the UI must show the warning and require this before resubmitting.
+  // Stored on the audit log entry so the choice stays auditable.
   targetedAcknowledged: z.boolean().optional(),
-  
-  
+  // Required (by the service) when paidAt is further back than the
+  // backdating window — only supervisors may do that, and it is audited.
   backdateReason: z.string().max(1000).optional(),
 });
 export type PostCollectionInput = z.infer<typeof postCollectionSchema>;
 
-
-
-
+// Correction (§17): cancel the original, post a new one linked by
+// replacesId. Same shape as posting a fresh collection, plus the reason the
+// original is being corrected.
 export const correctCollectionSchema = postCollectionSchema.extend({
   reason: z.string().min(1).max(1000),
 });
@@ -54,10 +54,10 @@ export const idempotencyKeyHeaderSchema = z.object({
 });
 export type IdempotencyKeyHeaderInput = z.infer<typeof idempotencyKeyHeaderSchema>;
 
-
-
-
-
+// Viewing tier — same as View file/statement (§13.2). There was no way to
+// list collections at all before this; only posting/cancelling/correcting
+// one by id existed.
+// dateFrom/dateTo: the payment date (paidAt). staffId: who posted it.
 export const searchCollectionSchema = paginationSchema
   .extend({
     staffId: z.string().uuid().optional(),

@@ -5,20 +5,20 @@ import { logWithContext } from '../observability/logger.js';
 import { FALLBACK_MODELS } from './interactionExtractor.js';
 import { FORENSIC_TOOLS, ForensicToolError, SUBMIT_REPORT_TOOL, type ForensicToolExecutor } from './forensicTools.js';
 
-
-
-
-
-
-
-
-
-
-
-
+// ══════════ Adli Muhasebe — the model loop (§12.4) ══════════
+// A manual tool-use loop rather than the SDK's tool runner, for two
+// reasons: the budgets are hard stops counted here (model calls, and input +
+// output tokens across them), and every tool result must pass through the
+// allowlist executor before it becomes model context. The loop ends when the
+// model calls submit_report with a valid payload, or when it stops, runs out
+// of budget or fails. It never writes anything: the outcome goes back to
+// forensic.service, which stores it.
+//
+// Bump FORENSIC_PROMPT_VERSION whenever SYSTEM_PROMPT or a tool definition
+// changes, so stored reports can be tied back to the prompt behind them.
 export const FORENSIC_PROMPT_VERSION = 'forensic-agent/v1';
 
-
+// Kept free of dates and per-finding values so the prefix caches.
 const SYSTEM_PROMPT = `You are Adli Muhasebe, the forensic accountant of a Turkish clinic receivables system. The nightly reconciliation job compares the books against their caches and records a finding whenever they disagree. Your job is to explain one finding: what sequence of postings, cancellations, corrections, allocations or ledger entries produced it, and whether it looks like a data-entry mistake, a cancel-and-repost pattern, a correction that changed an amount or moved a payment between months, allocation drift, a ledger inconsistency, or a software defect.
 
 You see only identifiers, amounts, dates, enum values and audit action keys. Amounts are kuruş minor units as strings ("150000" = 1.500,00 TL); never add amounts in different currencies. There are no names or notes, and you must not speculate about who a person is or why they acted — describe what the records show. Staff appear as user ids.
@@ -36,7 +36,7 @@ export type ForensicMessagesClient = {
 };
 
 export const createAnthropicForensicClient = (opts: { apiKey: string; timeoutMs: number }): ForensicMessagesClient => {
-  
+  // The job itself is retried by BullMQ; one SDK-level retry rides out a blip.
   const client = new Anthropic({ apiKey: opts.apiKey, timeout: opts.timeoutMs, maxRetries: 1 });
   return { create: (params) => client.beta.messages.create(params) };
 };
@@ -58,8 +58,8 @@ export type ForensicAgentOutcome = ForensicAgentUsage &
     | { status: 'FAILED'; reason: string; retryable: boolean }
   );
 
-
-
+// 429, 5xx and connection failures (timeouts included) are worth another
+// attempt; anything else (a 400 for a bad request, auth) is not.
 const isRetryable = (error: unknown): boolean =>
   error instanceof Anthropic.APIConnectionError ||
   error instanceof Anthropic.RateLimitError ||
@@ -109,7 +109,7 @@ export const runForensicAgent = async (
         system: SYSTEM_PROMPT,
         tools: FORENSIC_TOOLS,
         tool_choice: { type: 'auto' },
-        
+        // Caches the growing history between steps of this loop.
         cache_control: { type: 'ephemeral' },
         output_config: { effort: 'high' },
         ...(fallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
@@ -148,10 +148,10 @@ export const runForensicAgent = async (
         return finish({ ...usage, status: 'FAILED', reason: `STOP_${String(response.stop_reason).toUpperCase()}`, retryable: false });
     }
 
-    
+    // Thinking blocks and all: the history is only ever appended to.
     messages.push({ role: 'assistant', content: response.content });
 
-    
+    // Every tool_use block gets its result, all in one user message.
     const results: Anthropic.Beta.Messages.BetaToolResultBlockParam[] = [];
     let submitted: ForensicReportPayload | null = null;
     for (const block of response.content) {

@@ -4,14 +4,14 @@ import { prisma } from '../db.js';
 import type { AuthContext } from '../security/authContext.js';
 import { ForbiddenError } from '../security/errors.js';
 
-
-
-
-
-
-
-
-
+// ══════════ Filter lookups — branch and staff names for dropdowns ══════════
+// The dashboard and reports filter by branch / staff id; screens need the
+// names to offer them. Scoped exactly like resolveBranchStaffScope honours
+// those filters (§13.1): ACCOUNTING / GENERAL_MANAGER — every branch and
+// every collector; BRANCH_MANAGER — their branch and its staff; an agent —
+// their branch and themselves. Names only: no emails, phones or roles
+// beyond what a filter needs. SYSTEM_ADMIN has its own /admin/branches and
+// no business-data access (§13.2).
 
 export type BranchLookup = { id: string; code: string; name: string; isActive: boolean };
 export type StaffLookup = { id: string; fullName: string; role: Role; branchId: string | null; isActive: boolean };
@@ -33,9 +33,9 @@ export const listBranchLookups = async (auth: AuthContext): Promise<BranchLookup
   });
 };
 
-
-
-
+// Collectors and the managers who also collect — the people a report's
+// "staff" dimension is about. Deactivated staff stay listed (flagged): their
+// past collections are still in the reports.
 export const listStaffLookups = async (auth: AuthContext): Promise<StaffLookup[]> => {
   assertBusinessRole(auth);
   const roles = { role: { in: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER] } };

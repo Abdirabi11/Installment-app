@@ -68,7 +68,7 @@ function TaskCard({ task, showCustomer }: { task: Task; showCustomer: boolean })
 
 type Group = { key: string; title: string; tone: string; tasks: Task[] };
 
-
+// Open work first, grouped the way an agent plans a day; closed tasks folded.
 export function TaskList({ tasks, showCustomer = false }: { tasks: Task[]; showCustomer?: boolean }) {
   const [showClosed, setShowClosed] = useState(false);
   const open = tasks.filter((t) => t.status === 'OPEN' || t.status === 'IN_PROGRESS').sort((a, b) => a.dueDate.localeCompare(b.dueDate));

@@ -6,7 +6,7 @@ const selectCls = 'min-w-48 rounded-md border border-slate-300 bg-white px-2 py-
 
 type SelectProps = { value: string; onChange: (id: string) => void; id?: string };
 
-
+// Branch filter by name (value = branch id). "" = all branches.
 export function BranchSelect({ value, onChange, id }: SelectProps) {
   const branches = useBranchOptions();
   return (
@@ -22,8 +22,8 @@ export function BranchSelect({ value, onChange, id }: SelectProps) {
   );
 }
 
-
-
+// Staff filter by name (value = user id), narrowed to the chosen branch.
+// Deactivated staff stay selectable — their past work is in the reports.
 export function StaffSelect({ value, onChange, branchId, id }: SelectProps & { branchId?: string | undefined }) {
   const staff = useStaffOptions();
   const options = (staff.data ?? []).filter((s) => !branchId || s.branchId === branchId);

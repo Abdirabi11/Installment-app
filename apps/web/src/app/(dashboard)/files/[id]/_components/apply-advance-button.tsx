@@ -10,14 +10,14 @@ import { availableIn } from '@/lib/advance-types';
 import type { ReceivableFileItem } from '@/lib/file-types';
 import { formatMinorUnits } from '@/lib/money-format';
 
-
-
+// Shown only when the customer holds usable advance money in this file's
+// currency — the amount comes from GET /customers/:id/advances.
 export function ApplyAdvanceButton({ file }: { file: ReceivableFileItem }) {
   const [open, setOpen] = useState(false);
   const advances = useQuery({ queryKey: customerAdvancesKey(file.customerId), queryFn: () => getCustomerAdvances(file.customerId) });
   const available = availableIn(advances.data, file.currency);
-  
-  
+  // Keep an open dialog mounted even when the application just used the
+  // last of the balance (or paid the file off): its success view lives there.
   if (!open && (available === 0n || file.status !== 'ACTIVE')) return null;
 
   return (

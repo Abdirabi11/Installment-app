@@ -6,19 +6,19 @@ import type { LocalDate } from '../src/schedule/localDate.js';
 
 const TODAY: LocalDate = { year: 2026, month: 6, day: 15 };
 
-
-
+// Small, valid calendar dates spread across a wide enough range to exercise
+// both "before TODAY" (overdue) and "after TODAY" (not yet due) cases.
 const localDateArb: fc.Arbitrary<LocalDate> = fc.record({
   year: fc.constant(2026),
   month: fc.integer({ min: 1, max: 12 }),
-  day: fc.integer({ min: 1, max: 28 }), 
+  day: fc.integer({ min: 1, max: 28 }), // 28 keeps every month valid, sidesteps calendar edge cases here (covered in schedule.test.ts)
 });
 
 const positiveAmountArb = fc.bigInt({ min: 1n, max: 1_000_000n });
 
-
-
-
+// remaining is always in [0, amount] — a snapshot invariant enforced by the
+// caller (installment.paidAmount can never legitimately exceed its amount).
+// ids are assigned per array below (they must be unique within a set).
 const installmentArb: fc.Arbitrary<Omit<InstallmentSnapshot, 'id'>> = fc
   .record({
     seq: fc.integer({ min: 1, max: 1000 }),
@@ -29,7 +29,7 @@ const installmentArb: fc.Arbitrary<Omit<InstallmentSnapshot, 'id'>> = fc
     fc.bigInt({ min: 0n, max: partial.amount }).map((paidAmount) => ({ ...partial, paidAmount })),
   );
 
-
+// Unique, non-empty installment sets with distinct ids.
 const installmentsArb: fc.Arbitrary<InstallmentSnapshot[]> = fc
   .array(installmentArb, { minLength: 0, maxLength: 8 })
   .map((items) => items.map((item, i) => ({ ...item, id: `inst-${i}` })));
@@ -110,9 +110,9 @@ describe('allocate — property: AUTO mode', () => {
           const curr = touchedInOrder[i]!;
           const prevKey = prev.dueDate.year * 10000 + prev.dueDate.month * 100 + prev.dueDate.day;
           const currKey = curr.dueDate.year * 10000 + curr.dueDate.month * 100 + curr.dueDate.day;
-          
-          
-          
+          // '<=' on the seq tie-break: two different installments can
+          // legitimately share the same dueDate and seq, in which case
+          // stable-sort preserves input order rather than one "winning".
           const orderedByDate = prevKey < currKey || (prevKey === currKey && prev.seq <= curr.seq);
           expect(orderedByDate).toBe(true);
         }
@@ -122,9 +122,9 @@ describe('allocate — property: AUTO mode', () => {
 });
 
 describe('allocate — property: TARGETED mode', () => {
-  
-  
-  
+  // Always target the first installment when present, so the property holds
+  // across a wide variety of generated snapshots without needing a valid id
+  // for every draw.
   const withTarget = (installments: InstallmentSnapshot[]): { installments: InstallmentSnapshot[]; targetId: string } | null =>
     installments.length === 0 ? null : { installments, targetId: installments[0]!.id };
 
@@ -180,9 +180,9 @@ describe('allocate — property: TARGETED mode', () => {
 });
 
 describe('allocate — property: MANUAL mode', () => {
-  
-  
-  
+  // Build a guaranteed-valid MANUAL request by drawing splits that respect
+  // each installment's remaining cap, then setting amount = their exact sum
+  // — this is the shape a well-formed API request would produce.
   const validManualArb = installmentsArb
     .filter((installments) => installments.some((i) => i.amount - i.paidAmount > 0n))
     .chain((installments) => {

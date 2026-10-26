@@ -6,13 +6,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { uniqueTestPhone } from './support/identity.js';
 
-
-
-
-
-
-
-
+// Vadeye Göre Aylık Özet against real Postgres (raw SQL with GROUPING SETS
+// — see reports.repository.test.ts for why this can't be mocked). The
+// client's five columns: Toplam Borçlandırma (files sold that month),
+// Alınması Gereken (installments due), Alınan (paid of those), Alınamayan
+// (the difference), Aktif Dosya (files with an installment due). Fixed
+// dates in 2024–2025, so every figure is exact whenever the suite runs;
+// everything is scoped to this suite's own branch.
 const envPath = fileURLToPath(new URL('../.env', import.meta.url));
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(readFileSync(envPath, 'utf-8'));
 if (!match?.[1]) throw new Error('monthly-summary.repository.test.ts requires DATABASE_URL in packages/api/.env');
@@ -59,49 +59,49 @@ beforeAll(async () => {
   const plan = (fileId: string, status: 'ACTIVE' | 'CANCELLED', activatedAt: Date | null, version = 1) =>
     prisma.installmentPlan.create({ data: { fileId, version, planType: 'CUSTOM', intervalType: 'CUSTOM', installmentCount: 1, status, activatedAt } });
 
-  
+  // Sold in January (activated 5 Jan) — 10.000 ₺.
   fileX = await file('FX', userX.id, '10000.00');
   const planX = await plan(fileX.id, 'ACTIVE', new Date('2025-01-05T10:00:00Z'));
   const cancelledPlanX = await plan(fileX.id, 'CANCELLED', null, 2);
-  
+  // Activated 31 Jan 22:30 UTC = 1 Feb 01:30 in İstanbul: sold in FEBRUARY.
   fileY = await file('FY', userY.id, '10000.00');
   const planY = await plan(fileY.id, 'ACTIVE', new Date('2025-01-31T22:30:00Z'));
-  
-  
+  // March: a written-off file still counts as sold; a file with no activation
+  // time falls back to openedAt (15 Mar).
   const writtenOff = await file('FW', userX.id, '2000.00', 'WRITTEN_OFF');
   await plan(writtenOff.id, 'ACTIVE', new Date('2025-03-02T09:00:00Z'));
   await file('FO', userX.id, '3000.00', 'ACTIVE', new Date('2025-03-15T08:00:00Z'));
-  
+  // Never counted: a draft (not sold) and a cancelled file (sale reversed).
   await file('FD', userX.id, '50000.00', 'DRAFT', new Date('2025-01-10T08:00:00Z'));
   const cancelled = await file('FC', userX.id, '70000.00', 'CANCELLED');
   await plan(cancelled.id, 'CANCELLED', new Date('2025-01-12T08:00:00Z'));
-  
+  // The client's September example: 1.000.000 ₺ sold.
   const sept = await file('FS', userX.id, '1000000.00');
   await plan(sept.id, 'ACTIVE', new Date('2025-09-10T09:00:00Z'));
 
   const inst = (planId: string, seq: number, due: string, amount: string, paidAmount: string, status: 'PAID' | 'PARTIAL_OVERDUE' | 'OVERDUE' | 'PENDING' | 'CANCELLED') =>
     prisma.installment.create({ data: { planId, seq, dueDate: day(due), amount, paidAmount, status } });
 
-  
-  
+  // January: 1000 paid, 500 with 200 paid (the 200 came in February — it
+  // still counts for January), Y's 100 unpaid.
   await inst(planX.id, 1, '2025-01-10', '1000.00', '1000.00', 'PAID');
   await inst(planX.id, 2, '2025-01-31', '500.00', '200.00', 'PARTIAL_OVERDUE');
   await inst(planY.id, 1, '2025-01-15', '100.00', '0.00', 'OVERDUE');
-  
+  // February: nothing paid yet.
   await inst(planX.id, 3, '2025-02-10', '800.00', '0.00', 'OVERDUE');
   await inst(planX.id, 4, '2025-02-20', '700.00', '0.00', 'PENDING');
-  
+  // Excluded: a cancelled installment, and an installment of a cancelled plan.
   await inst(planX.id, 5, '2025-02-05', '999.00', '0.00', 'CANCELLED');
   await inst(cancelledPlanX.id, 1, '2025-02-12', '5000.00', '0.00', 'OVERDUE');
-  
+  // September example: 100.000 ₺ due, 80.000 ₺ paid.
   await inst(planX.id, 8, '2025-09-05', '60000.00', '60000.00', 'PAID');
   await inst(planX.id, 9, '2025-09-25', '40000.00', '20000.00', 'PARTIAL_OVERDUE');
-  
+  // Outside the range on both sides.
   await inst(planX.id, 6, '2024-12-31', '111.00', '0.00', 'OVERDUE');
   await inst(planX.id, 7, '2025-04-01', '222.00', '0.00', 'PENDING');
 
-  
-  
+  // Cash movements, including cancelled and advance-funded ones: the report
+  // reads none of them (only installments and files).
   const advance = await prisma.customerAdvance.create({ data: { customerId: customer.id, amount: '400.00', usedAmount: '400.00', currency: 'TRY' } });
   const col = (n: number, fileId: string, paid: string, amount: string, extra: Record<string, unknown> = {}) =>
     prisma.collection.create({
@@ -131,13 +131,13 @@ describe('getMonthlySummary', () => {
   it('the five columns per month, every month present, total last', async () => {
     const rows = await reports.getMonthlySummary(START, END, { branchId: branch.id });
     expect(rows).toEqual([
-      
+      // Sold: X (10.000). Due: X's 1000 + 500 and Y's 100, across 2 files.
       { month: '2025-01', newDebtAmount: '1000000', expectedAmount: '160000', collectedAmount: '120000', uncollectedAmount: '40000', activeFileCount: 2 },
-      
+      // Sold: Y (activated 01:30 İstanbul on 1 Feb). Due: X's 800 + 700.
       { month: '2025-02', newDebtAmount: '1000000', expectedAmount: '150000', collectedAmount: '0', uncollectedAmount: '150000', activeFileCount: 1 },
-      
+      // Sold: written-off 2.000 + openedAt-fallback 3.000. Nothing due.
       { month: '2025-03', ...zero, newDebtAmount: '500000' },
-      
+      // Aktif Dosya on the total: X and Y once each, not 2 + 1.
       { month: null, newDebtAmount: '2500000', expectedAmount: '310000', collectedAmount: '120000', uncollectedAmount: '190000', activeFileCount: 2 },
     ]);
   });

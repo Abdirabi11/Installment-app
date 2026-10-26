@@ -15,9 +15,9 @@ import {
   type Harness,
 } from './support/moneyHarness.js';
 
-
-
-
+// Sprint 5 — cancellation (§9.1 "never deletes") and correction (§17),
+// through the real routes. Cancelling needs BRANCH_MANAGER / ACCOUNTING / GM
+// with COLLECTION_CANCEL and a fresh step-up — the harness's `manager`.
 
 let h: Harness;
 
@@ -34,7 +34,7 @@ afterAll(async () => {
   await h.close();
 }, 60_000);
 
-
+// Three installments of 300.00: one overdue, two in the future.
 const threeInstallments = (): Promise<ActiveFile> =>
   createActiveFile(h, '90000', {
     planType: 'CUSTOM',
@@ -72,7 +72,7 @@ describe('cancelling a collection', () => {
     expect(collection.cancelledById).toBe(h.manager.id);
     expect(collection.cancellationNote).toBe('entered against the wrong customer');
 
-    
+    // Append-only: originals kept, negated mirrors added.
     expect(await readAllocations(h, collectionId)).toEqual([
       { installmentId: file.installments[0]?.id, amount: '30000', isReversal: false },
       { installmentId: file.installments[1]?.id, amount: '15000', isReversal: false },
@@ -187,7 +187,7 @@ describe('correcting a collection (§17: cancel + post-new, one transaction)', (
       ['REVERSAL', '30000', '0'],
       ['COLLECTION', '0', '20000'],
     ]);
-    
+    // 100,00 short: carried to the next installment (§8.1), so not overdue.
     expect((await readInstallments(h, file.planId))[0]).toMatchObject({ paidAmount: '20000', status: 'PARTIAL' });
 
     expect(await h.prisma.auditLog.count({ where: { action: 'collection.cancel', entityId: wrongId } })).toBe(1);
@@ -204,7 +204,7 @@ describe('correcting a collection (§17: cancel + post-new, one transaction)', (
       amount: '10000',
       paidAt: day(0),
       method: 'CASH',
-      
+      // 99999 exceeds what this installment can take — the replacement is refused.
       mode: { kind: 'MANUAL', splits: [{ installmentId: file.installments[1]?.id, amount: '99999' }] },
       reason: 'attempted correction',
     });

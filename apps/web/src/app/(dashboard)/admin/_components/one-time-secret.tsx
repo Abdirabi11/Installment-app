@@ -6,14 +6,14 @@ type OneTimeSecretProps = {
   title: string;
   label: string;
   value: string;
-  children?: ReactNode; 
+  children?: ReactNode; // what to do with it
   onDone: () => void;
 };
 
-
-
-
-
+// A secret the server returns exactly once (a temporary password, a webhook
+// signing secret). It lives only in this component's props — never in the
+// query cache or storage — and the caller drops it (mutation.reset()) in
+// onDone. Closing requires an explicit "saved it", not a stray click.
 export function OneTimeSecret({ title, label, value, children, onDone }: OneTimeSecretProps) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [revealed, setRevealed] = useState(false);
@@ -30,8 +30,8 @@ export function OneTimeSecret({ title, label, value, children, onDone }: OneTime
       await navigator.clipboard.writeText(value);
       setCopyState('copied');
     } catch {
-      
-      
+      // Clipboard API refused (insecure context, permissions): select the
+      // text so a manual copy is one keystroke away.
       setRevealed(true);
       requestAnimationFrame(() => inputRef.current?.select());
       setCopyState('failed');

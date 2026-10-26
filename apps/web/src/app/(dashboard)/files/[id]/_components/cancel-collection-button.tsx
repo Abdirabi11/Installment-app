@@ -14,11 +14,11 @@ type CancelCollectionButtonProps = {
   requestStepUp: () => Promise<void>;
 };
 
-
-
-
-
-
+// PERM+2FA (CANCEL_COLLECTION, §13.2) — the confirmation dialog captures
+// `reason` (cancelCollectionSchema requires it) before anything is sent.
+// A fresh Idempotency-Key is generated per dialog open, not once at module
+// load, since each open is a new user-intended cancellation attempt
+// (INV-13) — the same key is reused if step-up interrupts and retries it.
 export function CancelCollectionButton({ collectionId, fileId, requestStepUp }: CancelCollectionButtonProps) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);

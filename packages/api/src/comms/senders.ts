@@ -5,9 +5,9 @@ import { SmtpSender } from './smtpSender.js';
 import type { Channel, MessageSender } from './types.js';
 import { TwilioSmsSender } from './twilioSender.js';
 
-
-
-
+// One sender per channel, each behind its own circuit breaker (§17 "circuit
+// breaker per provider"). env validation (config/env.ts) has already
+// guaranteed the live settings exist when COMMS_MODE=live.
 export const createSenders = (env: Env): Record<Channel, MessageSender> => {
   if (env.COMMS_MODE === 'log') {
     return { EMAIL: new LogSender('EMAIL'), SMS: new LogSender('SMS') };

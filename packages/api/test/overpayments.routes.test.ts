@@ -17,17 +17,17 @@ import {
   type Harness,
 } from './support/moneyHarness.js';
 
-
-
-
-
-
-
-
-
-
-
-
+// Sprint 5 — allocation modes (§9: TARGETED, MANUAL), overpayment
+// dispositions (INV-7: ADVANCE / REFUND / OFFSET), refunds and applying an
+// advance, through the real routes.
+//
+// Ledger conventions under test (ARCHITECTURE.md §5, §9): cash is booked
+// once — COLLECTION for what settled the file, ADVANCE_IN for a banked
+// remainder; applying an advance is a balanced ADVANCE_APPLIED pair; refunds
+// are customer-level; cancelling an overpaid payment voids its untouched
+// advance and is refused once any of it was used. The tests marked D1–D6
+// were written against the previous model and failed for exactly those
+// defects before the fix; they now pass.
 
 let h: Harness;
 
@@ -44,7 +44,7 @@ afterAll(async () => {
   await h.close();
 }, 60_000);
 
-
+// 300.00 overdue, 300.00 due in 20 days, 400.00 due in 50 days — total 1000.00.
 const standardFile = (): Promise<ActiveFile> =>
   createActiveFile(h, '100000', {
     planType: 'CUSTOM',
@@ -60,7 +60,7 @@ const standardFile = (): Promise<ActiveFile> =>
 
 const nothingWritten = async (fileId: string): Promise<void> => {
   expect(await h.prisma.collection.count({ where: { fileId } })).toBe(0);
-  
+  // Only what activation booked (the DEBT line) — the refused posting added nothing.
   expect((await readLedger(h, { fileId })).map((e) => e.entryType)).toEqual(['DEBT']);
 };
 
@@ -102,8 +102,8 @@ describe('TARGETED allocation', () => {
       { installmentId: file.installments[2]?.id, amount: '40000', isReversal: false },
       { installmentId: file.installments[0]?.id, amount: '10000', isReversal: false },
     ]);
-    
-    
+    // #1's 200.00 shortfall is carried to #2, the next untouched installment
+    // (§8.1 Devreden Bakiye): owed in 20 days, so not overdue.
     expect((await readInstallments(h, file.planId)).map((i) => [i.paidAmount, i.status])).toEqual([
       ['10000', 'PARTIAL'],
       ['0', 'PENDING'],
@@ -148,7 +148,7 @@ describe('MANUAL allocation', () => {
       { installmentId: i3?.id, amount: '20000', isReversal: false },
       { installmentId: i1?.id, amount: '10000', isReversal: false },
     ]);
-    
+    // #1's shortfall is carried to #2 (§8.1); #3 is the last owed and keeps its date.
     expect((await readInstallments(h, file.planId)).map((i) => [i.paidAmount, i.status])).toEqual([
       ['10000', 'PARTIAL'],
       ['0', 'PENDING'],
@@ -167,7 +167,7 @@ describe('overpayment (INV-7)', () => {
     await nothingWritten(file.fileId);
   });
 
-  
+  // D1 (regression test).
   it('ADVANCE: the file is paid off, the extra becomes a customer advance, and the cash is booked once', async () => {
     const file = await standardFile();
     const res = await post(h, h.agent, file.fileId, { amount: '110000', remainderDisposition: { kind: 'ADVANCE' } });
@@ -182,20 +182,20 @@ describe('overpayment (INV-7)', () => {
 
     expect(await readAdvances(h)).toEqual([expect.objectContaining({ amount: '10000', usedAmount: '0', sourceCollectionId: collectionId })]);
 
-    
-    
-    
+    // 1100.00 of cash arrived. The ledger must say so exactly once: what
+    // settled the file, plus what was banked as an advance — not the full
+    // amount *and* the advance on top.
     const ledger = cashMovements(await readLedger(h, { customerId: h.customer.id, fileId: file.fileId }));
     const credited = ledger.reduce((s, e) => s + BigInt(e.credit) - BigInt(e.debit), 0n);
     expect(credited).toBe(110000n);
     await expectBooksBalance(h);
   });
 
-  
+  // D2 (regression test).
   it('REFUND: only a supervisor may flag the extra for refund; an accountant can then pay it out', async () => {
     const file = await standardFile();
-    
-    
+    // A collection agent can never create a refundable balance (Beta audit:
+    // the fabricated-overpayment → refund path).
     const byAgent = await post(h, h.agent, file.fileId, { amount: '110000', remainderDisposition: { kind: 'REFUND' } });
     expect(byAgent.status).toBe(422);
     expect(byAgent.body.error?.code).toBe('REFUND_DISPOSITION_REQUIRES_SUPERVISOR');
@@ -223,7 +223,7 @@ describe('overpayment (INV-7)', () => {
     await expectBooksBalance(h);
   });
 
-  
+  // D3 (regression test).
   it('OFFSET: the extra settles another open file of the same customer', async () => {
     const source = await standardFile();
     const target = await createActiveFile(h, '50000', { planType: 'EQUAL', count: 1, intervalType: 'MONTHLY', firstDueDate: day(30) });
@@ -234,9 +234,9 @@ describe('overpayment (INV-7)', () => {
     });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
 
-    
+    // The target's installment actually received the 100.00 …
     expect((await readInstallments(h, target.planId)).map((i) => [i.paidAmount, i.status])).toEqual([['10000', 'PARTIAL']]);
-    
+    // … and the target's ledger shows the credit.
     const targetCredits = cashMovements(await readLedger(h, { fileId: target.fileId })).reduce((s, e) => s + BigInt(e.credit) - BigInt(e.debit), 0n);
     expect(targetCredits).toBe(10000n);
     await expectBooksBalance(h);
@@ -258,8 +258,8 @@ const seedAdvance = async (amount: string) =>
   h.prisma.customerAdvance.create({ data: { customerId: h.customer.id, amount, currency: 'TRY' } });
 
 describe('refunds', () => {
-  
-  
+  // An advance of 100.00 created directly: these tests are about refunds,
+  // not about how the advance came to exist (see D1/D2 for that path).
   const withAdvance = async (): Promise<ActiveFile> => {
     const file = await standardFile();
     await seedAdvance('100.00');
@@ -285,7 +285,7 @@ describe('refunds', () => {
   it('five simultaneous refunds against one advance balance never overdraw it', async () => {
     const file = await withAdvance();
     const available = await pool();
-    
+    // Sized so exactly two fit: 2 × each ≤ available < 3 × each.
     const each = available / 3n + 1n;
     const expectedWins = 2;
 
@@ -302,8 +302,8 @@ describe('refunds', () => {
     expect(await h.prisma.refund.count({ where: { customerId: h.customer.id, id: { in: won.map((r) => r.body['id'] as string) } } })).toBe(expectedWins);
     expect((await readLedger(h, { fileId: file.fileId })).filter((e) => e.entryType === 'REFUND')).toHaveLength(expectedWins);
 
-    
-    
+    // The reconciliation check that governs this invariant. (The full oracle
+    // would also report D5 for the refund ledger rows — pinned separately.)
     const { checkAdvanceUsedAmount } = await import('../src/services/reconciliation.service.js');
     await checkAdvanceUsedAmount();
     const overdrawn = await h.prisma.reconciliationFinding.count({
@@ -346,10 +346,10 @@ describe('applying an advance to another file', () => {
   });
 });
 
-
+// ── Isolated probes of the ledger model (see the defect notes) ────────────
 
 describe('ledger model (D1–D6 regression tests)', () => {
-  
+  // D2 (regression test).
   it('an overpayment banked as ADVANCE passes the nightly INV-2 check', async () => {
     const file = await standardFile();
     const res = await post(h, h.agent, file.fileId, { amount: '110000', remainderDisposition: { kind: 'ADVANCE' } });
@@ -357,8 +357,8 @@ describe('ledger model (D1–D6 regression tests)', () => {
     await expectBooksBalance(h);
   });
 
-  
-  
+  // D4 (regression test).
+  // Isolated from D1: measures only what the application itself changes.
   it('applying an advance moves credit between the customer’s own accounts — it adds no cash', async () => {
     const source = await standardFile();
     await post(h, h.agent, source.fileId, { amount: '110000', remainderDisposition: { kind: 'ADVANCE' } });
@@ -373,9 +373,9 @@ describe('ledger model (D1–D6 regression tests)', () => {
     expect(await netCredits()).toBe(before);
   });
 
-  
+  // D5 (regression test).
   it('a refund paid out of an advance does not change an ACTIVE file’s outstanding balance', async () => {
-    const file = await standardFile(); 
+    const file = await standardFile(); // ACTIVE, nothing paid
     await seedAdvance('50.00');
     const res = await h.call(h.accounting, 'POST', '/refunds', {
       customerId: h.customer.id,
@@ -389,22 +389,22 @@ describe('ledger model (D1–D6 regression tests)', () => {
     await expectBooksBalance(h);
   });
 
-  
+  // D6 (regression test).
   it('cancelling an overpaid collection also voids the advance it created', async () => {
     const file = await standardFile();
     const posted = await post(h, h.agent, file.fileId, { amount: '110000', remainderDisposition: { kind: 'ADVANCE' } });
     const collectionId = posted.body['id'] as string;
     expect((await h.call(h.manager, 'POST', `/collections/${collectionId}/cancel`, { reason: 'bounced transfer' })).status).toBe(200);
 
-    
+    // The payment never happened: no advance from it may remain spendable.
     const fromIt = (await readAdvances(h)).filter((a) => a.sourceCollectionId === collectionId);
     expect(fromIt).toHaveLength(1);
     expect(fromIt[0]?.voidedAt).not.toBeNull();
     const spendable = fromIt.filter((a) => a.voidedAt === null).reduce((s, a) => s + BigInt(a.amount) - BigInt(a.usedAmount), 0n);
     expect(spendable).toBe(0n);
 
-    
-    
+    // Each reversal mirrors what it reverses: the 1000.00 COLLECTION and the
+    // 100.00 ADVANCE_IN — net zero for a payment that never happened.
     const ledger = cashMovements(await readLedger(h, { customerId: h.customer.id }));
     expect(ledger.reduce((s, e) => s + BigInt(e.credit) - BigInt(e.debit), 0n)).toBe(0n);
     const refund = await h.call(h.accounting, 'POST', '/refunds', {
@@ -471,10 +471,10 @@ describe('ledger model (D1–D6 regression tests)', () => {
   });
 
   it('opposite OFFSETs at the same instant (A→B while B→A) never deadlock', async () => {
-    
-    
-    
-    
+    // Both postings lock both files, lower id first (postCollectionCore), so
+    // one simply waits for the other. Possible outcomes: both succeed, or the
+    // second finds its target already settled by the first and is refused
+    // cleanly (OFFSET_TARGET_INVALID). A deadlock would surface as a 500.
     let succeeded = 0;
     for (let pair = 0; pair < 5; pair++) {
       const plan = { planType: 'EQUAL' as const, count: 1, intervalType: 'MONTHLY' as const, firstDueDate: day(30) };

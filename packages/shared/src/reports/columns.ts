@@ -1,21 +1,21 @@
 import { formatCount, formatDateTr, formatMinorUnits, formatMonthTr, formatRatio } from '../format/turkish.js';
 import type { ReportTypeInput } from '../schemas/report.js';
 
-
-
-
-
-
-
-
-
-
-
+// Per-report columns — Turkish headers, names instead of ids — for every
+// place a report is shown: the web table and the CSV / Excel / PDF files
+// the export worker renders. One definition, so a figure never reads one
+// way on screen and another on paper.
+//
+// Rows are reports.repository.ts's: money as minor-unit strings, counts as
+// numbers, dates as Date (in the worker) or ISO strings (in the browser).
+// Each column yields a typed cell; the renderer decides the presentation —
+// "405.700,00 ₺" on screen and in a PDF, a real number with a ₺ format in
+// Excel, a plain "405700,00" in CSV.
 
 export type ReportRow = Record<string, unknown>;
 
-
-
+// Names behind the ids in a row — the browser from the lookup endpoints,
+// the worker from the database.
 export type ReportLookups = {
   branchName: (id: string | null | undefined) => string | null;
   staffName: (id: string | null | undefined) => string | null;
@@ -23,27 +23,27 @@ export type ReportLookups = {
 
 export type ReportCell =
   | { kind: 'text'; text: string }
-  | { kind: 'money'; minor: bigint | null } 
+  | { kind: 'money'; minor: bigint | null } // TRY minor units
   | { kind: 'count'; value: number | null }
-  | { kind: 'ratio'; value: number | null } 
+  | { kind: 'ratio'; value: number | null } // 1 = 100%
   | { kind: 'date'; date: Date | null };
 
 export type ReportColumn = {
   key: string;
   header: string;
   align: 'left' | 'right';
-  
+  // Relative width, for the PDF and Excel layouts.
   width: number;
-  
-  
-  
+  // Optional grouping for layouts with a two-level header (the PDF):
+  // "Dosya" over Toplam · Aktif · Tamamlanan · Silinen. Flat outputs (the
+  // web table, CSV, Excel) keep using `header`, which stands on its own.
   group?: string;
   shortHeader?: string;
   cell: (row: ReportRow, lookups: ReportLookups) => ReportCell;
 };
 
-
-
+// Rows produced by GROUPING SETS roll-ups (grand totals, branch subtotals)
+// are shown emphasised.
 export type RowEmphasis = 'none' | 'subtotal' | 'total';
 
 export const REPORT_TYPE_LABELS: Readonly<Record<ReportTypeInput, string>> = {
@@ -65,7 +65,7 @@ export const PAYMENT_METHOD_LABELS: Readonly<Record<string, string>> = {
   OTHER: 'Diğer',
 };
 
-
+// AGING_BUCKET_CASE_SQL in reports.repository.ts.
 export const AGING_BUCKET_LABELS: Readonly<Record<string, string>> = {
   EARLY: 'Erken (1–7 gün)',
   FOLLOW_UP: 'Takip (8–30 gün)',
@@ -132,12 +132,12 @@ const branchColumn = (header: string, totalLabel: string): ReportColumn => ({
   },
 });
 
-
-
+// Collections carry a bare account uuid (no account directory exists yet),
+// so the most readable form is a short reference.
 const shortAccountRef = (id: string): string => `Hesap …${id.slice(-6).toUpperCase()}`;
 
-
-
+// A collection-report row only fills the column of its own dimension; the
+// others are rolled up ("—" rather than a misleading "Tümü" per cell).
 const onlyFor =
   (dimension: string, cell: (row: ReportRow, lookups: ReportLookups) => ReportCell) =>
   (row: ReportRow, lookups: ReportLookups): ReportCell =>
@@ -240,8 +240,8 @@ const COLUMNS: Readonly<Record<ReportTypeInput, readonly ReportColumn[]>> = {
     money('collectedAmount', 'Tahsil Edilen'),
     { key: 'kpi', header: 'Başarı Oranı', align: 'right', width: 0.9, cell: (row) => ({ kind: 'ratio', value: num(row, 'kpi') }) },
   ],
-  
-  
+  // getMonthlySummary: one row per month ("2026-10"), month null = total.
+  // The client's five columns, in their order and wording.
   MONTHLY_SUMMARY: [
     {
       key: 'month',
@@ -279,14 +279,14 @@ export const rowEmphasis = (reportType: ReportTypeInput, row: ReportRow): RowEmp
   }
 };
 
-
-
-
-
-
-
-
-
+// ══════════ Row order ══════════
+// The report queries return rows in id / code order (GROUPING SETS output,
+// uuids, bucket codes alphabetically: CRITICAL, EARLY, FOLLOW_UP…). Shown
+// as-is, a month's grand total lands between branch rows and aging groups
+// read "Kritik, Erken, Takip". Readers get: by period; within it, branches,
+// then staff, methods, accounts, the total last; names in Turkish order;
+// aging groups from youngest to oldest with each branch's subtotal after
+// them; the all-branches total at the end.
 const DIMENSION_RANK: Readonly<Record<string, number>> = { BRANCH: 0, STAFF: 1, METHOD: 2, ACCOUNT: 3, TOTAL: 4 };
 const BUCKET_RANK: Readonly<Record<string, number>> = { EARLY: 0, FOLLOW_UP: 1, SERIOUS: 2, CRITICAL: 3, LEGAL_CANDIDATE: 4 };
 const byTurkish = (a: string, b: string): number => a.localeCompare(b, 'tr');
@@ -336,12 +336,12 @@ export const orderReportRows = (reportType: ReportTypeInput, rows: readonly Repo
     case 'STAFF_PERFORMANCE':
       return sorted.sort((a, b) => byTurkish(str(a, 'staffName') ?? '', str(b, 'staffName') ?? ''));
     case 'MONTHLY_SUMMARY':
-      
+      // "YYYY-MM" sorts chronologically as text; the total row last.
       return sorted.sort((a, b) => nullsLast(a['month'], b['month']) || (str(a, 'month') ?? '').localeCompare(str(b, 'month') ?? ''));
   }
 };
 
-
+// A cell as display text — the web table and the PDF.
 export const cellText = (cell: ReportCell): string => {
   switch (cell.kind) {
     case 'text':

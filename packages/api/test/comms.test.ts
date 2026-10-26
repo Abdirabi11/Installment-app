@@ -36,7 +36,7 @@ describe('circuit breaker', () => {
 
     await expect(breaker.send(msg)).rejects.toBeInstanceOf(CircuitOpenError);
     await expect(breaker.send(msg)).rejects.toBeInstanceOf(CircuitOpenError);
-    expect(inner.calls).toBe(3); 
+    expect(inner.calls).toBe(3); // the dead provider was not touched again
     now += 59_999;
     await expect(breaker.send(msg)).rejects.toBeInstanceOf(CircuitOpenError);
     expect(inner.calls).toBe(3);
@@ -50,13 +50,13 @@ describe('circuit breaker', () => {
 
     now += 1_000;
     expect(breaker.state).toBe('HALF_OPEN');
-    await expect(breaker.send(msg)).rejects.toThrow('provider down'); 
+    await expect(breaker.send(msg)).rejects.toThrow('provider down'); // trial fails
     expect(breaker.state).toBe('OPEN');
     expect(inner.calls).toBe(3);
 
     now += 1_000;
     inner.failing = false;
-    await expect(breaker.send(msg)).resolves.toMatchObject({ providerMessageId: 'id-4' }); 
+    await expect(breaker.send(msg)).resolves.toMatchObject({ providerMessageId: 'id-4' }); // trial succeeds
     expect(breaker.state).toBe('CLOSED');
     await expect(breaker.send(msg)).resolves.toBeDefined();
   });

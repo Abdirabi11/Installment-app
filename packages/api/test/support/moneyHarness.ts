@@ -9,24 +9,24 @@ import { expect } from 'vitest';
 
 import { uniqueTestPhone } from './identity.js';
 
-
-
-
-
-
-
-
-
-
-
-
+// Shared harness for the money-route suites (plans/activation,
+// cancellation/correction, overpayments/refunds). Same pattern as the other
+// *.routes.test.ts suites: the real Express app on an ephemeral port, the
+// real Postgres and Redis from packages/api/.env, fixtures under a unique
+// tag, torn down by branch afterwards.
+//
+// Every scenario asserts three things: the HTTP response, the resulting rows
+// (ledger, allocations, installment status), and — via expectBooksBalance —
+// that the §12.3 nightly reconciliation finds nothing wrong with those rows.
+// The reconciliation checks are an independent oracle: they recompute from
+// immutable sources and compare against every cache.
 
 const envPath = fileURLToPath(new URL('../../.env', import.meta.url));
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(readFileSync(envPath, 'utf-8'));
 if (!match?.[1]) {
   throw new Error('money route suites require a real DATABASE_URL in packages/api/.env to run against');
 }
-process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; 
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
 
 export type Actor = { id: string; token: string; sessionId: string };
 export type Json = Record<string, unknown> & { error?: { code: string; message?: string } };
@@ -35,16 +35,16 @@ export type Res = { status: number; body: Json };
 export type Harness = {
   prisma: PrismaClient;
   tag: string;
-  baseUrl: string; 
+  baseUrl: string; // for raw requests whose body may not be JSON (e.g. a 429)
   branch: { id: string };
   customer: { id: string };
   agent: Actor;
-  manager: Actor; 
-  accounting: Actor; 
+  manager: Actor; // BRANCH_MANAGER + COLLECTION_CANCEL + fresh step-up
+  accounting: Actor; // ACCOUNTING (MFA) + REFUND_ISSUE + fresh step-up
   call: (actor: Actor, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown, key?: string | null) => Promise<Res>;
-  
-  
-  
+  // Switches `customer` to a brand-new one. Call in beforeEach: every test
+  // then owns its customer, so one test's advances, refunds or findings can
+  // never leak into another's assertions or oracle run.
   freshCustomer: () => Promise<void>;
   resetRateLimits: () => Promise<void>;
   close: () => Promise<void>;
@@ -55,7 +55,7 @@ export const today = (): { year: number; month: number; day: number } => {
   return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
 };
 
-
+// A LocalDate `offset` days from today (UTC calendar, like toLocalDate).
 export const day = (offset: number): { year: number; month: number; day: number } => {
   const d = new Date();
   const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + offset));
@@ -134,7 +134,7 @@ export const setupHarness = async (tagPrefix: string): Promise<Harness> => {
     });
   const customer = await newCustomer();
 
-  
+  // Writes (POST/PATCH/DELETE) get a fresh Idempotency-Key unless one is given (or null = omit).
   const call: Harness['call'] = async (actor, method, path, body, key) => {
     const headers: Record<string, string> = { authorization: `Bearer ${actor.token}` };
     if (body !== undefined) headers['content-type'] = 'application/json';
@@ -164,8 +164,8 @@ export const setupHarness = async (tagPrefix: string): Promise<Harness> => {
     await prisma.collectionAllocation.deleteMany({ where: { OR: [{ collectionId: { in: collectionIds } }, { installmentId: { in: installmentIds } }] } });
     await prisma.ledgerEntry.deleteMany({ where: { customerId: { in: customerIds } } });
     await prisma.refund.deleteMany({ where: { id: { in: refundIds } } });
-    
-    
+    // Collections that replaced others point at them (replacesId): clear the
+    // links before deleting, since delete order within one call is arbitrary.
     await prisma.collection.updateMany({ where: { id: { in: collectionIds } }, data: { replacesId: null, fundedByAdvanceId: null } });
     await prisma.collection.deleteMany({ where: { id: { in: collectionIds } } });
     await prisma.customerAdvance.deleteMany({ where: { id: { in: advanceIds } } });
@@ -178,8 +178,8 @@ export const setupHarness = async (tagPrefix: string): Promise<Harness> => {
     await prisma.session.deleteMany({ where: { userId: { in: userIds } } });
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
     await prisma.branch.delete({ where: { id: branch.id } });
-    
-    
+    // redis is a process-wide client: a suite running two harnesses closes
+    // it with the first, so the second must not touch it again.
     const redisOpen = redis.status === 'ready';
     if (redisOpen) await resetRateLimits();
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -206,7 +206,7 @@ export const setupHarness = async (tagPrefix: string): Promise<Harness> => {
   return harness;
 };
 
-
+// ── Builders ────────────────────────────────────────────────────────────────
 
 export type PlanInput = {
   planType: 'EQUAL' | 'CUSTOM' | 'HYBRID';
@@ -237,7 +237,7 @@ export const createDraftFile = async (h: Harness, totalAmount: string, downPayme
   return res.body['id'] as string;
 };
 
-
+// A file taken DRAFT → ACTIVE entirely through the real routes.
 export const createActiveFile = async (
   h: Harness,
   totalAmount: string,
@@ -261,10 +261,10 @@ export const createActiveFile = async (
 export const post = (h: Harness, actor: Actor, fileId: string, body: Record<string, unknown>, key?: string) =>
   h.call(actor, 'POST', `/files/${fileId}/collections`, { paidAt: today(), method: 'CASH', mode: { kind: 'AUTO' }, ...body }, key);
 
-
+// ── Readers ────────────────────────────────────────────────────────────────
 
 const minor = (d: { toString(): string }): string => {
-  
+  // Decimal(18,2) → minor-unit string, exact (no float).
   const [whole = '0', frac = ''] = d.toString().split('.');
   const negative = whole.startsWith('-');
   const digits = `${negative ? whole.slice(1) : whole}${frac.padEnd(2, '0').slice(0, 2)}`.replace(/^0+(?=\d)/, '');
@@ -293,11 +293,11 @@ export const readLedger = async (h: Harness, where: { fileId?: string; customerI
     reversesId: e.reversesId,
   }));
 
-
-
-
-
-
+// Plan activation books the file's DEBT (a debit for the whole totalAmount,
+// §5). Assertions about *cash* — "the ledger says 1100.00 arrived",
+// "cancelling nets to zero" — are about movements after that; this drops the
+// DEBT recognition line so they read as intended. Anything about activation
+// itself asserts the DEBT line explicitly instead.
 export const cashMovements = <T extends { entryType: string }>(ledger: T[]): T[] => ledger.filter((e) => e.entryType !== 'DEBT');
 
 export const readAllocations = async (h: Harness, collectionId: string) =>
@@ -316,12 +316,12 @@ export const readAdvances = async (h: Harness) =>
     voidedAt: a.voidedAt,
   }));
 
+// ── The oracle ─────────────────────────────────────────────────────────────
 
-
-
-
-
-
+// Runs all seven §12.3 checks and asserts none of them found anything about
+// this test's own rows (other rows in the shared dev database are not this
+// test's business). Findings for these rows are removed afterwards so one
+// test's failure never leaks into the next.
 export const expectBooksBalance = async (h: Harness): Promise<void> => {
   const { runNightlyReconciliation } = await import('../../src/services/reconciliation.service.js');
   await runNightlyReconciliation(new Date());

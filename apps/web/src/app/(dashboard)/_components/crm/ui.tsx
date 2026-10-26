@@ -4,8 +4,8 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react';
 
 import { InfoIcon } from './icons';
 
-
-
+// Small shared pieces for the CRM screens — one visual language across the
+// customer tabs, /tasks and /promises.
 
 type Tone = 'slate' | 'amber' | 'blue' | 'emerald' | 'red' | 'orange' | 'violet' | 'gray';
 
@@ -41,7 +41,7 @@ export function Badge({ tone, children, dot = false }: { tone: Tone; children: R
 }
 export type { Tone };
 
-
+// The "why can't I change this?" notice — prominent, calm, not an error.
 export function InfoAlert({ title, children, compact = false }: { title: string; children: ReactNode; compact?: boolean }) {
   return (
     <div role="note" className={`flex gap-3 rounded-xl border border-sky-200 bg-gradient-to-r from-sky-50 to-indigo-50 ${compact ? 'p-3' : 'p-4'}`}>
@@ -56,8 +56,8 @@ export function InfoAlert({ title, children, compact = false }: { title: string;
   );
 }
 
-
-
+// Hover/focus tooltip without a library: the trigger is focusable, the
+// bubble is described-by for screen readers.
 export function Tooltip({ id, label, children }: { id: string; label: ReactNode; children: ReactNode }) {
   return (
     <span className="group relative inline-flex">
@@ -98,7 +98,7 @@ export function Avatar({ name, size = 'sm' }: { name: string | null; size?: 'sm'
   );
 }
 
-
+// A labelled form field with its error, one layout for every CRM form.
 export function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string | undefined; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
@@ -144,9 +144,9 @@ export function GhostButton({ children, ...rest }: ButtonHTMLAttributes<HTMLButt
   );
 }
 
-
-
-
+// Pill-style single choice (channel, priority, quick dates). Selected =
+// solid fill in the choice's own tone, so the pick is unmistakable at a glance;
+// unselected toned chips carry a small tone dot as a hint.
 const SELECTED: Record<Tone, string> = {
   slate: 'bg-slate-900 text-white',
   gray: 'bg-gray-500 text-white',

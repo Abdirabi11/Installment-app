@@ -8,11 +8,11 @@
 x-api-env: &api-env
   NODE_ENV: production
   PORT: "3000"
-  DATABASE_URL: postgresql:
+  DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
   # Postgres connections per api/worker process (db.ts). Keep
   # (api replicas + worker replicas) × this well under max_connections (100).
   DATABASE_CONNECTION_LIMIT: ${DATABASE_CONNECTION_LIMIT:-10}
-  REDIS_URL: redis:
+  REDIS_URL: redis://redis:6379
   JWT_ACCESS_PRIVATE_KEY: ${JWT_ACCESS_PRIVATE_KEY}
   JWT_ACCESS_PUBLIC_KEY: ${JWT_ACCESS_PUBLIC_KEY}
   ENCRYPTION_KEY: ${ENCRYPTION_KEY}
@@ -157,15 +157,14 @@ services:
   # started by `up`, and never on a schedule: an image with N running `api`
   # replicas must not race to apply the same migration concurrently, so
   # this is a deliberate operator action, not automatic on container start.
-  # Targets the `build` stage specifically because that's the one stage
-  # with the Prisma CLI (a devDependency, pruned everywhere else — see
-  # packages/api/Dockerfile's prod-deps stage) plus the already-generated
-  # client and full schema/migrations.
+    # Targets the migrate stage: Prisma CLI + schema/migrations only,
+  # no application source code.
   migrate:
+    image: alacak-takip-migrate:latest
     build:
       context: .
       dockerfile: packages/api/Dockerfile
-      target: build
+      target: migrate
     profiles: ["tools"]
     environment: *api-env
     depends_on:
@@ -182,11 +181,11 @@ services:
   # `build` target as `migrate`, for the same reason — tsx is a
   # devDependency, pruned from the runner image `api`/`worker` use.
   seed:
+    profiles: ["dev"]
     build:
       context: .
       dockerfile: packages/api/Dockerfile
       target: build
-    profiles: ["tools"]
     environment:
       <<: *api-env
       ADMIN_EMAIL: ${ADMIN_EMAIL}
@@ -206,10 +205,10 @@ services:
   #   docker compose run --rm seed-production                      (dry run)
   #   docker compose run --rm seed-production --config /seed/production-seed.json --apply
   seed-production:
+    image: alacak-takip-api:latest
     build:
       context: .
       dockerfile: packages/api/Dockerfile
-      target: build
     profiles: ["tools"]
     environment:
       <<: *api-env
@@ -219,11 +218,12 @@ services:
       postgres:
         condition: service_healthy
     networks: [backend]
-    entrypoint: ["pnpm", "exec", "tsx", "scripts/seed-production.ts"]
+    entrypoint: ["node", "dist/seed-production.js"]
     command: ["--config", "/seed/production-seed.json"]
 
   # api serves HTTP + Socket.IO, never runs jobs — §3.
   api:
+    image: alacak-takip-api:latest
     build:
       context: .
       dockerfile: packages/api/Dockerfile
@@ -238,6 +238,7 @@ services:
   # (packages/api/Dockerfile) probes port 3000, which nothing here listens
   # on, so it's disabled rather than reporting a false "unhealthy".
   worker:
+    image: alacak-takip-api:latest
     build:
       context: .
       dockerfile: packages/api/Dockerfile
@@ -250,6 +251,7 @@ services:
     networks: [backend]
 
   web:
+    image: alacak-takip-web:latest
     build:
       context: .
       dockerfile: apps/web/Dockerfile

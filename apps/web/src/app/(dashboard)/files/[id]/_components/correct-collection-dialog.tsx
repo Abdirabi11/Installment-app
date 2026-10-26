@@ -28,16 +28,16 @@ type CorrectCollectionDialogProps = {
 
 type Receipt = { collection: CollectionDto; rows: InstallmentRow[]; disposition: 'ADVANCE' | 'OFFSET' | 'REFUND' | null };
 
-
-
-
-
-
-
-
-
-
-
+// §17 correction: the original is cancelled (a reversal — it is never
+// edited or deleted) and the replacement is posted, in one transaction.
+// CANCEL_COLLECTION — PERM+2FA: withStepUp opens the TOTP prompt on a
+// STEP_UP_REQUIRED refusal and resends the same request with the same
+// Idempotency-Key (the refusal came before anything ran).
+//
+// Rendered by the statement table, not inside the row's button: a
+// successful correction cancels the original, the refetched statement no
+// longer offers "Düzelt" on that row, and a dialog owned by the row would
+// unmount — taking the receipt with it.
 export function CorrectCollectionDialog({ collectionId, file, requestStepUp, onClose }: CorrectCollectionDialogProps) {
   const queryClient = useQueryClient();
   const { key, renew } = useIdempotencyKey();
@@ -49,8 +49,8 @@ export function CorrectCollectionDialog({ collectionId, file, requestStepUp, onC
   const detail = useQuery({ queryKey: ['collection', collectionId], queryFn: () => getCollectionDetail(collectionId) });
   const plan = useQuery({ queryKey: ['plan', file.id], queryFn: () => getActivePlan(file.id), retry: false });
 
-  
-  
+  // The replacement is allocated after the original is reversed: preview
+  // against the installments with the original's allocations added back.
   const rows = useMemo(
     () => (plan.data && detail.data ? withAllocationsReversed(buildRows(plan.data, today), detail.data.allocations, today) : []),
     [plan.data, detail.data, today],

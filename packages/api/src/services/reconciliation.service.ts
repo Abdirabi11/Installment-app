@@ -9,13 +9,13 @@ import { reconciliationLastRunTimestamp, reconciliationMismatchesTotal } from '.
 import { istanbulDate, localDateToJsDate, toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits } from './money.util.js';
 
-
-
-
-
-
-
-
+// §12.3 — "the single most important job. Independently recomputes from
+// immutable source data and compares against every cache. Any mismatch: do
+// not auto-repair. Write a ReconciliationFinding ... and alert immediately."
+//
+// All seven §12.3 checks. ("Cancelled collections net to zero" is covered by
+// check 1: an installment's cache is compared against the sum of *all* its
+// allocation rows, originals and reversals alike.)
 const decimalLikeSchema = z
   .custom<Prisma.Decimal | string | number>(
     (val) => val instanceof Prisma.Decimal || typeof val === 'string' || typeof val === 'number',
@@ -23,15 +23,15 @@ const decimalLikeSchema = z
   )
   .transform((val) => new Prisma.Decimal(String(val)));
 
-
+// The vocabulary is shared: Adli Muhasebe (§12.4) parses findings by it.
 export type CheckName = ReconciliationCheckName;
 const CHECK_NAMES: readonly CheckName[] = RECONCILIATION_CHECK_NAMES;
 
 const minor = (d: Prisma.Decimal): bigint => decimalToMinorUnits(d);
 
-
-
-
+// Never auto-repairs. Persists the evidence (so an investigator has
+// something to look at tomorrow) and logs at 'fatal' — the highest Pino
+// severity, standing in for the "CRITICAL alert" §12.3 calls for immediately.
 const recordFinding = async (
   checkName: CheckName,
   entityType: string,
@@ -60,10 +60,10 @@ const recordFinding = async (
   });
 };
 
-
-
-
-
+// ══════════ Check 1: Installment.paidAmount cache vs Σ CollectionAllocation
+// (both original and reversal rows — a reversal is the negated original, so
+// summing all of them nets to the true paid amount) — §12.3's own SQL
+// sample, restated in Prisma's raw-SQL form. ══════════
 const installmentRowSchema = z.object({ id: z.string().uuid(), cached: decimalLikeSchema, actual: decimalLikeSchema });
 
 export const checkInstallmentPaidAmount = async (): Promise<number> => {
@@ -81,25 +81,25 @@ export const checkInstallmentPaidAmount = async (): Promise<number> => {
   return rows.length;
 };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// ══════════ Check 2: Collection.amount vs Σ its (non-reversal) allocations
+// — INV-2. Cancelled collections are excluded: a cancelled collection's
+// "true" allocated amount is zero (original + reversal net out), not its
+// original amount field, so comparing them here would be a false positive
+// on every single cancellation rather than a real mismatch.
+//
+// Overpayments (INV-7): the remainder is not allocated — it is banked as a
+// CustomerAdvance whose sourceCollectionId is this collection (ADVANCE and
+// REFUND dispositions bank it outright; OFFSET banks it and then applies it
+// to another file). So INV-2 reads: amount = Σ allocations + Σ advances banked
+// from it (§9 ledger conventions).
+//
+// Down payments (isDownPayment) are real collections that by design have NO
+// allocations: installments only cover totalAmount - downPayment (INV-1), so
+// there is nothing for a down payment to be allocated to. Comparing their
+// amount against Σ allocations flagged every file with a down payment, every
+// night. They are not skipped outright, though: their expected allocation is
+// zero, so a down payment that somehow *did* get allocation rows — money
+// counted twice against the installments — is still caught. ══════════
 const collectionRowSchema = z.object({ id: z.string().uuid(), amount: decimalLikeSchema, allocated: decimalLikeSchema });
 
 export const checkCollectionAllocationSum = async (): Promise<number> => {
@@ -128,20 +128,20 @@ export const checkCollectionAllocationSum = async (): Promise<number> => {
   return rows.length;
 };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// ══════════ Check 3: the file's derived open balance (from Installment,
+// independent of the ledger) vs the ledger's own debits-minus-credits for
+// that file (§12.3). Plan activation writes the file's DEBT line (the whole
+// totalAmount), so the ledger alone says what a file owes:
+// `ΣDEBT − (Σcredit − Σreversal-debit)`, scoped to entry types that
+// actually move THIS file's balance (§5 conventions):
+//   debits  — DEBT; and a REVERSAL, but only of one of the credits below;
+//   credits — COLLECTION (the allocated share of a payment), ADVANCE_APPLIED
+//             credit legs, WRITE_OFF, DISCOUNT.
+// A missing or wrong DEBT line therefore shows up here as a mismatch.
+// Customer-level entries are excluded even when they carry a fileId for
+// traceability: ADVANCE_IN (banked credit), the ADVANCE_APPLIED debit leg
+// (credit only is summed for that type), REFUND (paid out of the advance
+// pool, not the file's debt), and a REVERSAL of an ADVANCE_IN. ══════════
 const CREDIT_ENTRY_TYPES = Prisma.sql`'COLLECTION', 'ADVANCE_APPLIED', 'WRITE_OFF', 'DISCOUNT'`;
 
 const fileBalanceRowSchema = z.object({
@@ -188,8 +188,8 @@ export const checkFileLedgerBalance = async (): Promise<number> => {
   return rows.length;
 };
 
-
-
+// ══════════ Check 4 (INV-1): every ACTIVE plan — downPayment + Σ
+// installments === file.totalAmount, exact integer equality. ══════════
 const planRowSchema = z.object({
   planId: z.string().uuid(),
   fileId: z.string().uuid(),
@@ -227,9 +227,9 @@ export const checkPlanInv1 = async (): Promise<number> => {
   return rows.length;
 };
 
-
-
-
+// ══════════ Check 5: CustomerAdvance.usedAmount must never exceed amount,
+// and a voided advance must never have been used (only an untouched advance
+// can be voided — §9). ══════════
 const advanceRowSchema = z.object({ id: z.string().uuid(), amount: decimalLikeSchema, usedAmount: decimalLikeSchema });
 
 export const checkAdvanceUsedAmount = async (): Promise<number> => {
@@ -245,18 +245,18 @@ export const checkAdvanceUsedAmount = async (): Promise<number> => {
   return rows.length;
 };
 
-
-
-
-
-
-
-
-
-
-
-
-
+// ══════════ Check 6 (INV-5): active-plan count per file ══════════
+// The partial unique index already makes a second ACTIVE plan impossible, so
+// in practice this catches the other half of "exactly one":
+//   - an ACTIVE file with no ACTIVE plan (activation half-applied, or a plan
+//     moved out of ACTIVE without its file following) — nothing can be
+//     posted against it;
+//   - a DRAFT file that already has an ACTIVE plan (activation flips both in
+//     one transaction, so this is never a legitimate in-between state);
+//   - more than one on any file, should the index ever be dropped.
+// COMPLETED / WRITTEN_OFF / CANCELLED files may keep their last plan ACTIVE
+// (no plan transition is required when a file closes), so only the upper
+// bound applies to them.
 const planCountRowSchema = z.object({ fileId: z.string().uuid(), fileStatus: z.string(), activePlans: z.number().int() });
 
 export const checkActivePlanCount = async (): Promise<number> => {
@@ -278,29 +278,29 @@ export const checkActivePlanCount = async (): Promise<number> => {
   return rows.length;
 };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// ══════════ Check 7: Installment.status vs deriveInstallmentStatus ══════════
+// The status column is a cache of a pure function (§8) of amount,
+// paidAmount, the effective due date, the first allocation's date and
+// today. Recomputed here for every installment of every ACTIVE plan with
+// exactly the inputs the posting path uses (recomputeInstallmentsAndFile):
+// firstAllocationDate is the earliest paidAt among non-reversal allocations
+// of non-cancelled collections.
+//
+// The effective due date comes from carryForward (§8.1 Devreden Bakiye),
+// which needs the whole plan — so the check walks plans, not installments.
+// carriedDueDate is a cache too: a wrong one is recorded and repaired
+// alongside the status it drives.
+//
+// §12.3: "Statuses are the one exception — those are recomputed, since they
+// legitimately change with the date." So a mismatch is both recorded (it
+// means the 00:05 daily-status-sweep or a posting left a stale status — worth
+// knowing) and repaired. The repair is a compare-and-swap on the exact
+// status, paidAmount and carriedDueDate read here, so a posting that lands
+// between the read and the write is never overwritten with a value computed
+// from stale data.
+//
+// A CANCELLED installment is taken as cancelled — cancellation is an input to
+// the derivation, not something it can infer from amounts.
 const STATUS_PLAN_BATCH_SIZE = 200;
 
 const isoDay = (d: Date | null): string => (d === null ? 'none' : d.toISOString().slice(0, 10));
@@ -401,10 +401,10 @@ export type NightlyReconciliationResult = {
   byCheck: Record<CheckName, number>;
 };
 
-
-
-
-
+// §12.2's `nightly-reconciliation` (02:00) job body. Every check runs
+// regardless of whether an earlier one found mismatches — a bad
+// Installment cache shouldn't hide an unrelated CustomerAdvance overuse.
+// `now` is injected (the status check needs "today"), never read here.
 export const runNightlyReconciliation = async (now: Date): Promise<NightlyReconciliationResult> => {
   const byCheck: Record<CheckName, number> = {
     INSTALLMENT_PAID_AMOUNT: await checkInstallmentPaidAmount(),
@@ -417,18 +417,18 @@ export const runNightlyReconciliation = async (now: Date): Promise<NightlyReconc
   };
   const totalMismatches = Object.values(byCheck).reduce((sum, n) => sum + n, 0);
 
-  
-  
+  // §20 metric. inc(…, 0) for clean checks too, so every check's series
+  // exists from the first run and an alert on increase() has data to read.
   for (const check of CHECK_NAMES) {
     reconciliationMismatchesTotal.inc({ check }, byCheck[check]);
   }
   reconciliationLastRunTimestamp.set(Math.floor(now.getTime() / 1000));
 
   if (totalMismatches > 0) {
-    
-    
-    
-    
+    // The alert line. One per run, stable message and fields, so a log-based
+    // alert rule can key on `alert: 'RECONCILIATION_MISMATCH'`; the per-row
+    // detail is in the individual 'fatal' lines above and in
+    // ReconciliationFinding.
     logWithContext('fatal', `RECONCILIATION ALERT: ${totalMismatches} mismatch(es) found`, {
       alert: 'RECONCILIATION_MISMATCH',
       severity: 'CRITICAL',

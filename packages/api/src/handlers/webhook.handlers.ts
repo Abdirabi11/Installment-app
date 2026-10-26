@@ -6,8 +6,8 @@ import { getTraceContext } from '../middlewares/traceContext.js';
 import { UnauthorizedError } from '../security/errors.js';
 import { createWebhookSubscription, disableWebhookSubscription, listWebhookSubscriptions } from '../webhooks/webhook.service.js';
 
-
-
+// Every route in webhook.routes.ts runs rbacMiddleware first — SYSTEM_ADMIN
+// only (§19; CREATE_WEBHOOK additionally needs a fresh TOTP step-up).
 
 const requireAuth = (req: Request) => {
   if (!req.auth) {
@@ -21,7 +21,7 @@ const requestMeta = (req: Request) => ({
   userAgent: req.header('user-agent') ?? null,
 });
 
-
+// The signing secret is in this response and nowhere else.
 export const createWebhookHandler = async (req: Request, res: Response): Promise<void> => {
   const auth = requireAuth(req);
   const result = await createWebhookSubscription(

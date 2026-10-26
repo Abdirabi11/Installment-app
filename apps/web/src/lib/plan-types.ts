@@ -1,8 +1,8 @@
 import type { IntervalTypeInput, LocalDateInput, PaymentMethodInput, PlanTypeInput } from '@alacak-takip/shared';
 
-
-
-
+// Mirrors prisma/schema.prisma's InstallmentStatus enum — a cache column,
+// not part of any request schema in packages/shared, so it's declared here
+// rather than imported.
 export type InstallmentStatusValue =
   | 'PENDING'
   | 'DUE_TODAY'
@@ -13,7 +13,7 @@ export type InstallmentStatusValue =
   | 'OVERDUE'
   | 'CANCELLED';
 
-
+// Mirrors packages/api/src/services/plan.service.ts's PlanDto.
 export type PlanInstallment = {
   id: string;
   seq: number;
@@ -21,9 +21,9 @@ export type PlanInstallment = {
   amount: string;
   paidAmount: string;
   status: InstallmentStatusValue;
-  
-  
-  
+  // §8.1 Devreden Bakiye (minor units): carriedOut > 0 — this installment's
+  // unpaid remainder moved to installment carriedToSeq and falls due on
+  // carriedDueDate; carriedIn — earlier remainders owed with this one.
   carriedToSeq: number | null;
   carriedDueDate: string | null;
   carriedOut: string;
@@ -43,9 +43,9 @@ export type Plan = {
   installments: PlanInstallment[];
 };
 
-
-
-
+// createPlanSchema's customLines/amount are LocalDate/bigint (parsed output
+// shapes) — the wire request carries the same digit-string minor-units
+// convention as CreateFileRequest (file-api.ts), never a JSON number.
 export type CreatePlanRequest = {
   planType: PlanTypeInput;
   count: number;

@@ -39,10 +39,10 @@ export function InstallmentPlanTable({ plan, currency }: { plan: Plan; currency:
         </thead>
         <tbody className="divide-y divide-slate-100">
           {plan.installments.map((installment) => {
-            
-            
-            
-            
+            // §8.1 Devreden Bakiye: an underpaid installment's remainder is
+            // owed with a later one. The ledger is unchanged — this only
+            // shows where each lira is now owed, so the Kalan column still
+            // sums to the file's open balance.
             const carriedOut = BigInt(installment.carriedOut);
             const carriedIn = BigInt(installment.carriedIn);
             const isCarried = carriedOut > 0n;

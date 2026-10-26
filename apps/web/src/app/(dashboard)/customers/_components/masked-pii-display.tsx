@@ -7,11 +7,11 @@ type MaskedPiiDisplayProps = {
   value: string | null;
 };
 
-
-
-
-
-
+// The detail view decrypts PII server-side (§6.2 — only the single-record
+// GET does), so the plaintext is already in this page's data. Masking it
+// behind a reveal toggle here is about the *screen*, not the network: a
+// value sitting visible in the DOM is exposed to shoulder-surfing, screen
+// shares and session-replay tooling the same as a password field would be.
 export function MaskedPiiDisplay({ label, value }: MaskedPiiDisplayProps) {
   const [visible, setVisible] = useState(false);
 

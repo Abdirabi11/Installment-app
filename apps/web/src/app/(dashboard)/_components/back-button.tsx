@@ -3,13 +3,13 @@
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef } from 'react';
 
-
-
-
-
+// Whether this tab has moved between pages inside the app since it loaded.
+// Until it has, router.back() has no in-app page to return to: a detail
+// page opened from a pasted link, a new tab or a bookmark would leave the
+// app (or do nothing), so BackButton goes to its fallback instead.
 let navigatedInApp = false;
 
-
+// Called once, in DashboardShell: flags the first route change.
 export function useTrackInAppNavigation(): void {
   const pathname = usePathname();
   const initial = useRef(pathname);
@@ -18,8 +18,8 @@ export function useTrackInAppNavigation(): void {
   }, [pathname]);
 }
 
-
-
+// "← Geri Dön" at the top of a detail page: back to wherever the user came
+// from, or to `fallbackHref` (the page's list) when there is nowhere to go back to.
 export function BackButton({ fallbackHref, label = 'Geri Dön' }: { fallbackHref: string; label?: string }) {
   const router = useRouter();
   return (

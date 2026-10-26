@@ -5,8 +5,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ExtractionContext, ExtractionResult, InteractionExtractor } from '../src/ai/interactionExtractor.js';
 import { createActiveFile, day, setupHarness, type Actor, type Harness } from './support/moneyHarness.js';
 
-
-
+// Görüşme Asistanı: POST /interactions/draft through the real app, with the
+// model call replaced by a stub — no suite ever reaches a real provider.
 
 let h: Harness;
 let foreignAgent: Actor;
@@ -77,7 +77,7 @@ afterAll(async () => {
   await h.close();
 }, 60_000);
 
-
+// 10.000,00 ₺ in two monthly installments, the first three days overdue.
 const twoInstallments = () => createActiveFile(h, '1000000', { planType: 'EQUAL', count: 2, intervalType: 'MONTHLY', firstDueDate: day(-3) });
 
 describe('POST /interactions/draft', () => {
@@ -107,7 +107,7 @@ describe('POST /interactions/draft', () => {
     expect(context.file).toMatchObject({ currency: 'TRY', outstanding: '10000.00', overdue: '5000.00' });
     expect(context.file?.oldestOverdueDays).toBeGreaterThanOrEqual(3);
     expect(context.file?.nextInstallment?.amount).toBe('5000.00');
-    
+    // Nothing that identifies the debtor or the file goes to the model.
     const sent = JSON.stringify(calls[0]);
     expect(sent).not.toContain(h.customer.id);
     expect(sent).not.toContain(file.fileId);

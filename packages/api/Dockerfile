@@ -72,6 +72,11 @@ RUN pnpm exec prisma generate
 RUN pnpm run typecheck
 RUN pnpm run bundle
 
+FROM deps AS migrate
+WORKDIR /app/packages/api
+COPY packages/api/prisma ./prisma
+CMD ["pnpm", "exec", "prisma", "migrate", "deploy"]
+
 # ---------------------------------------------------------------------------
 # prod-deps — a second, separate install, so the runner stage's node_modules
 # is its own tree rather than reusing `deps`'s. Prisma's client is generated
@@ -105,7 +110,7 @@ RUN pnpm prune --prod
 # Prisma client, the bundled JS, and the Prisma schema (needed at runtime
 # only so `docker compose exec api node -e "..."`-style ad hoc introspection
 # has a schema to point at; actual migrations run through the separate
-# `migrate` compose service, which targets the `build` stage above — this
+# `migrate` compose service, which targets the `migrate` stage above — this
 # image has no Prisma CLI at all, see the root README).
 # ---------------------------------------------------------------------------
 FROM node:22-bookworm-slim AS runner
@@ -120,6 +125,7 @@ COPY --from=build --chown=apiuser:apiuser /app/packages/api/dist ./packages/api/
 COPY --chown=apiuser:apiuser packages/api/package.json ./packages/api/package.json
 
 WORKDIR /app/packages/api
+RUN find /app -name "*.map" -not -path "*/node_modules/*" -delete
 USER apiuser
 
 EXPOSE 3000
@@ -130,4 +136,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
 # Default entrypoint runs the API; docker-compose.yml's `worker` service
 # overrides this same image's command to ["node", "dist/worker.js"] instead
 # — the "different entrypoints" half of §3's two-process design.
+
 CMD ["node", "dist/server.js"]

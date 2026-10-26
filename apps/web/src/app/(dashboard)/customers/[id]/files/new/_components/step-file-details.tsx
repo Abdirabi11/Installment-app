@@ -8,16 +8,16 @@ import { z } from 'zod';
 import { useBranchOptions, useStaffOptions } from '@/lib/lookup-api';
 import { parseMajorAmountToMinorUnits } from '@/lib/money-input';
 
-
-
-
-
-
+// Amounts here are major-unit decimal strings ("1500.00"), not
+// minorUnitsSchema's digit-only minor-unit string — that conversion
+// (money-input.ts's parseMajorAmountToMinorUnits) happens once, when the
+// wizard builds the actual API request, so the person filling the form
+// types money the way they think about it.
 export const fileStepSchema = z.object({
   type: receivableTypeSchema,
   description: z.string().max(1000).optional(),
   currency: z.string().regex(/^[A-Z]{3}$/, 'ISO 4217 kodu olmalı (ör. TRY)'),
-  
+  // Turkish input accepted (1.250,50 or 1250.50) — parsed exactly, no floats.
   totalAmount: z
     .string()
     .refine((v) => parseMajorAmountToMinorUnits(v) !== null, 'Geçerli bir tutar girin (ör. 1.250,50)')
@@ -50,8 +50,8 @@ export function StepFileDetails({ defaultValues, branchLocked, onNext }: StepFil
     formState: { errors },
   } = useForm<FileStepValues>({ resolver: zodResolver(fileStepSchema), defaultValues });
 
-  
-  
+  // New files go to active branches and active staff only; the assignee
+  // list follows the chosen branch.
   const branches = useBranchOptions();
   const staff = useStaffOptions();
   const selectedBranchId = watch('branchId');

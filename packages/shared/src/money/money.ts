@@ -1,7 +1,7 @@
 import type { Currency } from './currency.js';
 
-
-
+// numeric(18,2) in Postgres, bigint minor units (kuruş) in application code.
+// Never float, never JS number. Comparison is exact integer equality — no epsilon.
 export type Money = { readonly amount: bigint; readonly currency: Currency };
 
 export class CurrencyMismatchError extends Error {

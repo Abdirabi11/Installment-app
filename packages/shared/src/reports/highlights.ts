@@ -2,17 +2,17 @@ import { formatCount, formatRatio } from '../format/turkish.js';
 import type { ReportTypeInput } from '../schemas/report.js';
 import type { ReportCell, ReportRow } from './columns.js';
 
-
-
-
-
+// The three or four figures a reader wants before the table — the summary
+// cards at the top of a report file. Computed from the report's own rows
+// (its total / subtotal rows where the query provides them), money in exact
+// bigint, so a card always equals the table below it.
 
 export type Highlight = {
   label: string;
   cell: ReportCell;
-  
+  // A short line of context under the figure ("Aktif borcun %15,9'u").
   note?: string;
-  
+  // Colour hint for the figure: overdue money reads as a warning.
   tone?: 'default' | 'negative';
 };
 
@@ -26,7 +26,7 @@ const num = (row: ReportRow | undefined, key: string): number => {
 };
 const sumMinor = (rows: readonly ReportRow[], key: string): bigint => rows.reduce((s, r) => s + minor(r, key), 0n);
 const sumNum = (rows: readonly ReportRow[], key: string): number => rows.reduce((s, r) => s + num(r, key), 0);
-
+// part / whole as a ratio for display; null when there is nothing to measure.
 const ratio = (part: bigint, whole: bigint): number | null => (whole > 0n ? Number((part * 10_000n) / whole) / 10_000 : null);
 const money = (m: bigint): ReportCell => ({ kind: 'money', minor: m });
 const count = (n: number): ReportCell => ({ kind: 'count', value: n });
@@ -108,5 +108,5 @@ export const reportHighlights = (reportType: ReportTypeInput, rows: readonly Rep
   }
 };
 
-
+// exactOptionalPropertyTypes: a note is either a string or absent.
 const optionalNote = (note: string | undefined): { note?: string } => (note === undefined ? {} : { note });

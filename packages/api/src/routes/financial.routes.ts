@@ -11,7 +11,7 @@ import { validate } from '../middlewares/validate.middleware.js';
 
 export const financialRouter: RouterType = Router();
 
-
+// PERM+2FA (REFUND_ISSUE) — §13.2.
 financialRouter.post(
   '/refunds',
   authMiddleware,
@@ -34,9 +34,9 @@ financialRouter.post(
   applyAdvanceHandler,
 );
 
-
-
-
+// Read-only: the customer's advance balances (per currency) and history —
+// shown before a refund or an application so the amount is not a guess.
+// Viewing tier, scoped like every customer read (out of scope → 404).
 financialRouter.get(
   '/customers/:id/advances',
   authMiddleware,

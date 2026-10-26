@@ -7,14 +7,14 @@ import { fileURLToPath } from 'node:url';
 import type { PrismaClient, Role as RoleType } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-
-
+// Self-service password change and SYSTEM_ADMIN deactivation / reactivation,
+// through the real app against live Postgres and Redis.
 const envPath = fileURLToPath(new URL('../.env', import.meta.url));
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(readFileSync(envPath, 'utf-8'));
 if (!match?.[1]) {
   throw new Error('account.routes.test.ts requires a real DATABASE_URL in packages/api/.env to run against');
 }
-process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; 
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
 
 const TAG = `ACCT-${Date.now()}`;
 const PASSWORD = 'Original-Passphrase-77';
@@ -30,7 +30,7 @@ let resetRateLimits: () => Promise<void>;
 type Actor = { id: string; token: string };
 let branch: { id: string };
 let admin: Actor;
-let agent: Actor; 
+let agent: Actor; // non-admin, for the access-control check
 const userIds: string[] = [];
 
 type Res = { status: number; body: Record<string, unknown> & { error?: { code: string } }; setCookie: string | null };
@@ -161,7 +161,7 @@ describe('changing your own password', () => {
     expect(res.status).toBe(422);
     expect(res.body.error?.code).toBe('CURRENT_PASSWORD_INCORRECT');
     expect(await prisma.auditLog.count({ where: { userId: user.id, action: 'auth.login_failed', note: 'password_change_wrong_current' } })).toBe(1);
-    expect((await login(user.email)).status).toBe(200); 
+    expect((await login(user.email)).status).toBe(200); // old password still works
   });
 
   it('refuses weak passwords: too short, unchanged, or containing the email name', async () => {
@@ -288,9 +288,9 @@ describe('deactivating and reactivating users', () => {
 });
 
 describe('login timing (email enumeration)', () => {
-  
-  
-  
+  // Every failed login must run exactly one Argon2id verification, whether the
+  // email is unknown, the account is inactive, or the password is wrong —
+  // otherwise response time reveals which emails are registered.
   it('unknown email, inactive account and wrong password each cost one Argon2id verify and fail identically', async () => {
     const argon2 = (await import('argon2')).default;
     const active = await makeUser(Role.COLLECTION_AGENT, 'timing-active');
@@ -321,8 +321,8 @@ describe('socket room joins are rate limited per socket', () => {
     const { JOIN_LIMIT } = await import('../src/realtime/joinRateLimit.js');
     const url = await openSocket(agent.token);
 
-    
-    
+    // Socket.IO v4 over long-polling: `42<ackId>[event, arg]` emits with an
+    // ack, `43<ackId>[result]` is the ack; packets are \x1e-separated.
     const total = JOIN_LIMIT + 5;
     const packets = Array.from({ length: total }, (_, i) =>
       i % 2 === 0 ? `42${i}${JSON.stringify(['join:branch', branch.id])}` : `42${i}${JSON.stringify(['join:file', randomUUID()])}`,
@@ -339,10 +339,10 @@ describe('socket room joins are rate limited per socket', () => {
       }
     }
     expect(acks.size).toBe(total);
-    
-    
+    // Branch joins to the agent's own branch are allowed; random file ids
+    // are not theirs — so within the budget, even ids succeed, odd fail.
     for (let i = 0; i < JOIN_LIMIT; i += 1) expect(acks.get(i), `join ${i}`).toBe(i % 2 === 0);
-    
+    // Past the budget, even an otherwise-allowed branch join is refused.
     for (let i = JOIN_LIMIT; i < total; i += 1) expect(acks.get(i), `join ${i}`).toBe(false);
   });
 });

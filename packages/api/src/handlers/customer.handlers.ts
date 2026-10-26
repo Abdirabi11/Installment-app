@@ -65,7 +65,7 @@ export const searchCustomersByBodyHandler = async (req: Request, res: Response):
   res.status(200).json(result);
 };
 
-
+// §13.1 shared customer profile — branch access grants.
 export const listCustomerBranchAccessHandler = async (req: Request, res: Response): Promise<void> => {
   const auth = requireAuth(req);
   const { id } = req.params as unknown as IdParamInput;

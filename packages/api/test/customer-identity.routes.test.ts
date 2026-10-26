@@ -7,26 +7,26 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { uniqueTestPhone, uniqueTestTckn, uniqueTestVkn } from './support/identity.js';
 import { setupHarness, type Actor, type Harness } from './support/moneyHarness.js';
 
-
-
-
-
-
-
-
-
-
-
-
+// §13.1 customer identity & single-branch rule (client, 2026-10):
+//   - TCKN, VKN and the primary phone identify at most one live customer,
+//     the phone compared by number, not by spelling;
+//   - a branch that is not the customer's home branch is refused the
+//     duplicate profile, and works the existing one only once ACCOUNTING /
+//     GENERAL_MANAGER grants it access (CustomerBranchAccess);
+//   - files open only in the home branch or a granted branch.
+//
+// Fixtures live in this suite's own branches, not the harness branch: a
+// grant is never deleted (trigger), so its customer and branch stay in the
+// test database like the audit rows that reference them.
 
 let h: Harness;
-let branchA: string; 
-let branchB: string; 
-let branchC: string; 
+let branchA: string; // home branch
+let branchB: string; // the branch the patient walks into
+let branchC: string; // a third branch, never granted
 let managerA: Actor;
 let managerB: Actor;
-let agentB: Actor; 
-let otherAgentB: Actor; 
+let agentB: Actor; // named on the grant
+let otherAgentB: Actor; // same branch, not named
 let gm: Actor;
 
 const ADDRESS = 'Cumhuriyet Mah. Test Sok. No:1, Esenyurt/İstanbul';
@@ -110,7 +110,7 @@ describe('phone key: SQL customer_phone_key() and domain phoneKey() agree', () =
 
 describe('identity uniqueness', () => {
   it('another branch registering the same phone in another spelling gets 409, with where the profile lives — not the profile', async () => {
-    const body = individual(branchA, { phone: `0${uniqueTestPhone()}` }); 
+    const body = individual(branchA, { phone: `0${uniqueTestPhone()}` }); // "05xxxxxxxxx"
     const existingId = await register(managerA, body);
     const existing = await h.prisma.customer.findUniqueOrThrow({ where: { id: existingId } });
 
@@ -119,11 +119,11 @@ describe('identity uniqueness', () => {
     expect(res.body.error?.code).toBe('CUSTOMER_ALREADY_EXISTS');
     const details = (res.body.error as { details?: Record<string, unknown> }).details;
     expect(details).toEqual({ field: 'phone', customerNo: existing.customerNo, homeBranchName: `${h.tag} Şube A`, customerId: null });
-    
+    // Nothing of the other customer leaks: no name, no identity number.
     expect(JSON.stringify(res.body)).not.toContain(existing.fullName);
     expect(JSON.stringify(res.body)).not.toContain(body.nationalId);
 
-    
+    // The refusal is a security event (identity probing is visible).
     const event = await h.prisma.auditLog.findFirst({ where: { action: 'customer.duplicate_blocked', userId: managerB.id, entityId: existingId } });
     expect(event?.note).toContain('phone');
   });
@@ -285,7 +285,7 @@ describe('single-branch rule and the ACCOUNTING / GM override', () => {
 
   it('branch B may correct the profile but not take it over', async () => {
     const edit = await h.call(managerB, 'PATCH', `/customers/${customerId}`, { address: 'Yeni Adres Mah. No:2, Avcılar/İstanbul', branchId: branchA });
-    expect(edit.status, JSON.stringify(edit.body)).toBe(200); 
+    expect(edit.status, JSON.stringify(edit.body)).toBe(200); // branchId sent back unchanged is not a move
     const takeover = await h.call(managerB, 'PATCH', `/customers/${customerId}`, { branchId: branchB });
     expect(takeover.status).toBe(403);
     expect(takeover.body.error?.code).toBe('SHARED_CUSTOMER_HOME_LOCKED');
@@ -312,7 +312,7 @@ describe('single-branch rule and the ACCOUNTING / GM override', () => {
     expect((await openFile(managerB, customerId, branchB)).status).toBe(404);
     expect((await revoke(h.accounting, customerId, accessId)).body.error?.code).toBe('BRANCH_ACCESS_ALREADY_REVOKED');
 
-    
+    // History stays: ACCOUNTING sees the revoked grant; branch staff only active ones.
     const history = await h.call(h.accounting, 'GET', `/customers/${customerId}/branch-access`);
     expect((history.body['grants'] as unknown[]).length).toBe(1);
     const home = await h.call(managerA, 'GET', `/customers/${customerId}/branch-access`);
@@ -339,7 +339,7 @@ describe('single-branch rule and the ACCOUNTING / GM override', () => {
   });
 
   it('a branch that was ever granted access cannot be deleted, even with the grant revoked', async () => {
-    
+    // No users, customers or files — only a (revoked) grant in its history.
     const branchD = (await h.prisma.branch.create({ data: { code: `${h.tag}-D`, name: `${h.tag} Şube D` } })).id;
     const granted = await grant(gm, customerId, { branchId: branchD });
     expect(granted.status, JSON.stringify(granted.body)).toBe(201);

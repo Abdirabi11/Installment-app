@@ -36,12 +36,12 @@ describe('access token', () => {
 
   it('rejects a tampered token', async () => {
     const token = await signAccessToken(samplePayload);
-    
-    
-    
-    
-    
-    
+    // Flip a character well inside the signature (away from the last
+    // base64url group). Base64 packs 3 bytes into 4 chars; the final group
+    // is often partial, so its trailing character can encode discarded
+    // padding bits — changing it can be a byte-level no-op. A character 10
+    // positions from the end is always part of a complete 4-char/3-byte
+    // group, so any change there is guaranteed to alter a real signature byte.
     const index = token.length - 10;
     const original = token[index] ?? 'A';
     const replacement = original === 'A' ? 'B' : 'A';
@@ -57,7 +57,7 @@ describe('access token', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
     const token = await signAccessToken(samplePayload);
-    vi.setSystemTime(new Date('2026-01-01T00:16:00Z')); 
+    vi.setSystemTime(new Date('2026-01-01T00:16:00Z')); // 16 min later, past 15 min TTL
     await expect(verifyAccessToken(token)).rejects.toThrow(TokenInvalidError);
     vi.useRealTimers();
   });

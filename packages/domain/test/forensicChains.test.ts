@@ -9,8 +9,8 @@ import {
   type ForensicLedgerInput,
 } from '../src/forensic/chains.js';
 
-
-
+// Ids must be real UUIDs: the chain views are parsed through the shared
+// allowlist schemas before they reach the model.
 const u = (n: number): string => `00000000-0000-4000-8000-${n.toString().padStart(12, '0')}`;
 const T0 = Date.UTC(2026, 9, 1, 9, 0, 0);
 const MIN = 60_000;
@@ -148,9 +148,9 @@ describe('buildLedgerChains', () => {
 
   it('flags a reversal that does not mirror its original — amount, side or currency', () => {
     const cases: Array<Partial<ForensicLedgerInput>> = [
-      { debit: 99_999n, credit: 0n }, 
-      { debit: 0n, credit: 100_000n }, 
-      { debit: 100_000n, credit: 0n, currency: 'EUR' }, 
+      { debit: 99_999n, credit: 0n }, // wrong amount
+      { debit: 0n, credit: 100_000n }, // same side instead of the opposite one
+      { debit: 100_000n, credit: 0n, currency: 'EUR' }, // other currency
     ];
     for (const over of cases) {
       const replay = buildLedgerChains([entry(10), entry(11, { entryType: 'REVERSAL', reversesId: u(10), ...over })]);
@@ -195,7 +195,7 @@ describe('buildLedgerChains', () => {
   });
 
   it('keeps exact kuruş totals far beyond Number.MAX_SAFE_INTEGER', () => {
-    const big = 10n ** 17n + 1n; 
+    const big = 10n ** 17n + 1n; // 18 digits — the DECIMAL(18,2) ceiling
     const replay = buildLedgerChains([entry(10, { credit: big }), entry(11, { entryType: 'REVERSAL', debit: big, credit: 0n, reversesId: u(10) })]);
     expect(replay.anomalies).toEqual([]);
     expect(replay.groups[0]?.net).toEqual([{ currency: 'TRY', debit: big.toString(), credit: big.toString() }]);

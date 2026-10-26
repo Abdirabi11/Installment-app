@@ -6,16 +6,16 @@ import { fileURLToPath } from 'node:url';
 import type { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-
-
-
-
+// §6.4 behind Caddy (TRUST_PROXY_HOPS=1, as docker-compose sets it): req.ip
+// is the client Caddy saw, not Caddy — so staff sharing a reverse proxy do
+// not share one IP rate limit, audit rows carry real addresses, and a
+// client-supplied X-Forwarded-For entry cannot choose its own IP.
 const envPath = fileURLToPath(new URL('../.env', import.meta.url));
 const match = /^DATABASE_URL="?(.*?)"?$/m.exec(readFileSync(envPath, 'utf-8'));
 if (!match?.[1]) {
   throw new Error('trust-proxy.routes.test.ts requires a real DATABASE_URL in packages/api/.env to run against');
 }
-process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; 
+process.env['DATABASE_URL'] = process.env['TEST_DATABASE_URL'] ?? match[1]; // TEST_DATABASE_URL: run against a separate test database
 process.env['TRUST_PROXY_HOPS'] = '1';
 
 const TAG = `PRX-${Date.now()}`;
@@ -29,8 +29,8 @@ let resetRateLimits: () => Promise<void>;
 let createSession: typeof import('../src/services/session.service.js').createSession;
 let userId: string;
 
-
-
+// As Caddy forwards it: the client's own (possibly forged) X-Forwarded-For
+// replaced or appended with the address Caddy actually saw, last.
 const refreshVia = async (forwardedFor: string, cookie: string) =>
   fetch(`${baseUrl}/auth/refresh`, { method: 'POST', headers: { 'user-agent': UA, 'x-forwarded-for': forwardedFor, cookie } });
 
@@ -90,14 +90,14 @@ describe('behind one trusted proxy (TRUST_PROXY_HOPS=1)', () => {
   });
 
   it('gives each client its own IP rate limit — one busy client does not lock out the office', async () => {
-    
-    
+    // Only failed refreshes count (§6.4), so 192.0.2.10 spends its budget
+    // on a token that does not exist.
     let limited = false;
     for (let i = 0; i < 80 && !limited; i++) {
       const res = await refreshVia('192.0.2.10', 'refresh_token=not-a-real-token');
       if (res.status === 429) limited = true;
     }
-    expect(limited).toBe(true); 
-    expect((await refreshVia('192.0.2.11', await freshCookie())).status).toBe(200); 
+    expect(limited).toBe(true); // 192.0.2.10 hit the refresh limit…
+    expect((await refreshVia('192.0.2.11', await freshCookie())).status).toBe(200); // …192.0.2.11 did not
   });
 });

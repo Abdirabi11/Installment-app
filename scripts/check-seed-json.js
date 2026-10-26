@@ -1,20 +1,20 @@
 #!/usr/bin/env node
-
-
-
-
+// Detects duplicate keys WITHIN a single JSON object.
+// JSON.parse's reviver cannot do this: by the time it runs, duplicates
+// have already collapsed, and its key set is global, not per-object.
+// So we tokenise and keep one key-set per open object.
 'use strict';
 const fs = require('fs');
 
 function findDuplicateKeys(src) {
   const dupes = [];
-  const stack = [];            
+  const stack = [];            // one Set per open object
   let i = 0, line = 1;
-  let expectKey = false;       
+  let expectKey = false;       // next string token is a key
 
   const readString = () => {
     let out = '';
-    i++;                       
+    i++;                       // opening quote
     while (i < src.length) {
       const c = src[i];
       if (c === '\\') { out += src[i + 1]; i += 2; continue; }
@@ -53,7 +53,7 @@ function findDuplicateKeys(src) {
       }
       continue;
     }
-    i++;                       
+    i++;                       // numbers, true/false/null
   }
   return dupes;
 }

@@ -47,9 +47,9 @@ export type PlanDto = {
     amount: string;
     paidAmount: string;
     status: string;
-    
-    
-    
+    // §8.1 Devreden Bakiye, minor units. carriedOut > 0: this installment's
+    // remainder now falls due with installment carriedToSeq, on
+    // carriedDueDate. carriedIn: earlier remainders owed with this one.
     carriedToSeq: number | null;
     carriedDueDate: Date | null;
     carriedOut: string;
@@ -69,8 +69,8 @@ const toPlanDto = (
     }>;
   },
 ): PlanDto => {
-  
-  
+  // Derived from the same figures as the cached carriedDueDate (the carry
+  // is never stored as money), so the screen always matches status/aging.
   const carry = carryForward(
     plan.installments.map((i) => ({
       id: i.id,
@@ -109,9 +109,9 @@ const toPlanDto = (
   };
 };
 
-
-
-
+// Generates the schedule (pure, domain layer) and persists it as a new
+// DRAFT plan. INV-1 is deliberately NOT checked here — a draft may not sum
+// correctly yet while the operator iterates; it is enforced at activation.
 export const createPlan = async (
   auth: AuthContext,
   fileId: string,
@@ -120,8 +120,8 @@ export const createPlan = async (
   meta: { ip: string | null; userAgent: string | null },
 ): Promise<PlanDto> => {
   assertPlanAccess(auth);
-  
-  
+  // §13.1. Not under a lock: this only writes a DRAFT plan — no money moves
+  // until activatePlan, which re-checks scope under the file lock.
   await assertFileInScope(prisma, auth, fileId);
 
   const file = await prisma.receivableFile.findUnique({ where: { id: fileId } });
@@ -132,8 +132,8 @@ export const createPlan = async (
     throw new DomainError('FILE_NOT_DRAFT', 'A plan can only be added to a DRAFT file');
   }
 
-  
-  
+  // LocalDateInput (shared schema) and the domain's LocalDate are
+  // structurally identical ({year, month, day}) — no conversion needed.
   const customLines: CustomLineInput[] | undefined = input.customLines?.map((l) => ({
     dueDate: l.dueDate,
     amount: l.amount,
@@ -199,11 +199,11 @@ export const createPlan = async (
   return toPlanDto(plan);
 };
 
-
-
-
-
-
+// There was no way to fetch a file's plan+installments after creating it —
+// only POST (create) and POST .../activate existed. The file detail screen
+// needs this to render the installment table (with per-line status/
+// paidAmount, now included in PlanDto above) without re-deriving it from
+// the statement's ledger lines.
 export const getActivePlan = async (auth: AuthContext, fileId: string): Promise<PlanDto> => {
   assertPlanAccess(auth);
 
@@ -223,7 +223,7 @@ export const getActivePlan = async (auth: AuthContext, fileId: string): Promise<
   return toPlanDto(plan);
 };
 
-
+// The highly critical activation transaction — INV-1 gate. §9.1, §10.
 export const activatePlan = async (
   auth: AuthContext,
   fileId: string,
@@ -236,12 +236,12 @@ export const activatePlan = async (
   assertPlanAccess(auth);
 
   const plan = await prisma.$transaction(async (tx) => {
-    
-    
-    
-    
+    // Pessimistic row lock — serialises all activation attempts on this
+    // file so two concurrent activations can never both succeed — §9.1.
+    // Explicit ::uuid cast — Prisma binds interpolated params as `text` by
+    // default, and Postgres has no implicit uuid = text operator.
     await tx.$queryRaw`SELECT id FROM "ReceivableFile" WHERE id = ${fileId}::uuid FOR UPDATE`;
-    
+    // §13.1 — after the lock, so the scope checked is the scope that commits.
     await assertFileInScope(tx, auth, fileId);
 
     const file = await tx.receivableFile.findUnique({ where: { id: fileId } });
@@ -257,8 +257,8 @@ export const activatePlan = async (
       throw new NotFoundError('Installment plan not found');
     }
 
-    
-    
+    // INV-1: downPayment + Σ installments === totalAmount, exact integer
+    // equality, no tolerance epsilon — §4.1.
     const installmentTotal = existing.installments.reduce(
       (sum, i) => sum + decimalToMinorUnits(i.amount),
       0n,
@@ -279,8 +279,8 @@ export const activatePlan = async (
       );
     }
 
-    
-    
+    // The file transitions DRAFT -> ACTIVE precisely because this plan is
+    // becoming ACTIVE, so hasActivePlan reflects the post-activation state.
     const fileCtx: FileCtx = {
       hasActivePlan: true,
       balance: totalAmount,
@@ -295,14 +295,14 @@ export const activatePlan = async (
       );
     }
 
-    
-    
-    
-    
-    
-    
-    
-    
+    // §5 ledger: the debt itself. One DEBT debit for the file's whole
+    // totalAmount, written as the file goes DRAFT -> ACTIVE (which happens
+    // once — the transition above refuses any other starting state), in this
+    // transaction, before the down payment's credit so the statement opens on
+    // the debt. Without it a file's statement started at 0 and ran negative
+    // with every payment, and the ledger could not say what a file owes on
+    // its own (§12.3 "ledger debits minus credits equals derived open
+    // balance" — reconciliation's FILE_LEDGER_BALANCE now reads this line).
     await tx.ledgerEntry.create({
       data: {
         customerId: file.customerId,
@@ -314,7 +314,7 @@ export const activatePlan = async (
         description: `Debt: ${file.fileNo}`,
         sourceType: 'ReceivableFile',
         sourceId: fileId,
-        createdAt: now, 
+        createdAt: now, // the activation instant — at or before anything else this transaction books
       },
     });
 
@@ -342,11 +342,11 @@ export const activatePlan = async (
       });
       downPaymentCollectionId = collection.id;
 
-      
-      
-      
-      
-      
+      // No CollectionAllocation rows, by design and permanently: installments
+      // only cover totalAmount - downPayment (INV-1), so there is no
+      // installment for a down payment to be allocated to. It is a real
+      // Collection (isDownPayment) plus its COLLECTION ledger credit, and
+      // nightly reconciliation expects exactly zero allocations for it.
 
       await tx.ledgerEntry.create({
         data: {
@@ -363,12 +363,12 @@ export const activatePlan = async (
       });
     }
 
-    
-    
-    
-    
-    
-    
+    // Installments are created PENDING, but the status column is a cache of
+    // deriveInstallmentStatus (§8) — correct from the moment the plan is live,
+    // not only after the next 00:05 sweep. A first due date of today is
+    // DUE_TODAY; a backdated one (migrated debt, a CUSTOM line in the past)
+    // is already OVERDUE. Nothing is paid yet: the down payment is outside
+    // the installments and has no allocations.
     const today = istanbulDate(now);
     for (const installment of existing.installments) {
       const status = deriveInstallmentStatus({
@@ -392,7 +392,7 @@ export const activatePlan = async (
 
     await tx.receivableFile.update({ where: { id: fileId }, data: { status: 'ACTIVE' } });
 
-    
+    // INV-8: audit write inside the same transaction as the mutation.
     await writeAuditLog(tx, trace, {
       userId: auth.userId,
       action: 'plan.activate',
@@ -408,10 +408,10 @@ export const activatePlan = async (
       userAgent: meta.userAgent,
     });
 
-    
-    
-    
-    
+    // §11.1 — collected here, persisted to DomainEventLog and emitted only
+    // after commit (never inside the transaction — an event for a
+    // rolled-back transaction is a lie). Matches collection.service.ts's
+    // pattern now that the real emitter (Sprint 6) exists.
     const pendingEvent: DomainEvent = {
       type: 'PlanActivated',
       payload: { planId, fileId, installmentCount: existing.installments.length },

@@ -14,11 +14,11 @@ import type { Task, TaskSearchResult } from '@/lib/task-types';
 
 type Status = NonNullable<UpdateTaskInput['status']>;
 
-
-
-
-
-
+// One-click status moves: OPEN → IN_PROGRESS → DONE (cancel asks once).
+// Optimistic: every cached task list shows the new status the moment the
+// button is pressed, rolled back if the server refuses, reconciled with the
+// server's answer afterwards. One Idempotency-Key per row, renewed after
+// each success (the next move is a different request).
 export function TaskStatusActions({ task }: { task: Task }) {
   const queryClient = useQueryClient();
   const { key, renew } = useIdempotencyKey();

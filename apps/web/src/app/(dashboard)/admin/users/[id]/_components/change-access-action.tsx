@@ -28,10 +28,10 @@ type Props = {
   onSuccess: (result: ChangeUserAccessResult) => void;
 };
 
-
-
-
-
+// "Rol / Şube Değiştir": what the account may see and do (§13.1), so it sits
+// behind a fresh 2FA step-up like permission grants. The server ends all of
+// the user's sessions, revokes permissions the new role may not hold, and
+// refuses while the user still holds open work the change would strand.
 export function ChangeAccessAction({ user, branches, disabled, disabledReason, requestStepUp, onSuccess }: Props) {
   const [open, setOpen] = useState(false);
   const [role, setRole] = useState<RoleInput>(user.role);
@@ -63,7 +63,7 @@ export function ChangeAccessAction({ user, branches, disabled, disabledReason, r
       error ? 'border-red-400 focus:ring-red-400' : 'border-slate-300 focus:border-slate-500 focus:ring-slate-500'
     }`;
 
-  
+  // Grants the new role cannot hold — the server revokes exactly these.
   const lost = user.permissions.filter((p) => role !== user.role && !PERMISSION_ELIGIBLE_ROLES[p.permission].includes(role));
 
   return (

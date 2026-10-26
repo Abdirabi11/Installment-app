@@ -22,17 +22,17 @@ import { z } from 'zod';
 import type { AuditTrailFilter, ScopeAuditRow } from '../repositories/sql/forensic.repository.js';
 import type { ForensicCase, ForensicScopeEntity } from '../services/forensicCase.js';
 
-
-
-
-
-
-
-
-
-
-
-
+// ══════════ Adli Muhasebe — the agent's read-only tools (§12.4) ══════════
+// Four reads over one finding's case file, plus submit_report (handled by
+// the loop in forensicAgent.ts, not here). AgentScope SYSTEM: there is no
+// user; the scope is the finding's customer, and any id outside it is
+// refused rather than looked up. Every result is parsed through the shared
+// .strict() output schemas before it is returned, so a field outside the
+// KVKK allowlist fails the call instead of reaching the model.
+//
+// The JSON Schemas below are what the API sees (strict tool use: no
+// length or numeric constraints there). The shared Zod schemas are what is
+// enforced; forensic-tools.test.ts checks the two name the same fields.
 
 export const SUBMIT_REPORT_TOOL = 'submit_report';
 export const AUDIT_TRAIL_LIMIT = 100;
@@ -115,9 +115,9 @@ export const FORENSIC_TOOLS: Anthropic.Beta.BetaTool[] = [
   },
 ];
 
-
-
-
+// A refusal the model can read and recover from: returned as an is_error
+// tool_result, never as data. Anything else a tool throws (the database is
+// down) fails the job, which BullMQ retries.
 export class ForensicToolError extends Error {
   constructor(
     public readonly code: 'INVALID_INPUT' | 'OUT_OF_SCOPE' | 'UNKNOWN_TOOL',
@@ -145,9 +145,9 @@ const parseInput = <T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, input: unkno
   return parsed.data;
 };
 
-
-
-
+// One audit_logs row in its allowlisted form. presentFinancialAuditRow reads
+// the amount and details out of newValue; its reason (free text) is
+// dropped here, and note is never even passed in.
 export const toForensicAuditRow = (r: ScopeAuditRow): ForensicAuditRow => {
   const shown = presentFinancialAuditRow({ action: r.action, newValue: r.newValue, note: null, entityAmount: r.entityAmount });
   const { mode, replacesCollectionId, ...counts } = shown.details;
@@ -219,9 +219,9 @@ export const createForensicToolExecutor = (
       case 'get_ledger_chain': {
         const { fileId } = parseInput(getLedgerChainInputSchema, input);
         requireFile(fileId);
-        
-        
-        
+        // The file's own entries, plus the customer-level legs its
+        // collections produced (sourceType Collection on another file or on
+        // none), plus one hop of reversal links either way.
         const collectionIds = new Set(collectionInputsOf(fileId).map((c) => c.id));
         const direct = new Set(
           forensicCase.ledger.filter((e) => e.fileId === fileId || (e.sourceType === 'Collection' && collectionIds.has(e.sourceId))).map((e) => e.entryId),
@@ -252,8 +252,8 @@ export const createForensicToolExecutor = (
           }
           filter = { entityId: parsed.entityId };
         } else if (parsed.requestId !== undefined) {
-          
-          
+          // Any request id may be asked for: the query itself only returns
+          // rows on the scope's own records.
           filter = { requestId: parsed.requestId };
         } else {
           throw new ForensicToolError('INVALID_INPUT', 'Give exactly one of entityId or requestId');

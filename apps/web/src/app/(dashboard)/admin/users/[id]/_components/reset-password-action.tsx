@@ -21,11 +21,11 @@ type Props = {
   onDone: (result: ResetPasswordResult) => void;
 };
 
-
-
-
-
-
+// "Şifreyi Sıfırla": for a staff member locked out of their account. Behind
+// a fresh 2FA step-up (MANAGE_USER_SECURITY). The server issues a new
+// temporary password, ends every session and clears the login lock; the
+// password is shown here once (OneTimeSecret) for the administrator to
+// hand over in person, and dropped with the mutation when the dialog closes.
 export function ResetPasswordAction({ user, disabled, disabledReason, requestStepUp, onDone }: Props) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
@@ -45,7 +45,7 @@ export function ResetPasswordAction({ user, disabled, disabledReason, requestSte
     setOpen(false);
     setReason('');
     setTouched(false);
-    mutation.reset(); 
+    mutation.reset(); // the temporary password leaves memory with the mutation
     if (result) onDone(result);
   };
 

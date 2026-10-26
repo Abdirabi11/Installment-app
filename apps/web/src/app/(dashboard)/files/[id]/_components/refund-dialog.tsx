@@ -21,10 +21,10 @@ import { withStepUp } from '@/lib/step-up';
 
 type RefundButtonProps = { file: ReceivableFileItem; requestStepUp: () => Promise<void> };
 
-
-
-
-
+// §13.2 Issue refund — PERM+2FA (REFUND_ISSUE): paying back money the
+// customer holds as an advance (an overpayment). The ceiling is the real
+// available balance from GET /customers/:id/advances, not a guess; the
+// engine re-checks it under its lock.
 export function RefundButton({ file, requestStepUp }: RefundButtonProps) {
   const [open, setOpen] = useState(false);
   const advances = useQuery({ queryKey: customerAdvancesKey(file.customerId), queryFn: () => getCustomerAdvances(file.customerId) });
@@ -64,8 +64,8 @@ function RefundDialog({ file, available, requestStepUp, onClose }: RefundDialogP
 
   const mutation = useMutation({
     mutationFn: (request: { amount: bigint }) =>
-      
-      
+      // REFUND_ISSUE is PERM+2FA: a STEP_UP_REQUIRED refusal opens the TOTP
+      // prompt, then the same request (same key) is sent once more.
       withStepUp(
         () =>
           issueRefund(

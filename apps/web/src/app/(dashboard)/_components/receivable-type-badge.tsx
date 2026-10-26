@@ -1,8 +1,8 @@
 import { RECEIVABLE_TYPE_LABELS, type ReceivableTypeInput } from '@alacak-takip/shared';
 
-
-
-
+// Alacak Türü at a glance in every list: Tedavi in a soft sky blue,
+// Ortodonti in violet. The label is always written out, so the colour is a
+// shortcut, never the only signal.
 const STYLES: Readonly<Record<ReceivableTypeInput, string>> = {
   TEDAVI: 'bg-sky-50 text-sky-800 ring-sky-200',
   ORTODONTI: 'bg-violet-100 text-violet-800 ring-violet-300',

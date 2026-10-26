@@ -9,11 +9,11 @@ import { StepUpCancelledError } from '@/lib/step-up';
 
 type PendingResolver = { resolve: () => void; reject: (reason: Error) => void };
 
-
-
-
-
-
+// PERM+2FA operations (CANCEL_COLLECTION, ISSUE_REFUND, §13.2) fail with a
+// STEP_UP_REQUIRED-coded 403 when the session's TOTP re-entry is missing or
+// older than 5 minutes. This hook turns that into a modal that pauses the
+// caller's mutation, collects a fresh code, and resolves — the caller then
+// retries its own request with the same Idempotency-Key.
 export function useStepUp(): { requestStepUp: () => Promise<void>; dialog: ReactNode } {
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState('');

@@ -12,11 +12,11 @@ describe('detectDocumentType (magic bytes)', () => {
   });
 
   it('recognises nothing else — including near misses and truncated headers', () => {
-    expect(detectDocumentType(Buffer.from('MZ\x90\x00'))).toBeNull(); 
-    expect(detectDocumentType(Buffer.from('PK\x03\x04'))).toBeNull(); 
+    expect(detectDocumentType(Buffer.from('MZ\x90\x00'))).toBeNull(); // Windows executable
+    expect(detectDocumentType(Buffer.from('PK\x03\x04'))).toBeNull(); // zip / docx
     expect(detectDocumentType(Buffer.from('<html>'))).toBeNull();
-    expect(detectDocumentType(Buffer.from('%PDF'))).toBeNull(); 
-    expect(detectDocumentType(bytes(0x89, 0x50, 0x4e, 0x47))).toBeNull(); 
+    expect(detectDocumentType(Buffer.from('%PDF'))).toBeNull(); // missing the dash
+    expect(detectDocumentType(bytes(0x89, 0x50, 0x4e, 0x47))).toBeNull(); // PNG cut short
     expect(detectDocumentType(bytes(0xff, 0xd8))).toBeNull();
     expect(detectDocumentType(bytes())).toBeNull();
   });

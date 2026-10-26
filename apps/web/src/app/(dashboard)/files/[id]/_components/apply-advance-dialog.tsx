@@ -22,16 +22,16 @@ import { getActivePlan } from '@/lib/plan-api';
 type ApplyAdvanceDialogProps = {
   customerId: string;
   currency: string;
-  
-  
+  // From a file screen the target is that file; from the customer screen
+  // the user picks one of the customer's ACTIVE files.
   fixedFile?: ReceivableFileItem;
   preselectedAdvanceId?: string;
   onClose: () => void;
 };
 
-
-
-
+// §9 APPLY_ADVANCE: pay a file's installments (oldest first, AUTO) from
+// money the customer already holds as an advance — no new cash. What does
+// not fit the file's open balance stays in the advance.
 export function ApplyAdvanceDialog({ customerId, currency, fixedFile, preselectedAdvanceId, onClose }: ApplyAdvanceDialogProps) {
   const queryClient = useQueryClient();
   const { key, renew } = useIdempotencyKey();
@@ -60,7 +60,7 @@ export function ApplyAdvanceDialog({ customerId, currency, fixedFile, preselecte
   const rows = useMemo(() => (plan.data ? buildRows(plan.data, today) : []), [plan.data, today]);
   const openBalance = rows.reduce((s, r) => s + (r.remaining > 0n ? r.remaining : 0n), 0n);
 
-  const [amountInput, setAmountInput] = useState<string | null>(null); 
+  const [amountInput, setAmountInput] = useState<string | null>(null); // null: follow the suggested default
   const suggested = advance && plan.isSuccess ? (BigInt(advance.available) < openBalance ? BigInt(advance.available) : openBalance) : null;
   const amountText = amountInput ?? (suggested !== null ? minorUnitsToInputValue(suggested) : '');
   const amount = parseMajorAmountToMinorUnits(amountText);

@@ -44,17 +44,17 @@ const QUICK_DUE = [
 
 type TaskDialogProps = {
   customer?: PickedCustomer;
-  onClose: () => void; 
+  onClose: () => void; // cancelled — or saved, when onSaved is not given
   onSaved?: () => void;
-  
+  // A follow-up proposed by the Görüşme Asistanı; labelled as such.
   initialFileId?: string;
   suggestion?: { type: TaskTypeInput; dueDate: string; priority: TaskPriorityInput };
   aiWarnings?: readonly InteractionDraftWarning[];
 };
 
-
-
-
+// A manual follow-up on one of the customer's files. Owner: the user, or the
+// file's own agent — the server accepts only an active staff member who can
+// see the file (TASK_OWNER_INVALID).
 export function TaskDialog({ customer: fixed, onClose, onSaved, initialFileId = '', suggestion, aiWarnings }: TaskDialogProps) {
   const queryClient = useQueryClient();
   const me = useAuthStore((s) => s.user);

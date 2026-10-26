@@ -30,8 +30,8 @@ export type AllocationErrorCode =
   | 'ZERO_AMOUNT'
   | 'INSTALLMENT_NOT_FOUND'
   | 'MANUAL_SPLITS_EMPTY'
-  | 'MANUAL_SPLIT_SUM_MISMATCH' 
-  | 'MANUAL_SPLIT_EXCEEDS_REMAINING' 
+  | 'MANUAL_SPLIT_SUM_MISMATCH' // INV-2
+  | 'MANUAL_SPLIT_EXCEEDS_REMAINING' // INV-3
   | 'MANUAL_SPLIT_NON_POSITIVE'
   | 'MANUAL_SPLIT_DUPLICATE_INSTALLMENT';
 
@@ -39,9 +39,9 @@ export type AllocationError = { readonly code: AllocationErrorCode; readonly mes
 
 const remainingOf = (i: InstallmentSnapshot): bigint => i.amount - i.paidAmount;
 
-
-
-
+// Order open installments by (dueDate ASC, seq ASC), fill each remaining
+// amount until exhausted. Used directly for AUTO and as the cascade target
+// for TARGETED's excess — §9/§12.1.
 const autoFill = (
   amount: bigint,
   installments: readonly InstallmentSnapshot[],
@@ -65,7 +65,7 @@ const autoFill = (
   return { allocations, remainder: left };
 };
 
-
+// Pure. No I/O. The most heavily tested code in the system — §9.
 export const allocate = (
   amount: bigint,
   installments: readonly InstallmentSnapshot[],
@@ -100,9 +100,9 @@ export const allocate = (
       let cascadeAllocations: AllocationLine[] = [];
       let remainder = 0n;
       if (excess > 0n) {
-        
-        
-        
+        // Reflect the target's just-applied portion so the cascade never
+        // double-allocates against it (its remaining capacity is now
+        // correctly reduced, or zero if it was just fully paid).
         const adjusted = installments.map((i) =>
           i.id === target.id ? { ...i, paidAmount: i.paidAmount + targetAmount } : i,
         );
@@ -111,8 +111,8 @@ export const allocate = (
         remainder = cascade.remainder;
       }
 
-      
-      
+      // "Older" = earlier due date than the target; "overdue" = due before
+      // today. Both must hold for the warning — §9/§12.2.
       const olderOverdueExists = installments.some(
         (i) =>
           i.id !== target.id &&
@@ -155,7 +155,7 @@ export const allocate = (
           return err({ code: 'INSTALLMENT_NOT_FOUND', message: `Installment ${split.installmentId} not found` });
         }
         if (split.amount > remainingOf(installment)) {
-          
+          // INV-3
           return err({
             code: 'MANUAL_SPLIT_EXCEEDS_REMAINING',
             message: `Split for installment ${split.installmentId} exceeds its remaining debt`,
@@ -165,7 +165,7 @@ export const allocate = (
 
       const sum = mode.splits.reduce((s, sp) => s + sp.amount, 0n);
       if (sum !== amount) {
-        
+        // INV-2
         return err({
           code: 'MANUAL_SPLIT_SUM_MISMATCH',
           message: `Splits sum to ${sum} but amount is ${amount}`,

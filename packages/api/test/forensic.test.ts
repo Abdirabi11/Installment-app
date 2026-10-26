@@ -13,19 +13,19 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setupHarness, type Harness } from './support/moneyHarness.js';
 import { uniqueTestPhone } from './support/identity.js';
 
-
-
-
-
-
-
-
-
-
-
-
-
-
+// §12.4 Adli Muhasebe against the real test database: the case loader, the
+// deterministic rules, the allowlisted tools, the agent loop (with a
+// scripted fake of the Anthropic client — no suite reaches a provider), the
+// append-only report and the read endpoint.
+//
+// The fixture is a customer whose rows carry personal data and free text in
+// every column that may hold it (PLANTED_* below). Every tool response is
+// checked for them: none may appear.
+//
+// ForensicReport rows are append-only and keep their findings (ON DELETE
+// RESTRICT), so the findings and reports this suite writes stay in the test
+// database, like the audit_logs rows every suite leaves. The fixture's own
+// business rows are deleted afterwards.
 
 let h: Harness;
 let svc: typeof import('../src/services/forensic.service.js');
@@ -50,13 +50,13 @@ type Fixture = {
   branchId: string;
   customerId: string;
   fileId: string;
-  otherFileId: string; 
+  otherFileId: string; // another customer's file — out of scope
   installmentId: string;
-  c1: string; 
-  c2: string; 
-  c3: string; 
-  c4: string; 
-  ledgerC3Credit: string; 
+  c1: string; // cancelled by AGENT …
+  c2: string; // … and re-posted unlinked 5 minutes later, 100 TL less, into September
+  c3: string; // cancelled by MANAGER and formally corrected …
+  c4: string; // … by c4, 100 TL less
+  ledgerC3Credit: string; // never reversed
 };
 let fx: Fixture;
 
@@ -96,7 +96,7 @@ beforeAll(async () => {
   const plan = await p.installmentPlan.create({
     data: { fileId: file.id, version: 1, planType: 'EQUAL', intervalType: 'MONTHLY', installmentCount: 1, status: 'ACTIVE', activatedAt: new Date(T) },
   });
-  
+  // 900 + 400 is really allocated (c1 and c3 net to zero); the cache says 1.350.
   const installment = await p.installment.create({
     data: { planId: plan.id, seq: 1, dueDate: day('2026-10-15'), amount: '5000.00', paidAmount: '1350.00', status: 'PARTIAL' },
   });
@@ -164,9 +164,9 @@ beforeAll(async () => {
   await ledger({ sourceId: c2, entryType: 'COLLECTION', amount: '900.00', at: T + 15 * MIN });
   await ledger({ sourceId: c4, entryType: 'COLLECTION', amount: '400.00', at: T + 20 * MIN });
 
-  
-  
-  
+  // audit_logs as the services write them, with every free-text and
+  // personal field filled. The customer.update row shares a request id with
+  // a financial row and must still never be returned.
   const audit = (data: { action: string; entityType: string; entityId: string; userId: string; requestId: string; at: number; newValue: object; note?: string }) =>
     p.auditLog.create({
       data: {
@@ -186,7 +186,7 @@ beforeAll(async () => {
   await audit({ action: 'collection.post', entityType: 'Collection', entityId: c1, userId: AGENT, requestId: REQ_POST_C1, at: T, newValue: { fileId: file.id, amount: '100000', mode: 'AUTO', allocations: [{ installmentId: installment.id, amount: '100000' }] } });
   await audit({ action: 'customer.update', entityType: 'Customer', entityId: customer.id, userId: AGENT, requestId: REQ_POST_C1, at: T, newValue: { fullName: PLANTED_NAME, phone: plantedPhone } });
   await audit({ action: 'collection.cancel', entityType: 'Collection', entityId: c1, userId: AGENT, requestId: randomUUID(), at: T + 10 * MIN, newValue: { reason: `PLANTED reason ${PLANTED_TCKN}`, reversedAllocations: [{ installmentId: installment.id, amount: '100000' }] } });
-  
+  // A client-chosen X-Request-Id: free text, so it must be withheld.
   await audit({ action: 'collection.post', entityType: 'Collection', entityId: c2, userId: AGENT, requestId: `PLANTED-request ${PLANTED_NAME}`, at: T + 15 * MIN, newValue: { fileId: file.id, amount: '90000', mode: 'PLANTED-MODE', allocations: [] } });
   await audit({ action: 'collection.cancel', entityType: 'Collection', entityId: c3, userId: MANAGER, requestId: REQ_CORRECT_C3, at: T + 20 * MIN, newValue: { reason: 'PLANTED correction reason', reversedAllocations: [{ installmentId: installment.id, amount: '50000' }] } });
   await audit({ action: 'collection.post', entityType: 'Collection', entityId: c4, userId: MANAGER, requestId: REQ_CORRECT_C3, at: T + 20 * MIN, newValue: { fileId: file.id, amount: '40000', mode: 'MANUAL', replacesId: c3, allocations: [] } });
@@ -245,7 +245,7 @@ describe('(a) deterministic rules on the real rows', () => {
     expect(hits).toEqual(expect.arrayContaining(expected));
     expectNoPlantedData(report);
 
-    
+    // A retried job finds the report and writes nothing.
     const again = await svc.runForensicForFinding(finding.id, NO_AI);
     expect(again).toEqual({ reportId: first.reportId, aiStatus: 'DISABLED', created: false });
     expect(await h.prisma.forensicReport.count({ where: { findingId: finding.id } })).toBe(1);
@@ -257,7 +257,7 @@ describe('(a) deterministic rules on the real rows', () => {
     const report = await h.prisma.forensicReport.findUniqueOrThrow({ where: { findingId: finding.id } });
     const rules = (report.ruleFlags as { hits: ForensicRuleHit[] }).hits.map((x) => x.rule);
     expect(rules).not.toContain('CANCEL_REPOST_SAME_USER');
-    expect(rules).toContain('REPLACEMENT_AMOUNT_CHANGE'); 
+    expect(rules).toContain('REPLACEMENT_AMOUNT_CHANGE'); // the formal correction is still there
   });
 
   it('keeps reports append-only and their findings undeletable', async () => {
@@ -266,7 +266,7 @@ describe('(a) deterministic rules on the real rows', () => {
     await expect(h.prisma.forensicReport.update({ where: { id: reportId }, data: { narrative: 'rewritten' } })).rejects.toThrow(/append-only/);
     await expect(h.prisma.forensicReport.delete({ where: { id: reportId } })).rejects.toThrow(/append-only/);
     await expect(h.prisma.reconciliationFinding.delete({ where: { id: finding.id } })).rejects.toThrow();
-    
+    // A racing duplicate loses on the unique key and gets the winner back.
     const dup = await repo.insertForensicReport({ findingId: finding.id, rulesVersion: 'x', ruleFlags: { rulesVersion: 'x', hits: [] }, aiStatus: 'DISABLED', correlatedRequestIds: [] });
     expect(dup).toEqual({ id: reportId, aiStatus: 'DISABLED', created: false });
   });
@@ -312,7 +312,7 @@ describe('(b) tools never return free text or personal data', () => {
 
     const correction = (await exec('get_audit_trail', { requestId: REQ_CORRECT_C3 })) as { rows: Array<{ action: string; amount: string | null; details: object }> };
     expect(correction.rows.map((r) => r.action).sort()).toEqual(['collection.cancel', 'collection.correct', 'collection.post']);
-    
+    // collection.cancel / .correct carry the collection's own amount.
     expect(correction.rows.find((r) => r.action === 'collection.cancel')?.amount).toBe('50000');
     expect(correction.rows.find((r) => r.action === 'collection.correct')?.details).toEqual({ replacesCollectionId: fx.c3 });
   });
@@ -329,10 +329,10 @@ describe('(b) tools never return free text or personal data', () => {
     await expect(exec('get_collection_chain', { fileId: fx.otherFileId })).rejects.toMatchObject({ code: 'OUT_OF_SCOPE' });
     await expect(exec('get_ledger_chain', { fileId: fx.otherFileId })).rejects.toMatchObject({ code: 'OUT_OF_SCOPE' });
     await expect(exec('get_collection_chain', { fileId: fx.fileId, collectionId: randomUUID() })).rejects.toMatchObject({ code: 'OUT_OF_SCOPE' });
-    
-    
+    // The customer itself is not an audit entity of the scope: its
+    // customer.update rows carry names and phones.
     await expect(exec('get_audit_trail', { entityId: fx.customerId })).rejects.toMatchObject({ code: 'OUT_OF_SCOPE' });
-    
+    // A request id with no rows on the scope's records returns nothing.
     expect(await exec('get_audit_trail', { requestId: randomUUID() })).toEqual({ rows: [], truncated: false });
   });
 
@@ -367,7 +367,7 @@ describe('(b) tools never return free text or personal data', () => {
   });
 });
 
-
+// ══════════ (c) the agent loop, with a scripted Anthropic client ══════════
 
 type Block = Record<string, unknown>;
 const message = (content: Block[], stopReason: string, usage = { input_tokens: 1200, output_tokens: 300 }) =>
@@ -387,7 +387,7 @@ const scripted = (responses: Array<Anthropic.Beta.Messages.BetaMessage | Error>)
   const requests: Array<Record<string, unknown>> = [];
   const client = {
     create: async (params: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming) => {
-      
+      // Snapshot: the loop keeps appending to the same messages array.
       requests.push(JSON.parse(JSON.stringify(params)) as Record<string, unknown>);
       const next = responses.shift();
       if (next === undefined) throw new Error('scripted client ran out of responses');
@@ -404,7 +404,7 @@ const VALID_REPORT = {
   confidence: 'HIGH',
   correlatedRequestIds: [REQ_POST_C1],
   evidence: [
-    { kind: 'COLLECTION', id: '' }, 
+    { kind: 'COLLECTION', id: '' }, // filled per test
   ],
 };
 
@@ -443,9 +443,9 @@ describe('(c) the agent loop records its report', () => {
     });
     expect((row.ruleFlags as { hits: unknown[] }).hits.length).toBeGreaterThan(0);
 
-    
-    
-    
+    // What the model was sent: the allowlisted finding first, then each
+    // tool's result in one user message per turn — including the
+    // OUT_OF_SCOPE refusal as an is_error result — and never planted data.
     expect(requests).toHaveLength(3);
     for (const r of requests) {
       expectNoPlantedData(r);
@@ -453,7 +453,7 @@ describe('(c) the agent loop records its report', () => {
     }
     const lastMessages = requests[2]?.['messages'] as Array<{ role: string; content: unknown }>;
     expect(lastMessages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user']);
-    
+    // The thinking block went back unchanged (the history is append-only).
     expect(JSON.stringify(lastMessages[1])).toContain('"signature":"sig"');
     const secondResults = lastMessages[4]?.content as Array<{ type: string; is_error?: boolean; content: string }>;
     expect(secondResults).toHaveLength(2);
@@ -543,7 +543,7 @@ describe('enqueue hook and read endpoint', () => {
     });
     expect(queued).toContain(waiting.id);
     expect(queued).not.toContain(done.id);
-    await svc.runForensicForFinding(waiting.id, NO_AI); 
+    await svc.runForensicForFinding(waiting.id, NO_AI); // leave nothing waiting behind
   });
 
   it('serves the report to ACCOUNTING, and to nobody below', async () => {

@@ -7,7 +7,7 @@ import { deriveInstallmentStatus } from '../src/state/installment.js';
 const d = (year: number, month: number, day: number): LocalDate => ({ year, month, day });
 const TL = (lira: number): bigint => BigInt(lira) * 100n;
 
-
+// A monthly plan: installment n due on the 10th of month n (2026).
 const plan = (rows: readonly [amount: number, paid: number][], cancelled: readonly number[] = []): CarryForwardInstallment[] =>
   rows.map(([amount, paid], idx) => ({
     id: `i${idx + 1}`,
@@ -43,9 +43,9 @@ describe('carryForward — the client example', () => {
         today,
         cancelled: false,
       });
-    expect(status(d(2026, 1, 11))).toBe('PARTIAL'); 
+    expect(status(d(2026, 1, 11))).toBe('PARTIAL'); // past #1's own date
     expect(status(d(2026, 2, 10))).toBe('PARTIAL');
-    expect(status(d(2026, 2, 11))).toBe('PARTIAL_OVERDUE'); 
+    expect(status(d(2026, 2, 11))).toBe('PARTIAL_OVERDUE'); // past #2's date
   });
 
   it('paying the next 22.000 (AUTO fills #1 first) leaves nothing carried', () => {
@@ -117,7 +117,7 @@ describe('carryForward — chains (targeted / manual allocations)', () => {
 
   it('orders by (dueDate, seq) — the allocation order — not by array order', () => {
     const rows = plan([[20_000, 0], [20_000, 18_000]]);
-    
+    // seq 2 falls due first.
     const shuffled: CarryForwardInstallment[] = [
       { ...rows[0]!, dueDate: d(2026, 3, 10) },
       { ...rows[1]!, dueDate: d(2026, 1, 10) },
@@ -128,7 +128,7 @@ describe('carryForward — chains (targeted / manual allocations)', () => {
 });
 
 describe('carryForward — invariants', () => {
-  
+  // Deterministic pseudo-random plans (no Math.random in domain tests).
   const lcg = (seed: number) => () => {
     seed = (seed * 1103515245 + 12345) % 2147483648;
     return seed / 2147483648;
@@ -161,7 +161,7 @@ describe('carryForward — invariants', () => {
           openOwn += i.amount - i.paidAmount;
           openEffective += i.amount - i.paidAmount - e.carriedOut + e.carriedIn;
         }
-        
+        // A carry only ever moves a remainder later, never earlier.
         expect(e.effectiveDueDate.year * 10_000 + e.effectiveDueDate.month * 100 + e.effectiveDueDate.day).toBeGreaterThanOrEqual(
           i.dueDate.year * 10_000 + i.dueDate.month * 100 + i.dueDate.day,
         );

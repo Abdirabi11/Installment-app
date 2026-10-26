@@ -4,12 +4,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createActiveFile, day, setupHarness, today, type Actor, type Harness } from './support/moneyHarness.js';
 
-
-
+// Priority 3 back end: the interaction log (POST/GET /interactions) and task
+// ownership rules (POST/PATCH /tasks), through the real app.
 
 let h: Harness;
-let otherAgent: Actor; 
-let foreignAgent: Actor; 
+let otherAgent: Actor; // same branch, customer not assigned to them
+let foreignAgent: Actor; // another branch
 let inactive: Actor;
 let admin: Actor;
 let foreignBranch: { id: string };
@@ -82,11 +82,11 @@ describe('interactions', () => {
     expect((await h.call(otherAgent, 'POST', '/interactions', body)).status).toBe(404);
     expect((await h.call(foreignAgent, 'POST', '/interactions', body)).status).toBe(404);
     expect((await h.call(admin, 'POST', '/interactions', body)).status).toBe(403);
-    
+    // The manager (branch) and accounting (all) can.
     expect((await h.call(h.manager, 'POST', '/interactions', body)).status).toBe(201);
     expect((await h.call(h.accounting, 'POST', '/interactions', body)).status).toBe(201);
     expect(((await h.call(h.agent, 'GET', `/interactions?customerId=${h.customer.id}`)).body['items'] as unknown[]).length).toBe(2);
-    
+    // Two entries exist; out of scope, they are simply not there.
     expect(((await h.call(otherAgent, 'GET', `/interactions?customerId=${h.customer.id}`)).body['items'] as unknown[]).length).toBe(0);
     expect(((await h.call(foreignAgent, 'GET', `/interactions?customerId=${h.customer.id}`)).body['items'] as unknown[]).length).toBe(0);
     expect((await h.call(admin, 'GET', `/interactions?customerId=${h.customer.id}`)).status).toBe(403);
@@ -129,15 +129,15 @@ describe('task owners', () => {
       expect(res.status, ownerId).toBe(422);
       expect(res.body.error?.code).toBe('TASK_OWNER_INVALID');
     };
-    await refused(randomUUID()); 
-    await refused(inactive.id); 
-    await refused(admin.id); 
-    await refused(foreignAgent.id); 
-    await refused(otherAgent.id); 
+    await refused(randomUUID()); // nobody
+    await refused(inactive.id); // deactivated
+    await refused(admin.id); // SYSTEM_ADMIN
+    await refused(foreignAgent.id); // another branch
+    await refused(otherAgent.id); // same branch, but the file is not theirs
 
     const ok = await h.call(h.agent, 'POST', '/tasks', { ...base, ownerId: h.agent.id });
     expect(ok.status).toBe(201);
-    expect((await h.call(h.agent, 'POST', '/tasks', { ...base, ownerId: h.manager.id })).status).toBe(201); 
+    expect((await h.call(h.agent, 'POST', '/tasks', { ...base, ownerId: h.manager.id })).status).toBe(201); // branch manager sees the branch
 
     const reassign = await h.call(h.manager, 'PATCH', `/tasks/${ok.body['id'] as string}`, { ownerId: foreignAgent.id });
     expect(reassign.status).toBe(422);

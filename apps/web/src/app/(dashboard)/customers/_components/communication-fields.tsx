@@ -8,9 +8,9 @@ type CommunicationFieldsProps = {
   consent: UseFormRegisterReturn;
 };
 
-
-
-
+// §17 / KVKK — how, in what language, and whether the customer may be
+// contacted automatically. Consent is an explicit, unchecked-by-default
+// opt-in; without it the system sends this customer nothing.
 export function CommunicationFields({ language, channel, consent }: CommunicationFieldsProps) {
   return (
     <fieldset className="grid grid-cols-1 gap-4 rounded-md border border-slate-200 p-4 sm:grid-cols-2">
