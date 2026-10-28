@@ -17,3 +17,7 @@ ARCHITECTURE.md
 # Production bootstrap config: real staff names and emails (scripts/seed-production.ts).
 /production-seed.json
 deploy/
+.local-certs/
+docker-compose.override.yml
+.local-certs/
+docker-compose.override.yml

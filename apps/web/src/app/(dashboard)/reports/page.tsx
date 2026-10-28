@@ -20,7 +20,7 @@ import type { ToastItem } from '../_components/toast';
 import { ToastStack } from '../_components/toast';
 import { getApiErrorMessage } from '@/lib/errors';
 import { useKeyedIdempotency } from '@/lib/idempotency';
-import { getReport, requestExport } from '@/lib/report-api';
+import { getExportStatus, getReport, requestExport } from '@/lib/report-api';
 import type { ExportReadyPayload, ReportFilters, ReportRow, RequestExportInput } from '@/lib/report-types';
 import { useExportReadyNotifications, useRealtimeDashboard } from '@/lib/socket';
 import { useAuthStore } from '@/store/auth.store';
@@ -121,17 +121,38 @@ export default function ReportsPage() {
   // A key per distinct export request while it is in flight: a double-click
   // on the same export queues one job, not two (INV-13).
   const { keyFor, release } = useKeyedIdempotency();
+  const watchExport = useCallback((jobId: string) => {
+    const startedAt = Date.now();
+    const check = async (): Promise<void> => {
+      try {
+        const { status } = await getExportStatus(jobId);
+        if (status === 'completed') return;
+        if (status === 'failed') {
+          setToasts((prev) => [
+            ...prev,
+            { id: crypto.randomUUID(), message: 'Rapor oluşturulamadı. Lütfen tekrar deneyin; sorun sürerse sistem yöneticisine bildirin.' },
+          ]);
+          return;
+        }
+      } catch {
+        // a dropped poll is retried below
+      }
+      if (Date.now() - startedAt < 5 * 60_000) setTimeout(() => void check(), 5_000);
+    };
+    setTimeout(() => void check(), 5_000);
+  }, []);
 
   const exportMutation = useMutation({
     mutationFn: (input: RequestExportInput) => requestExport(input, keyFor(JSON.stringify(input))),
     onSettled: (_data, _error, input) => {
       release(JSON.stringify(input));
     },
-    onSuccess: () => {
+      onSuccess: (data) => {
       setToasts((prev) => [
         ...prev,
         { id: crypto.randomUUID(), message: 'Dışa aktarma başlatıldı. Hazır olduğunda bildirim alacaksınız.' },
       ]);
+      watchExport(data.jobId);
     },
   });
 

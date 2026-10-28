@@ -71,6 +71,7 @@ COPY --from=build --chown=webuser:webuser /app/apps/web/.next/static ./apps/web/
 COPY --from=build --chown=webuser:webuser /app/apps/web/public ./apps/web/public
 
 WORKDIR /app/apps/web
+RUN find /app/apps/web/.next/server -name '*.js' -exec sed -i -E 's#//[#@] sourceMappingURL=[^[:space:]]*$##' {} +
 USER webuser
 
 ENV PORT=3000

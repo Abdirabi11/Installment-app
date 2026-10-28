@@ -27,7 +27,7 @@ const shared = {
   sourcemap: false,
   logLevel: 'info',
   minify: true,
-  keepNames: true,
+  keepNames: false,
   legalComments: 'none',
 };
 
