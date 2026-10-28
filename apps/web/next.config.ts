@@ -6,6 +6,7 @@ const nextConfig: NextConfig = {
   // server.js with a pruned node_modules traced from actual imports,
   // instead of the full node_modules + source `next start` needs.
   output: "standalone",
+  poweredByHeader: false,
   // @alacak-takip/shared and @alacak-takip/domain both ship their
   // "main"/"types" as raw .ts source (no build step — see each package's
   // package.json), so Next's bundler must be told to run them through the

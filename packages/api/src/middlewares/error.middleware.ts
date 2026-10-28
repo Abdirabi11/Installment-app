@@ -35,6 +35,24 @@ export const errorMiddleware = async (
     return;
   }
 
+  const parserErrorType =
+    typeof err === 'object' && err !== null && typeof (err as { type?: unknown }).type === 'string'
+      ? (err as { type: string }).type
+      : undefined;
+
+  if (parserErrorType === 'entity.parse.failed') {
+    const body: ErrorBody = { error: { code: 'INVALID_JSON', message: 'Malformed JSON body' } };
+    res.status(400).json(body);
+    return;
+  }
+
+  if (parserErrorType === 'entity.too.large') {
+    res.setHeader('Connection', 'close');
+    const body: ErrorBody = { error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body too large' } };
+    res.status(413).json(body);
+    return;
+  }
+
   if (err instanceof PayloadTooLargeError) {
     // Closing the connection is what actually stops an oversized upload: the
     // client may still be sending, and nothing more of it should be read.
