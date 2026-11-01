@@ -1,5 +1,6 @@
 'use client';
 
+import { describeStatementChange } from '@alacak-takip/shared';
 import { useState } from 'react';
 
 import { CancelCollectionButton } from './cancel-collection-button';
@@ -7,6 +8,7 @@ import { CorrectCollectionDialog } from './correct-collection-dialog';
 import type { ReceivableFileItem } from '@/lib/file-types';
 import { canSeeCancelCollection } from '@/lib/permissions';
 import { formatMinorUnits } from '@/lib/money-format';
+import { downloadStatement } from '@/lib/statement-api';
 import type { StatementEntryType, StatementLine } from '@/lib/statement-types';
 import { useAuthStore } from '@/store/auth.store';
 
@@ -14,26 +16,40 @@ const ENTRY_TYPE_LABELS: Record<StatementEntryType, string> = {
   DEBT: 'Borç',
   COLLECTION: 'Tahsilat',
   REFUND: 'İade',
-  WRITE_OFF: 'Silinen Borç',
-  DISCOUNT: 'İndirim',
+  WRITE_OFF: 'Borç Silme',
+  DISCOUNT: 'Borç Azaltma',
   ADVANCE_IN: 'Alacak (Fazla Ödeme)',
   ADVANCE_APPLIED: 'Alacak Kullanımı',
   REVERSAL: 'Ters Kayıt (İptal)',
+  PLAN_CHANGE: 'Vade Değişikliği',
 };
 
 type StatementTableProps = {
   lines: StatementLine[];
   file: ReceivableFileItem;
-  requestStepUp: () => Promise<void>;
 };
 
 // Refunds and advance applications are file-level actions now (the header
 // of the file screen), driven by the real advance balance — not by an
 // ADVANCE_IN line's original amount, which may since have been used.
-export function StatementTable({ lines, file, requestStepUp }: StatementTableProps) {
+export function StatementTable({ lines, file }: StatementTableProps) {
   const fileId = file.id;
   const currency = file.currency;
   const [correcting, setCorrecting] = useState<string | null>(null);
+  const [exporting, setExporting] = useState<'PDF' | 'EXCEL' | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  // §19 / §41.15: the Ekstre as PDF or Excel — same lines, same balance.
+  const exportAs = async (format: 'PDF' | 'EXCEL') => {
+    setExporting(format);
+    setExportError(null);
+    try {
+      await downloadStatement(file.customerId, fileId, format);
+    } catch {
+      setExportError('Ekstre dışa aktarılamadı. Lütfen tekrar deneyin.');
+    } finally {
+      setExporting(null);
+    }
+  };
   const role = useAuthStore((s) => s.user?.role);
 
   // A cancelled collection's original ledger row is never removed (INV-4)
@@ -47,6 +63,20 @@ export function StatementTable({ lines, file, requestStepUp }: StatementTablePro
 
   return (
     <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+      <div className="flex items-center justify-end gap-2 border-b border-slate-100 px-4 py-2">
+        {exportError && <span className="mr-auto text-xs text-red-600">{exportError}</span>}
+        {(['PDF', 'EXCEL'] as const).map((format) => (
+          <button
+            key={format}
+            type="button"
+            disabled={exporting !== null}
+            onClick={() => void exportAs(format)}
+            className="rounded-md border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            {exporting === format ? 'Hazırlanıyor…' : format === 'PDF' ? 'PDF indir' : 'Excel indir'}
+          </button>
+        ))}
+      </div>
       <table className="min-w-full divide-y divide-slate-200 text-sm">
         <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
           <tr>
@@ -74,8 +104,10 @@ export function StatementTable({ lines, file, requestStepUp }: StatementTablePro
               return (
                 <tr key={line.id}>
                   <td className="px-4 py-2 text-slate-500">{new Date(line.entryDate).toLocaleDateString('tr-TR')}</td>
-                  <td className="px-4 py-2 text-slate-700">{ENTRY_TYPE_LABELS[line.entryType]}</td>
-                  <td className="px-4 py-2 text-slate-500">{line.description}</td>
+                  <td className="px-4 py-2 text-slate-700">{line.change?.label ?? ENTRY_TYPE_LABELS[line.entryType]}</td>
+                  <td className="px-4 py-2 text-slate-500">
+                    {line.change ? describeStatementChange(line.change) : line.description}
+                  </td>
                   <td className="px-4 py-2 text-slate-900">{BigInt(line.debit) > 0n ? formatMinorUnits(line.debit, currency) : '—'}</td>
                   <td className="px-4 py-2 text-slate-900">{BigInt(line.credit) > 0n ? formatMinorUnits(line.credit, currency) : '—'}</td>
                   <td className="px-4 py-2 font-medium text-slate-900">{formatMinorUnits(line.runningBalance, currency)}</td>
@@ -89,7 +121,7 @@ export function StatementTable({ lines, file, requestStepUp }: StatementTablePro
                         >
                           Düzelt
                         </button>
-                        <CancelCollectionButton collectionId={line.sourceId} fileId={fileId} requestStepUp={requestStepUp} />
+                        <CancelCollectionButton collectionId={line.sourceId} fileId={fileId} />
                       </span>
                     )}
                   </td>
@@ -99,7 +131,7 @@ export function StatementTable({ lines, file, requestStepUp }: StatementTablePro
           )}
         </tbody>
       </table>
-      {correcting && <CorrectCollectionDialog collectionId={correcting} file={file} requestStepUp={requestStepUp} onClose={() => setCorrecting(null)} />}
+      {correcting && <CorrectCollectionDialog collectionId={correcting} file={file} onClose={() => setCorrecting(null)} />}
     </div>
   );
 }

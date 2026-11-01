@@ -1,18 +1,26 @@
 'use client';
 
-import type { ExecutiveBranchFigures, ExecutiveMonth, ExecutiveOverdueBucket, ExecutivePersonnel, ExecutiveSummary as Summary } from '@alacak-takip/shared';
+import type { ExecutiveBranchFigures, ExecutiveMonth, ExecutiveOverdueBucket, ExecutivePersonnel, ReceivableTypeInput, ExecutiveSummary as Summary } from '@alacak-takip/shared';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 
+import { CompareCashFlow, CompareMonthOutlook, ComparePortfolio, CompareRisk } from './compare-charts';
 import { MonthOutlookChart } from './month-outlook-chart';
 import { ReceivableTypeChart } from './receivable-type-chart';
 import { CLICKABLE, Card, Donut, ProgressBar, SegmentLegend, StackedBar, shareBps, tl, type Segment } from './visuals';
 import { collectionsHref, filesHref, monthRange } from '@/lib/drilldown';
 import { getApiErrorMessage } from '@/lib/errors';
 import { useExecutiveSummary } from '@/lib/executive-api';
+import { viewReceivableType, type DashboardView } from '@/lib/dashboard-view';
 import { formatBps, formatCount } from '@/lib/money-format';
+
+// The Alacak Türü the dashboard shows (Tedavi / Ortodonti view): every
+// drill-down link below carries it, so a list opened from a chart shows
+// exactly what the chart counted (§4). undefined: both types.
+const DrillType = createContext<ReceivableTypeInput | undefined>(undefined);
+export const useDrillType = (): ReceivableTypeInput | undefined => useContext(DrillType);
 
 // The owner / general-manager view: the whole business at a glance —
 // how much of the debt is in, what is coming, what is late, which branch
@@ -35,8 +43,9 @@ const BUCKETS: { key: ExecutiveOverdueBucket; label: string; colorClass: string 
   { key: 'LEGAL_CANDIDATE', label: '90+ gün (hukuki takip adayı)', colorClass: 'bg-rose-800' },
 ];
 
-export function ExecutiveSummary({ dateFrom, dateTo }: { dateFrom?: string | undefined; dateTo?: string | undefined }) {
-  const query = useExecutiveSummary({ dateFrom, dateTo }, true);
+export function ExecutiveSummary({ dateFrom, dateTo, view = 'ALL' }: { dateFrom?: string | undefined; dateTo?: string | undefined; view?: DashboardView }) {
+  const receivableType = viewReceivableType(view);
+  const query = useExecutiveSummary({ dateFrom, dateTo, receivableType }, true);
 
   if (query.isPending) {
     return (
@@ -58,29 +67,49 @@ export function ExecutiveSummary({ dateFrom, dateTo }: { dateFrom?: string | und
   }
 
   const s = query.data;
-  return (
-    <div className="grid gap-6">
-      <PortfolioHero s={s} />
-      <MonthOutlookChart s={s} />
-      <div className="grid gap-6 lg:grid-cols-2">
-        <CashFlowCard s={s} />
-        <RiskCard s={s} />
-        <ReceivableTypeChart s={s} />
+  if (view === 'COMPARE') {
+    return (
+      <div className="grid gap-6">
+        <ComparePortfolio s={s} />
+        <CompareMonthOutlook s={s} />
+        <div className="grid gap-6 lg:grid-cols-2">
+          <CompareCashFlow s={s} />
+          <CompareRisk s={s} />
+          <ReceivableTypeChart s={s} />
+        </div>
+        <p className="text-xs text-slate-500">Şube ve personel tabloları iki alacak türünün toplamını gösterir; bir türe göre görmek için Tedavi veya Ortodonti görünümünü seçin.</p>
+        {s.scopeBranchId === null && <BranchComparison s={s} />}
+        <PersonnelScorecard s={s} />
       </div>
-      {/* A branch manager's summary covers one branch: nothing to compare. */}
-      {s.scopeBranchId === null && <BranchComparison s={s} />}
-      <PersonnelScorecard s={s} />
-    </div>
+    );
+  }
+  return (
+    <DrillType.Provider value={receivableType}>
+      <div className="grid gap-6">
+        <PortfolioHero s={s} />
+        <MonthOutlookChart s={s} type={receivableType} />
+        <div className="grid gap-6 lg:grid-cols-2">
+          <CashFlowCard s={s} />
+          <RiskCard s={s} />
+          {/* One type shown: its split is 100 % — the chart adds nothing. */}
+          {receivableType === undefined && <ReceivableTypeChart s={s} />}
+        </div>
+        {/* A branch manager's summary covers one branch: nothing to compare. */}
+        {s.scopeBranchId === null && <BranchComparison s={s} />}
+        <PersonnelScorecard s={s} />
+      </div>
+    </DrillType.Provider>
   );
 }
 
 // ── 1. Portfolio: total debt vs collected ─────────────────────────────────
 function PortfolioHero({ s }: { s: Summary }) {
+  const type = useDrillType();
   const t = s.total;
   const segments: Segment[] = [
-    { key: 'settled', label: 'Tahsil edilen', amount: t.settled, colorClass: 'bg-emerald-400', href: collectionsHref({}) },
-    { key: 'notYetDue', label: 'Vadesi gelmemiş', amount: t.notYetDue, colorClass: 'bg-sky-400', href: filesHref({ health: 'ON_TIME' }) },
-    { key: 'overdue', label: 'Gecikmede', amount: t.overdue, colorClass: 'bg-rose-500', href: filesHref({ health: 'OVERDUE' }) },
+    { key: 'settled', label: 'Tahsil edilen', amount: t.settled, colorClass: 'bg-emerald-400', href: collectionsHref({ type }) },
+    { key: 'notYetDue', label: 'Vadesi gelmemiş', amount: t.notYetDue, colorClass: 'bg-sky-400', href: filesHref({ health: 'ON_TIME', type }) },
+    { key: 'overdue', label: 'Gecikmede', amount: t.overdue, colorClass: 'bg-rose-500', href: filesHref({ health: 'OVERDUE', type }) },
   ];
   return (
     <section className="overflow-hidden rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-slate-800 p-6 text-white shadow-lg sm:p-8">
@@ -111,6 +140,7 @@ function PortfolioHero({ s }: { s: Summary }) {
 
 // ── 2. Cash flow: this period, the trend, what is coming ──────────────────
 function CashFlowCard({ s }: { s: Summary }) {
+  const type = useDrillType();
   const t = s.total;
   // Apple Health style: picking a bar re-points the figures above the
   // chart at that month; the chart itself stays put.
@@ -125,7 +155,7 @@ function CashFlowCard({ s }: { s: Summary }) {
         paidOfDue: picked.paidOfDueInMonth,
         // Same rule as the server's periodCollectionBps (floored, null when nothing was due).
         bps: shareBps(picked.paidOfDueInMonth, BigInt(picked.dueInMonth)),
-        href: collectionsHref(monthRange(picked.month)),
+        href: collectionsHref({ ...monthRange(picked.month), type }),
       }
     : {
         period: `${SHORT_DATE.format(parseYmd(s.dateFrom))} – ${LONG_DATE.format(parseYmd(s.dateTo))}`,
@@ -133,7 +163,7 @@ function CashFlowCard({ s }: { s: Summary }) {
         due: t.dueInPeriod,
         paidOfDue: t.paidOfDueInPeriod,
         bps: t.periodCollectionBps,
-        href: collectionsHref({ dateFrom: s.dateFrom, dateTo: s.dateTo }),
+        href: collectionsHref({ dateFrom: s.dateFrom, dateTo: s.dateTo, type }),
       };
 
   const upcoming = [
@@ -254,13 +284,14 @@ function CollectionsTrend({
 
 // ── 3. Risk: healthy vs overdue, and how late ─────────────────────────────
 function RiskCard({ s }: { s: Summary }) {
+  const type = useDrillType();
   const router = useRouter();
   const t = s.total;
   const open = BigInt(t.notYetDue) + BigInt(t.overdue);
   const healthyBps = shareBps(t.notYetDue, open);
-  const aging: Segment[] = BUCKETS.map((b) => ({ key: b.key, label: b.label, amount: t.overdueByBucket[b.key], colorClass: b.colorClass, href: filesHref({ agingBucket: b.key }) }));
-  const onTimeHref = filesHref({ health: 'ON_TIME' });
-  const overdueHref = filesHref({ health: 'OVERDUE' });
+  const aging: Segment[] = BUCKETS.map((b) => ({ key: b.key, label: b.label, amount: t.overdueByBucket[b.key], colorClass: b.colorClass, href: filesHref({ agingBucket: b.key, type }) }));
+  const onTimeHref = filesHref({ health: 'ON_TIME', type });
+  const overdueHref = filesHref({ health: 'OVERDUE', type });
 
   return (
     <Card title="Risk Özeti" subtitle="Açık bakiyenin ne kadarı zamanında, ne kadarı gecikmede">
@@ -367,8 +398,9 @@ function PersonnelScorecard({ s }: { s: Summary }) {
 }
 
 function PersonRow({ p, maxCash, period, top }: { p: ExecutivePersonnel; maxCash: bigint; period: { dateFrom: string; dateTo: string }; top: boolean }) {
-  const cashHref = collectionsHref({ ...period, staffId: p.staffId });
-  const overdueHref = filesHref({ health: 'OVERDUE', staffId: p.staffId });
+  const type = useDrillType();
+  const cashHref = collectionsHref({ ...period, staffId: p.staffId, type });
+  const overdueHref = filesHref({ health: 'OVERDUE', staffId: p.staffId, type });
   return (
     <li className={`grid items-center gap-x-4 gap-y-2 rounded-xl border px-3 py-2.5 md:grid-cols-[2.25rem_minmax(9rem,1fr)_minmax(10rem,1.4fr)_minmax(10rem,1fr)] ${top ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200'}`}>
       <div className="flex items-center gap-3 md:contents">
@@ -377,7 +409,7 @@ function PersonRow({ p, maxCash, period, top }: { p: ExecutivePersonnel; maxCash
           <Link href={cashHref} className={`block truncate font-medium text-slate-900 underline-offset-2 hover:underline ${CLICKABLE}`}>
             {p.name}
           </Link>
-          <Link href={filesHref({ staffId: p.staffId })} className={`text-xs text-slate-500 underline-offset-2 hover:underline ${CLICKABLE}`}>
+          <Link href={filesHref({ staffId: p.staffId, type })} className={`text-xs text-slate-500 underline-offset-2 hover:underline ${CLICKABLE}`}>
             {formatCount(p.activeFiles)} aktif dosya
           </Link>
         </div>
@@ -420,13 +452,14 @@ function BranchComparison({ s }: { s: Summary }) {
 }
 
 function BranchRow({ b, winner, period }: { b: ExecutiveBranchFigures; winner: boolean; period: { dateFrom: string; dateTo: string } }) {
-  const collected = collectionsHref({ ...period, branchId: b.branchId });
+  const type = useDrillType();
+  const collected = collectionsHref({ ...period, branchId: b.branchId, type });
   return (
     <li className={`grid gap-4 rounded-xl border p-4 md:grid-cols-[minmax(12rem,1.2fr)_1fr_1fr_auto] md:items-center ${winner ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200'}`}>
       <div className="flex items-center gap-3">
         <span className={`flex size-9 shrink-0 items-center justify-center rounded-full text-sm font-bold ${winner ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'}`}>{b.rank}</span>
         <div className="min-w-0">
-          <Link href={filesHref({ branchId: b.branchId })} className={`block truncate font-semibold text-slate-900 underline-offset-2 hover:underline ${CLICKABLE}`}>
+          <Link href={filesHref({ branchId: b.branchId, type })} className={`block truncate font-semibold text-slate-900 underline-offset-2 hover:underline ${CLICKABLE}`}>
             {b.branchName}
           </Link>
           {winner ? (
@@ -437,7 +470,7 @@ function BranchRow({ b, winner, period }: { b: ExecutiveBranchFigures; winner: b
         </div>
       </div>
       <Metric label="Dönem tahsilat oranı" bps={b.periodCollectionBps} colorClass="bg-emerald-500" valueClass="text-emerald-700" href={collected} />
-      <Metric label="Gecikme oranı" bps={b.overdueShareBps} colorClass="bg-rose-500" valueClass="text-rose-600" href={filesHref({ health: 'OVERDUE', branchId: b.branchId })} />
+      <Metric label="Gecikme oranı" bps={b.overdueShareBps} colorClass="bg-rose-500" valueClass="text-rose-600" href={filesHref({ health: 'OVERDUE', branchId: b.branchId, type })} />
       <Link href={collected} className={`-m-2 block rounded-lg p-2 text-right hover:bg-slate-50 ${CLICKABLE}`}>
         <p className="text-xs text-slate-500">Dönem tahsilatı</p>
         <p className="text-lg font-semibold tabular-nums text-slate-900">{tl(b.collectedInPeriod)}</p>

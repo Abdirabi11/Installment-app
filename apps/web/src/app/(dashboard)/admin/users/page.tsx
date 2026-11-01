@@ -1,18 +1,20 @@
 'use client';
 
 import { roleSchema, type RoleInput } from '@alacak-takip/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 
 import { Pagination } from '../../_components/pagination';
 import { AdminOnly } from '../_components/admin-only';
 import { ROLE_LABELS, formatDateTime } from '../_components/labels';
+import { GrantMissingAction, MissingPermissionsBadge } from '../_components/missing-permissions';
 import { CreateUserDialog } from './_components/create-user-dialog';
 
 import { adminUserKeys, listBranches, listUsers } from '@/lib/admin-api';
 import type { AdminUserListParams } from '@/lib/admin-types';
 import { describeApiError } from '@/lib/errors';
+import { useAuthStore } from '@/store/auth.store';
 
 export default function AdminUsersPage() {
   return (
@@ -27,6 +29,9 @@ function UsersScreen() {
   const [status, setStatus] = useState<'' | 'true' | 'false'>('');
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const currentUserId = useAuthStore((s) => s.user?.id);
   const pageSize = 25;
 
   const params: AdminUserListParams = {
@@ -90,6 +95,15 @@ function UsersScreen() {
         </label>
       </div>
 
+      {notice && (
+        <div role="status" className="flex items-start justify-between gap-3 rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} aria-label="Kapat" className="text-emerald-700 hover:text-emerald-900">
+            ×
+          </button>
+        </div>
+      )}
+
       {users.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
       {users.isError && (
         <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -108,7 +122,6 @@ function UsersScreen() {
                   <th className="px-4 py-3">Rol</th>
                   <th className="px-4 py-3">Şube</th>
                   <th className="px-4 py-3">Durum</th>
-                  <th className="px-4 py-3">2FA</th>
                   <th className="px-4 py-3">Son Giriş</th>
                   <th className="px-4 py-3">
                     <span className="sr-only">İşlemler</span>
@@ -118,7 +131,7 @@ function UsersScreen() {
               <tbody className="divide-y divide-slate-100">
                 {users.data.items.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="px-4 py-6 text-center text-slate-500">
+                    <td colSpan={7} className="px-4 py-6 text-center text-slate-500">
                       Filtrelere uyan kullanıcı yok.
                     </td>
                   </tr>
@@ -132,7 +145,23 @@ function UsersScreen() {
                       {u.mustChangePassword && <span className="ml-2 whitespace-nowrap text-xs text-amber-700">(geçici şifre)</span>}
                     </td>
                     <td className="px-4 py-3 text-slate-600">{u.email}</td>
-                    <td className="whitespace-nowrap px-4 py-3 text-slate-700">{ROLE_LABELS[u.role]}</td>
+                    <td className="px-4 py-3 text-slate-700">
+                      <span className="whitespace-nowrap">{ROLE_LABELS[u.role]}</span>
+                      {u.missingPermissions.length > 0 && (
+                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                          <MissingPermissionsBadge user={u} />
+                          <GrantMissingAction
+                            user={u}
+                            isSelf={u.id === currentUserId}
+                            compact
+                            onSuccess={(r) => {
+                              setNotice(`${r.user.fullName}: ${r.permissionsGranted.length} eksik yetki verildi.`);
+                              void queryClient.invalidateQueries({ queryKey: adminUserKeys.all });
+                            }}
+                          />
+                        </div>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-slate-600">{u.branchId ? (branchName.get(u.branchId) ?? '…') : '—'}</td>
                     <td className="px-4 py-3">
                       <span
@@ -143,7 +172,6 @@ function UsersScreen() {
                         {u.isActive ? 'Aktif' : 'Pasif'}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-slate-600">{u.totpEnabled ? 'Kurulu' : 'Yok'}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatDateTime(u.lastLoginAt)}</td>
                     <td className="px-4 py-3 text-right">
                       {/* Edits (name/email, role/branch, status, permissions) live on the detail page. */}

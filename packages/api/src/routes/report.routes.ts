@@ -1,7 +1,9 @@
 import {
   agingDrillThroughQuerySchema,
   branchOnlyFilterSchema,
+  branchPerformanceQuerySchema,
   collectionReportQuerySchema,
+  debtAdjustmentReportQuerySchema,
   exportJobIdParamSchema,
   financialSummaryQuerySchema,
   monthlySummaryQuerySchema,
@@ -11,8 +13,11 @@ import {
 import { Router, type Router as RouterType } from 'express';
 
 import {
+  getDebtAdjustmentReportHandler,
   getAgingDrillThroughHandler,
   getAgingReportHandler,
+  getBranchPerformanceHandler,
+  getOverdueClassesHandler,
   getCashFlowHandler,
   getCollectionReportHandler,
   getExportStatusHandler,
@@ -54,6 +59,8 @@ reportRouter.get(
   rbacMiddleware('VIEW_REPORTS'),
   validate({ query: branchOnlyFilterSchema }),
   getAgingReportHandler,
+  getBranchPerformanceHandler,
+  getOverdueClassesHandler,
 );
 
 // §30 — "drill-through per row": the individual installments behind one
@@ -93,6 +100,37 @@ reportRouter.get(
   rbacMiddleware('VIEW_REPORTS'),
   validate({ query: monthlySummaryQuerySchema }),
   getMonthlySummaryHandler,
+);
+
+// §20 Gecikmiş Alacaklar by gecikme sınıfı.
+reportRouter.get(
+  '/reports/overdue-classes',
+  authMiddleware,
+  globalApiRateLimiter,
+  rbacMiddleware('VIEW_REPORTS'),
+  validate({ query: branchOnlyFilterSchema }),
+  getOverdueClassesHandler,
+);
+
+// §32 Şube Performansı.
+reportRouter.get(
+  '/reports/branch-performance',
+  authMiddleware,
+  globalApiRateLimiter,
+  rbacMiddleware('VIEW_REPORTS'),
+  validate({ query: branchPerformanceQuerySchema }),
+  getBranchPerformanceHandler,
+  getOverdueClassesHandler,
+);
+
+// Borç Azaltma / Silme Raporu: approved reductions and write-offs.
+reportRouter.get(
+  '/reports/debt-adjustments',
+  authMiddleware,
+  globalApiRateLimiter,
+  rbacMiddleware('VIEW_REPORTS'),
+  validate({ query: debtAdjustmentReportQuerySchema }),
+  getDebtAdjustmentReportHandler,
 );
 
 // §6.4 — "Report generation — 10 per hour per user, queued". Applied only to

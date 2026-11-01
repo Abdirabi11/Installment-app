@@ -13,7 +13,7 @@ import {
   type ReportColumn,
   type ReportLookups,
   type ReportRow,
-  type ReportTypeInput,
+  type RenderableReportType,
   type RowEmphasis,
 } from '@alacak-takip/shared';
 import ExcelJS from 'exceljs';
@@ -33,7 +33,7 @@ import PDFDocument from 'pdfkit';
 export type { ReportRow };
 
 export type ReportDocument = {
-  reportType: ReportTypeInput;
+  reportType: RenderableReportType;
   title: string;
   // What the report covers, shown under the title: period, scope,
   // generation time — { label: 'Dönem', value: '01.09.2026 – 30.09.2026' }.

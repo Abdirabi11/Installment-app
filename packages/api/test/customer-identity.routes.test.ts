@@ -38,9 +38,9 @@ const makeActor = async (role: Role, name: string, branchId: string | null): Pro
   });
   const now = new Date();
   const session = await h.prisma.session.create({
-    data: { userId: user.id, refreshTokenHash: `${h.tag}-${name}-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(now.getTime() + 3_600_000), mfaAt: now, stepUpAt: now },
+    data: { userId: user.id, refreshTokenHash: `${h.tag}-${name}-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(now.getTime() + 3_600_000) },
   });
-  return { id: user.id, sessionId: session.id, token: await signAccessToken({ sub: user.id, role, branchId, sessionId: session.id, mfa: true }) };
+  return { id: user.id, sessionId: session.id, token: await signAccessToken({ sub: user.id, role, branchId, sessionId: session.id }) };
 };
 
 let seq = 0;
@@ -163,7 +163,10 @@ describe('identity uniqueness', () => {
 
     const phoneTaken = await h.call(managerA, 'PATCH', `/customers/${secondId}`, { phone: `0${first.phone}` });
     expect(phoneTaken.status).toBe(409);
-    const tcknTaken = await h.call(managerA, 'PATCH', `/customers/${secondId}`, { nationalId: first.nationalId });
+    // Identity numbers change only by ACCOUNTING / GENERAL_MANAGER
+    // (EDIT_CUSTOMER_IDENTITY), so the uniqueness rule is exercised as the GM.
+    expect((await h.call(managerA, 'PATCH', `/customers/${secondId}`, { nationalId: first.nationalId })).body.error?.code).toBe('ROLE_NOT_ELIGIBLE');
+    const tcknTaken = await h.call(gm, 'PATCH', `/customers/${secondId}`, { nationalId: first.nationalId });
     expect(tcknTaken.status).toBe(409);
 
     const own = await h.prisma.customer.findUniqueOrThrow({ where: { id: secondId } });

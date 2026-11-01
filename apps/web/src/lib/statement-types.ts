@@ -1,3 +1,5 @@
+import type { StatementChangeInfo } from '@alacak-takip/shared';
+
 // Mirrors packages/api/src/repositories/sql/statement.repository.ts's
 // StatementLine. Notably has NO currency field even though LedgerEntry has
 // one in the DB — getAccountStatement's SELECT never projects it. Callers
@@ -12,7 +14,9 @@ export type StatementEntryType =
   | 'DISCOUNT'
   | 'ADVANCE_IN'
   | 'ADVANCE_APPLIED'
-  | 'REVERSAL';
+  | 'REVERSAL'
+  // Not money: a due-date change (debit and credit 0), shown where it happened.
+  | 'PLAN_CHANGE';
 
 export type StatementLine = {
   id: string;
@@ -26,6 +30,9 @@ export type StatementLine = {
   sourceType: string;
   sourceId: string;
   reversesId: string | null;
+  // §19: a line from an approved change request (vade değişikliği, borç
+  // azaltma, borç silme) — talep eden, onaylayan, gerekçe. Null otherwise.
+  change: StatementChangeInfo | null;
 };
 
 export type StatementResult = {

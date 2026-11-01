@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
+import { PasswordInput } from '@/app/_components/password-input';
 import { restoreSession } from '@/lib/api-client';
 import { changePassword } from '@/lib/auth-api';
 import { getApiErrorMessage } from '@/lib/errors';
@@ -68,9 +69,8 @@ export default function ChangePasswordPage() {
       <label htmlFor={name} className="block text-sm font-medium text-slate-700">
         {label}
       </label>
-      <input
+      <PasswordInput
         id={name}
-        type="password"
         autoComplete={autoComplete}
         aria-invalid={errors[name] ? 'true' : 'false'}
         className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"

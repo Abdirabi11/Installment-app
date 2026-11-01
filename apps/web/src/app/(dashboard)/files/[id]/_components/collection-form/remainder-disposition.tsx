@@ -18,6 +18,9 @@ type RemainderDispositionProps = {
   // Flagging an overpayment for refund is for supervisors only — the server
   // refuses it from a collection agent (REFUND_DISPOSITION_REQUIRES_SUPERVISOR).
   allowRefund: boolean;
+  // Offsetting to another file applies an advance — ACCOUNTING / GENERAL_MANAGER
+  // only (APPLY_ADVANCE); the server refuses it from branch staff.
+  allowOffset: boolean;
 };
 
 const OPTIONS = [
@@ -34,7 +37,7 @@ const OPTIONS = [
   {
     kind: 'REFUND',
     title: 'İade için işaretle',
-    body: 'Tutar avans olarak ayrılır ve iade bekler. Parayı geri ödemek ayrıca muhasebe tarafından (iade yetkisiyle, 2FA ile) yapılır.',
+    body: 'Tutar avans olarak ayrılır ve iade bekler. Parayı geri ödemek ayrıca muhasebe tarafından (iade yetkisiyle) yapılır.',
   },
 ] as const;
 
@@ -49,8 +52,9 @@ export function RemainderDisposition({
   offsetError,
   showRequired,
   allowRefund,
+  allowOffset,
 }: RemainderDispositionProps) {
-  const options = OPTIONS.filter((o) => allowRefund || o.kind !== 'REFUND');
+  const options = OPTIONS.filter((o) => (allowRefund || o.kind !== 'REFUND') && (allowOffset || o.kind !== 'OFFSET'));
   return (
     <fieldset className="rounded-md border border-amber-300 bg-amber-50/50 p-4">
       <legend className="px-1 text-sm font-semibold text-amber-900">

@@ -9,8 +9,8 @@ import {
   yearMonthKey,
   type LocalDate,
 } from '@alacak-takip/domain';
-import type { ExecutiveFigures, ExecutiveSummary, ExecutiveSummaryQueryInput } from '@alacak-takip/shared';
-import { Role } from '@prisma/client';
+import type { ExecutiveFigures, ExecutiveMonth, ExecutiveSummary, ExecutiveSummaryQueryInput, ExecutiveTypeFigures } from '@alacak-takip/shared';
+import { ReceivableType, Role } from '@prisma/client';
 
 import { redis } from '../redis.js';
 import {
@@ -20,6 +20,7 @@ import {
   getPersonnelPerformance,
   type ExecutiveRow,
   type ExecutiveScope,
+  type MonthlyTrendRow,
 } from '../repositories/sql/reports.repository.js';
 import type { AuthContext } from '../security/authContext.js';
 import { ForbiddenError } from '../security/errors.js';
@@ -52,11 +53,12 @@ const TREND_MONTHS = 6;
 // invalidateDashboardCache's per-branch and "ALL" patterns clear both on
 // CollectionPosted; same 60s TTL. The version segment changes with the
 // payload shape (v3: scopeBranchId, personnelPerformance; v4:
-// monthOutlook; v5: receivableTypeSplit) so an entry cached in an older
-// shape is never served to the new client.
+// monthOutlook; v5: receivableTypeSplit; v6: receivableType filter,
+// byType) so an entry cached in an older shape is never served to the new
+// client.
 const CACHE_TTL_SECONDS = 60;
 const cacheKey = (scope: ExecutiveScope, asOf: string, dateFrom: string, dateTo: string): string =>
-  `dashboard:v1:${scope.branchId ?? 'ALL'}:executive:v5:${asOf}:${dateFrom}:${dateTo}`;
+  `dashboard:v1:${scope.branchId ?? 'ALL'}:executive:v6:${scope.receivableType ?? 'ALL'}:${asOf}:${dateFrom}:${dateTo}`;
 
 const iso = (d: LocalDate): string =>
   `${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
@@ -89,8 +91,32 @@ const toFigures = (row: ExecutiveRow): ExecutiveFigures => {
   };
 };
 
+const upcomingOf = (row: ExecutiveRow): ExecutiveTypeFigures['upcoming'] => ({
+  due0To30: row.upcoming.due0To30.toString(),
+  due31To60: row.upcoming.due31To60.toString(),
+  due61To90: row.upcoming.due61To90.toString(),
+  due90Plus: row.upcoming.due90Plus.toString(),
+});
+
+// The trailing months, zero-filled, from the trend rows of one type (or
+// both: type null).
+const monthsOf = (months: ReturnType<typeof trailingMonths>, monthly: MonthlyTrendRow[], type: ReceivableType | null): ExecutiveMonth[] => {
+  const byMonth = new Map(monthly.filter((m) => m.type === type).map((m) => [m.month, m]));
+  return months.map((ym) => {
+    const month = yearMonthKey(ym);
+    const m = byMonth.get(month);
+    return {
+      month,
+      amount: (m?.amount ?? 0n).toString(),
+      dueInMonth: (m?.dueInMonth ?? 0n).toString(),
+      paidOfDueInMonth: (m?.paidOfDueInMonth ?? 0n).toString(),
+    };
+  });
+};
+
 export const getExecutiveSummary = async (auth: AuthContext, query: ExecutiveSummaryQueryInput, now: Date): Promise<ExecutiveSummary> => {
-  const scope = resolveExecutiveScope(auth);
+  // The role decides the branch; the request may only narrow to a type.
+  const scope: ExecutiveScope = { ...resolveExecutiveScope(auth), ...(query.receivableType ? { receivableType: query.receivableType } : {}) };
 
   const today = istanbulDate(now);
   const asOf = iso(today);
@@ -116,7 +142,7 @@ export const getExecutiveSummary = async (auth: AuthContext, query: ExecutiveSum
     getMonthOutlook(iso(outlookWindow.monthStart), asOf, iso(outlookWindow.nextMonthStart), iso(outlookWindow.nextMonthEnd), scope),
   ]);
 
-  const totalRow = rows.find((r) => r.branchId === null);
+  const totalRow = rows.find((r) => r.branchId === null && r.type === null);
   if (!totalRow) {
     // GROUPING SETS (…, ()) always yields the grand-total row.
     throw new Error('executive summary: grand-total row missing');
@@ -124,15 +150,43 @@ export const getExecutiveSummary = async (auth: AuthContext, query: ExecutiveSum
   const total = toFigures(totalRow);
   const branches = rankBranches(
     rows
-      .filter((r): r is ExecutiveRow & { branchId: string; branchName: string } => r.branchId !== null && r.branchName !== null)
+      .filter((r): r is ExecutiveRow & { branchId: string; branchName: string } => r.branchId !== null && r.branchName !== null && r.type === null)
       .map((r) => {
         const f = toFigures(r);
         return { ...f, branchId: r.branchId, branchName: r.branchName };
       }),
   );
 
-  const byMonth = new Map(monthly.map((m) => [m.month, m]));
-  const u = totalRow.upcoming;
+  // A type with no files has no row: zeros (same shape as the grand total).
+  const typeRow = (type: ReceivableType): ExecutiveRow =>
+    rows.find((r) => r.branchId === null && r.type === type) ?? {
+      ...totalRow,
+      type,
+      activeFileCount: 0,
+      overdueFileCount: 0,
+      totalDebt: 0n,
+      notYetDue: 0n,
+      overdue: 0n,
+      overdueByBucket: { EARLY: 0n, FOLLOW_UP: 0n, SERIOUS: 0n, CRITICAL: 0n, LEGAL_CANDIDATE: 0n },
+      upcoming: { due0To30: 0n, due31To60: 0n, due61To90: 0n, due90Plus: 0n },
+      collectedInPeriod: 0n,
+      dueInPeriod: 0n,
+      paidOfDueInPeriod: 0n,
+    };
+  const byTypeOf = (type: ReceivableType): ExecutiveTypeFigures => {
+    const row = typeRow(type);
+    const o = outlook.byType[type];
+    return {
+      total: toFigures(row),
+      upcoming: upcomingOf(row),
+      monthlyCollections: monthsOf(months, monthly, type),
+      monthOutlook: {
+        collectedThisMonth: o.collectedThisMonth.toString(),
+        missedThisMonth: o.missedThisMonth.toString(),
+        expectedNextMonth: o.expectedNextMonth.toString(),
+      },
+    };
+  };
 
   const summary: ExecutiveSummary = {
     scopeBranchId: scope.branchId ?? null,
@@ -141,22 +195,8 @@ export const getExecutiveSummary = async (auth: AuthContext, query: ExecutiveSum
     dateTo,
     total,
     branches,
-    upcoming: {
-      due0To30: u.due0To30.toString(),
-      due31To60: u.due31To60.toString(),
-      due61To90: u.due61To90.toString(),
-      due90Plus: u.due90Plus.toString(),
-    },
-    monthlyCollections: months.map((ym) => {
-      const month = yearMonthKey(ym);
-      const m = byMonth.get(month);
-      return {
-        month,
-        amount: (m?.amount ?? 0n).toString(),
-        dueInMonth: (m?.dueInMonth ?? 0n).toString(),
-        paidOfDueInMonth: (m?.paidOfDueInMonth ?? 0n).toString(),
-      };
-    }),
+    upcoming: upcomingOf(totalRow),
+    monthlyCollections: monthsOf(months, monthly, null),
     personnelPerformance: rankPersonnel(personnel).map((p) => ({
       staffId: p.staffId,
       name: p.name,
@@ -186,6 +226,8 @@ export const getExecutiveSummary = async (auth: AuthContext, query: ExecutiveSum
       outstanding: t.outstanding.toString(),
       outstandingShareBps: t.outstandingShareBps,
     })),
+    receivableType: scope.receivableType ?? null,
+    byType: { TEDAVI: byTypeOf(ReceivableType.TEDAVI), ORTODONTI: byTypeOf(ReceivableType.ORTODONTI) },
   };
 
   await redis.set(key, JSON.stringify(summary), 'EX', CACHE_TTL_SECONDS);

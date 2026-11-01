@@ -39,9 +39,18 @@ export type Harness = {
   branch: { id: string };
   customer: { id: string };
   agent: Actor;
-  manager: Actor; // BRANCH_MANAGER + COLLECTION_CANCEL + fresh step-up
-  accounting: Actor; // ACCOUNTING (MFA) + REFUND_ISSUE + fresh step-up
-  call: (actor: Actor, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown, key?: string | null) => Promise<Res>;
+  // BRANCH_MANAGER. Still holds a COLLECTION_CANCEL grant from before the
+  // client's 2026-10-29 decision; a branch manager is no longer eligible
+  // for it, so every suite also shows the grant has no effect.
+  manager: Actor;
+  accounting: Actor; // ACCOUNTING + REFUND_ISSUE + COLLECTION_CANCEL
+  gm: Actor; // GENERAL_MANAGER, no grants (suites add what they need)
+  call: (actor: Actor, method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown, key?: string | null) => Promise<Res>;
+  // Another user (any role, own branch or a second branch made for the
+  // suite), removed by close() with the rest.
+  makeUser: (role: Role, name: string, permissions: Permission[], branch?: 'same' | 'other' | 'none') => Promise<Actor>;
+  // A second branch, created on first use (for cross-branch scope tests).
+  otherBranch: () => Promise<{ id: string }>;
   // Switches `customer` to a brand-new one. Call in beforeEach: every test
   // then owns its customer, so one test's advances, refunds or findings can
   // never leak into another's assertions or oracle run.
@@ -83,14 +92,14 @@ export const setupHarness = async (tagPrefix: string): Promise<Harness> => {
 
   const branch = await prisma.branch.create({ data: { code: `${tag}-B`, name: `${tag} Branch` } });
 
-  const makeActor = async (role: Role, name: string, permissions: Permission[], branchScoped: boolean): Promise<Actor> => {
+  const makeActor = async (role: Role, name: string, permissions: Permission[], branchScoped: boolean, branchId: string = branch.id): Promise<Actor> => {
     const user = await prisma.user.create({
       data: {
         email: `${tag.toLowerCase()}-${name}@example.com`,
         passwordHash: 'x',
         fullName: `${tag} ${name}`,
         role,
-        branchId: branchScoped ? branch.id : null,
+        branchId: branchScoped ? branchId : null,
       },
     });
     for (const permission of permissions) {
@@ -103,23 +112,30 @@ export const setupHarness = async (tagPrefix: string): Promise<Harness> => {
         refreshTokenHash: `${tag}-${name}-${randomUUID()}`,
         familyId: randomUUID(),
         expiresAt: new Date(now.getTime() + 3_600_000),
-        mfaAt: now,
-        stepUpAt: now,
       },
     });
     const token = await signAccessToken({
       sub: user.id,
       role,
-      branchId: branchScoped ? branch.id : null,
+      branchId: branchScoped ? branchId : null,
       sessionId: session.id,
-      mfa: true,
     });
     return { id: user.id, token, sessionId: session.id };
+  };
+
+  const extraUserIds: string[] = [];
+  const extraBranchIds: string[] = [];
+  let other: { id: string } | undefined;
+  const otherBranch = async (): Promise<{ id: string }> => {
+    other ??= await prisma.branch.create({ data: { code: `${tag}-B2`, name: `${tag} Branch 2` } });
+    if (!extraBranchIds.includes(other.id)) extraBranchIds.push(other.id);
+    return other;
   };
 
   const agent = await makeActor('COLLECTION_AGENT', 'agent', [], true);
   const manager = await makeActor('BRANCH_MANAGER', 'manager', ['COLLECTION_CANCEL'], true);
   const accounting = await makeActor('ACCOUNTING', 'accounting', ['REFUND_ISSUE', 'COLLECTION_CANCEL'], false);
+  const gm = await makeActor('GENERAL_MANAGER', 'harness-gm', [], false);
   let customerSeq = 0;
   const newCustomer = () =>
     prisma.customer.create({
@@ -138,7 +154,7 @@ export const setupHarness = async (tagPrefix: string): Promise<Harness> => {
   const call: Harness['call'] = async (actor, method, path, body, key) => {
     const headers: Record<string, string> = { authorization: `Bearer ${actor.token}` };
     if (body !== undefined) headers['content-type'] = 'application/json';
-    if ((method === 'POST' || method === 'PATCH' || method === 'DELETE') && key !== null) headers['idempotency-key'] = key ?? `${tag}-${randomUUID()}`;
+    if ((method === 'POST' || method === 'PATCH' || method === 'PUT' || method === 'DELETE') && key !== null) headers['idempotency-key'] = key ?? `${tag}-${randomUUID()}`;
     const res = await fetch(`${baseUrl}${path}`, {
       method,
       headers,
@@ -149,14 +165,14 @@ export const setupHarness = async (tagPrefix: string): Promise<Harness> => {
   };
 
   const close = async (): Promise<void> => {
-    const customerIds = (await prisma.customer.findMany({ where: { branchId: branch.id }, select: { id: true } })).map((c) => c.id);
+    const customerIds = (await prisma.customer.findMany({ where: { branchId: { in: [branch.id, ...extraBranchIds] } }, select: { id: true } })).map((c) => c.id);
     const fileIds = (await prisma.receivableFile.findMany({ where: { customerId: { in: customerIds } }, select: { id: true } })).map((f) => f.id);
     const planIds = (await prisma.installmentPlan.findMany({ where: { fileId: { in: fileIds } }, select: { id: true } })).map((p) => p.id);
     const installmentIds = (await prisma.installment.findMany({ where: { planId: { in: planIds } }, select: { id: true } })).map((i) => i.id);
     const collectionIds = (await prisma.collection.findMany({ where: { fileId: { in: fileIds } }, select: { id: true } })).map((c) => c.id);
     const refundIds = (await prisma.refund.findMany({ where: { customerId: { in: customerIds } }, select: { id: true } })).map((r) => r.id);
     const advanceIds = (await prisma.customerAdvance.findMany({ where: { customerId: { in: customerIds } }, select: { id: true } })).map((a) => a.id);
-    const userIds = [agent.id, manager.id, accounting.id];
+    const userIds = [agent.id, manager.id, accounting.id, gm.id];
     const entityIds = [...fileIds, ...planIds, ...installmentIds, ...collectionIds, ...refundIds, ...advanceIds];
 
     await prisma.reconciliationFinding.deleteMany({ where: { entityId: { in: entityIds } } });
@@ -169,14 +185,26 @@ export const setupHarness = async (tagPrefix: string): Promise<Harness> => {
     await prisma.collection.updateMany({ where: { id: { in: collectionIds } }, data: { replacesId: null, fundedByAdvanceId: null } });
     await prisma.collection.deleteMany({ where: { id: { in: collectionIds } } });
     await prisma.customerAdvance.deleteMany({ where: { id: { in: advanceIds } } });
+    // Change requests and plan versions point at each other (basePlanId /
+    // resultPlanId ↔ changeRequestId): unlink the plans, then delete the
+    // adjustments, the requests and only then the plans.
+    await prisma.installmentPlan.updateMany({ where: { id: { in: planIds } }, data: { changeRequestId: null } });
+    await prisma.debtAdjustment.deleteMany({ where: { fileId: { in: fileIds } } });
+    await prisma.changeRequest.deleteMany({ where: { fileId: { in: fileIds } } });
+    await prisma.installment.updateMany({ where: { id: { in: installmentIds } }, data: { sourceInstallmentId: null } });
     await prisma.installment.deleteMany({ where: { id: { in: installmentIds } } });
+    await prisma.installmentPlan.updateMany({ where: { id: { in: planIds } }, data: { supersedesId: null } });
     await prisma.installmentPlan.deleteMany({ where: { id: { in: planIds } } });
     await prisma.receivableFile.deleteMany({ where: { id: { in: fileIds } } });
     await prisma.customer.deleteMany({ where: { id: { in: customerIds } } });
-    await prisma.idempotencyRecord.deleteMany({ where: { userId: { in: userIds } } });
-    await prisma.userPermission.deleteMany({ where: { userId: { in: userIds } } });
-    await prisma.session.deleteMany({ where: { userId: { in: userIds } } });
-    await prisma.user.deleteMany({ where: { id: { in: userIds } } });
+    await prisma.idempotencyRecord.deleteMany({ where: { userId: { in: [...userIds, ...extraUserIds] } } });
+    await prisma.staffNotification.deleteMany({ where: { userId: { in: [...userIds, ...extraUserIds] } } });
+    await prisma.userPermission.deleteMany({ where: { userId: { in: [...userIds, ...extraUserIds] } } });
+    await prisma.session.deleteMany({ where: { userId: { in: [...userIds, ...extraUserIds] } } });
+    await prisma.user.deleteMany({ where: { id: { in: [...userIds, ...extraUserIds] } } });
+    for (const id of extraBranchIds) {
+      await prisma.branch.delete({ where: { id } });
+    }
     await prisma.branch.delete({ where: { id: branch.id } });
     // redis is a process-wide client: a suite running two harnesses closes
     // it with the first, so the second must not touch it again.
@@ -196,7 +224,15 @@ export const setupHarness = async (tagPrefix: string): Promise<Harness> => {
     agent,
     manager,
     accounting,
+    gm,
     call,
+    makeUser: async (role, name, permissions, where = role === 'COLLECTION_AGENT' || role === 'BRANCH_MANAGER' ? 'same' : 'none') => {
+      const branchId = where === 'other' ? (await otherBranch()).id : branch.id;
+      const actor = await makeActor(role, name, permissions, where !== 'none', branchId);
+      extraUserIds.push(actor.id);
+      return actor;
+    },
+    otherBranch,
     resetRateLimits,
     close,
     freshCustomer: async () => {

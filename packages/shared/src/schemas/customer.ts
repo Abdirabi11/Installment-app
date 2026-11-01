@@ -117,10 +117,20 @@ export type UpdateCustomerInput = z.infer<typeof updateCustomerSchema>;
 // identity number in a URL would land in access logs, browser history and
 // proxies (KVKK), so any other key is refused rather than ignored.
 // dateFrom/dateTo: the day the customer was registered (createdAt).
+// §30 "Her satır tıklanabilir olmalı ve ilgili müşteri listesine
+// açılmalıdır": the customers with an ACTIVE file in that row — an
+// installment in the aging bucket, or (NOT_DUE) still owed and not late.
+export const customerAgingBucketSchema = z.enum(['NOT_DUE', 'EARLY', 'FOLLOW_UP', 'SERIOUS', 'CRITICAL', 'LEGAL_CANDIDATE']);
+
+// q (§38 genel arama): Ad Soyad, Telefon, Hasta No (customer number), and
+// Dosya No / Alacak No (the number of any of their files — the receivable
+// file is the "alacak"). T.C. and Pasaport go in the POST body.
 export const searchCustomerQuerySchema = paginationSchema
   .extend({
     q: z.string().min(1).max(255).optional(),
     riskLevel: riskLevelSchema.optional(),
+    agingBucket: customerAgingBucketSchema.optional(),
+    type: z.enum(['TEDAVI', 'ORTODONTI']).optional(),
     ...listFilterFields,
   })
   .strict()
@@ -135,6 +145,8 @@ export const searchCustomerSchema = paginationSchema
     passportNo: passportNoSchema.optional(),
     taxNo: taxNoSchema.optional(),
     riskLevel: riskLevelSchema.optional(),
+    agingBucket: customerAgingBucketSchema.optional(),
+    type: z.enum(['TEDAVI', 'ORTODONTI']).optional(),
     ...listFilterFields,
   })
   .refine(dateRangeIsOrdered, DATE_RANGE_ERROR);

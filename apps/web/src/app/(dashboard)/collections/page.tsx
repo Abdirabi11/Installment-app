@@ -40,7 +40,8 @@ export default function CollectionsPage() {
   const pageSize = 20;
   const { filters, setFilters, rangeInvalid } = useListFilters(() => setPage(1));
   const { drilldown, clear } = useDrilldown();
-  const staff = drilldown.staffId ? { staffId: drilldown.staffId } : {};
+  // From the dashboard: who posted it, and the Alacak Türü of the file (§4).
+  const staff = { ...(drilldown.staffId ? { staffId: drilldown.staffId } : {}), ...(drilldown.type ? { type: drilldown.type } : {}) };
 
   const cancelled = cancelledFilter === 'active' ? false : cancelledFilter === 'cancelled' ? true : undefined;
 

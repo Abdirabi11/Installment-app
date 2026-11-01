@@ -1,4 +1,4 @@
-import { formatDateTr, PAYMENT_METHOD_LABELS as PAYMENT_METHOD_NAMES, REPORT_TYPE_LABELS, type ReportLookups, type RequestExportInput } from '@alacak-takip/shared';
+import { formatDateTr, PAYMENT_METHOD_LABELS as PAYMENT_METHOD_NAMES, RECEIVABLE_TYPE_LABELS, REPORT_TYPE_LABELS, type ReportLookups, type RequestExportInput } from '@alacak-takip/shared';
 import { Role } from '@prisma/client';
 import type { Job } from 'bullmq';
 
@@ -7,8 +7,11 @@ import { getDownloadUrl, uploadBuffer } from '../files/s3.service.js';
 import { exportQueue, type ExportJobData, type ExportJobResult } from '../jobs/queues.js';
 import {
   getAgingReport,
+  getBranchPerformance,
+  getOverdueClasses,
   getCashFlowProjection,
   getCollectionReport,
+  getDebtAdjustmentReport,
   getFinancialSummary,
   getMonthlySummary,
   getStaffPerformance,
@@ -19,6 +22,7 @@ import { resolveBranchStaffScope } from '../security/scope.js';
 import { emitToUser } from '../realtime/emitter.js';
 import { istanbulDbDate } from '../services/localDate.util.js';
 import { monthlySummaryRange } from '../services/report.service.js';
+import { readAgingClasses } from '../services/settings.service.js';
 import { buildCsv, buildExcelWorkbook, buildPdfReport, type ReportDocument, type ReportRow } from './renderers.js';
 
 // Reports that read a historical window need one; aging/cash-flow are
@@ -29,6 +33,8 @@ const REPORTS_REQUIRING_DATE_RANGE: ReadonlySet<ExportJobData['reportType']> = n
   'COLLECTION_REPORT',
   'STAFF_PERFORMANCE',
   'MONTHLY_SUMMARY',
+  'DEBT_ADJUSTMENTS',
+  'BRANCH_PERFORMANCE',
 ]);
 
 const EXTENSION_FOR_FORMAT: Record<ExportJobData['format'], string> = { CSV: 'csv', EXCEL: 'xlsx', PDF: 'pdf' };
@@ -65,6 +71,7 @@ export const requestExport = async (auth: AuthContext, input: RequestExportInput
       ...(scope.branchId !== undefined ? { branchId: scope.branchId } : {}),
       ...(scope.staffId !== undefined ? { staffId: scope.staffId } : {}),
       ...(input.reportType === 'COLLECTION_REPORT' && input.method !== undefined ? { method: input.method } : {}),
+      ...(input.receivableType !== undefined ? { receivableType: input.receivableType } : {}),
     },
   });
 
@@ -104,26 +111,42 @@ const fetchReportRows = async (data: ExportJobData): Promise<ReportRow[]> => {
   const { reportType, filters } = data;
   switch (reportType) {
     case 'FINANCIAL_SUMMARY':
-      return getFinancialSummary(new Date(filters.dateFrom as string), new Date(filters.dateTo as string), filters.branchId);
+      return getFinancialSummary(new Date(filters.dateFrom as string), new Date(filters.dateTo as string), filters.branchId, filters.receivableType);
     case 'COLLECTION_REPORT':
       return getCollectionReport(new Date(filters.dateFrom as string), new Date(filters.dateTo as string), filters.groupBy ?? 'DAY', {
         ...(filters.branchId !== undefined ? { branchId: filters.branchId } : {}),
         ...(filters.staffId !== undefined ? { staffId: filters.staffId } : {}),
         ...(filters.method !== undefined ? { method: filters.method } : {}),
+        ...(filters.receivableType !== undefined ? { receivableType: filters.receivableType } : {}),
       });
     case 'AGING_REPORT':
-      return getAgingReport(istanbulDbDate(new Date()), filters.branchId);
+      return getAgingReport(istanbulDbDate(new Date()), filters.branchId, filters.receivableType);
     case 'CASH_FLOW':
-      return getCashFlowProjection(istanbulDbDate(new Date()), filters.branchId);
+      return getCashFlowProjection(istanbulDbDate(new Date()), filters.branchId, filters.receivableType);
     case 'STAFF_PERFORMANCE':
-      return getStaffPerformance(new Date(filters.dateFrom as string), new Date(filters.dateTo as string), filters.branchId);
+      return getStaffPerformance(new Date(filters.dateFrom as string), new Date(filters.dateTo as string), filters.branchId, filters.receivableType);
     case 'MONTHLY_SUMMARY': {
       const { start, end } = monthlySummaryRange(new Date(filters.dateFrom as string), new Date(filters.dateTo as string));
       return getMonthlySummary(start, end, {
         ...(filters.branchId !== undefined ? { branchId: filters.branchId } : {}),
         ...(filters.staffId !== undefined ? { staffId: filters.staffId } : {}),
+        ...(filters.receivableType !== undefined ? { receivableType: filters.receivableType } : {}),
       });
     }
+    case 'BRANCH_PERFORMANCE':
+      return getBranchPerformance(new Date(filters.dateFrom as string), new Date(filters.dateTo as string), istanbulDbDate(new Date()), filters.branchId, filters.receivableType);
+    case 'OVERDUE_CLASSES':
+      return getOverdueClasses(istanbulDbDate(new Date()), await readAgingClasses(), {
+        branchId: filters.branchId,
+        staffId: filters.staffId,
+        receivableType: filters.receivableType,
+      });
+    case 'DEBT_ADJUSTMENTS':
+      return getDebtAdjustmentReport(new Date(filters.dateFrom as string), new Date(filters.dateTo as string), {
+        branchId: filters.branchId,
+        staffId: filters.staffId,
+        receivableType: filters.receivableType,
+      });
   }
 };
 
@@ -155,6 +178,7 @@ const metaFor = (data: ExportJobData, lookups: ReportLookups, now: Date): Report
     f.branchId ? (lookups.branchName(f.branchId) ?? 'Bilinmeyen şube') : 'Tüm şubeler',
     ...(f.staffId ? [lookups.staffName(f.staffId) ?? 'Bilinmeyen personel'] : []),
     ...(f.method ? [PAYMENT_METHOD_NAMES[f.method] ?? f.method] : []),
+    f.receivableType ? RECEIVABLE_TYPE_LABELS[f.receivableType] : 'Tedavi ve Ortodonti',
   ].join(' · ');
   return [
     f.dateFrom && f.dateTo

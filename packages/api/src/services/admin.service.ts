@@ -11,23 +11,28 @@ import { disconnectSessionFamily, disconnectUser } from '../realtime/emitter.js'
 import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { hashPassword } from '../security/password.js';
-import { rolesEligibleForPermission } from '../security/rbac.js';
+import { defaultPermissionsForRole, rolesEligibleForPermission } from '../security/rbac.js';
+import { authorizeOperation } from './authorization.service.js';
 import { writeAuditLog } from './audit.service.js';
 import { lockUserSessions } from './session.service.js';
 
 // ══════════ SYSTEM_ADMIN user & permission management — §13, §14 ══════════
 // Every mutation writes its AuditLog row inside the same transaction as the
 // change itself (INV-8): actor, action, target, old/new value, the stated
-// reason, IP, user agent and request id. Secrets — passwords, hashes, TOTP
-// secrets, recovery codes — never appear in an audit row.
+// reason, IP, user agent and request id. Secrets — passwords and their
+// hashes — never appear in an audit row.
 //
 // RBAC (MANAGE_USERS / MANAGE_USER_SECURITY) is enforced at the route; these
 // functions additionally refuse to let an admin target themselves where that
-// would defeat the control (self-grant, self 2FA reset).
+// would defeat the control (self-grant, self password reset).
 
 type Meta = { ip: string | null; userAgent: string | null };
 
 export type AdminUserDto = {
+  // The special permissions the role holds by default that the user does
+  // not hold right now (never granted, or expired) — "Eksik yetki" on the
+  // admin screens. Empty for roles with no default permissions.
+  missingPermissions: Permission[];
   id: string;
   email: string;
   fullName: string;
@@ -35,7 +40,6 @@ export type AdminUserDto = {
   branchId: string | null;
   isActive: boolean;
   mustChangePassword: boolean;
-  totpEnabled: boolean;
   lastLoginAt: Date | null;
   createdAt: Date;
   permissions: Array<{ permission: Permission; grantedAt: Date; expiresAt: Date | null }>;
@@ -49,11 +53,26 @@ const userDtoSelect = {
   branchId: true,
   isActive: true,
   mustChangePassword: true,
-  totpEnabled: true,
   lastLoginAt: true,
   createdAt: true,
   permissions: { select: { permission: true, grantedAt: true, expiresAt: true }, orderBy: { permission: 'asc' } },
 } as const satisfies Prisma.UserSelect;
+
+type AdminUserRow = Prisma.UserGetPayload<{ select: typeof userDtoSelect }>;
+type GrantRow = { permission: Permission; expiresAt: Date | null };
+
+const isLiveGrant = (grant: GrantRow, now: Date): boolean => grant.expiresAt === null || grant.expiresAt > now;
+
+const missingPermissionsOf = (role: Role, grants: readonly GrantRow[], now: Date): Permission[] =>
+  defaultPermissionsForRole(role).filter((permission) => !grants.some((g) => g.permission === permission && isLiveGrant(g, now)));
+
+const toDto = (row: AdminUserRow, now: Date = new Date()): AdminUserDto => ({
+  ...row,
+  missingPermissions: missingPermissionsOf(row.role, row.permissions, now),
+});
+
+const loadUserDto = async (db: Prisma.TransactionClient, userId: string): Promise<AdminUserDto> =>
+  toDto(await db.user.findUniqueOrThrow({ where: { id: userId }, select: userDtoSelect }));
 
 const loadTarget = async (tx: Prisma.TransactionClient, userId: string) => {
   const user = await tx.user.findUnique({ where: { id: userId } });
@@ -100,7 +119,8 @@ export const listUsers = async (query: ListUsersQueryInput): Promise<UserListRes
     }),
     prisma.user.count({ where }),
   ]);
-  return { items, total, page: query.page, pageSize: query.pageSize };
+  const now = new Date();
+  return { items: items.map((row) => toDto(row, now)), total, page: query.page, pageSize: query.pageSize };
 };
 
 export const getUser = async (userId: string): Promise<AdminUserDto> => {
@@ -108,7 +128,7 @@ export const getUser = async (userId: string): Promise<AdminUserDto> => {
   if (!user) {
     throw new NotFoundError('User not found');
   }
-  return user;
+  return toDto(user);
 };
 
 // 24 random bytes, base64url: 192 bits. Returned exactly once, to the admin,
@@ -120,12 +140,19 @@ export const createUser = async (
   input: CreateUserInput,
   trace: TraceContext | undefined,
   meta: Meta,
-): Promise<{ user: AdminUserDto; temporaryPassword: string }> => {
+): Promise<{ user: AdminUserDto; temporaryPassword: string; permissionsGranted: Permission[] }> => {
+  // Granting is MANAGE_USER_SECURITY, a separate operation from creating
+  // (MANAGE_USERS at the route) — checked here so the two can be tightened
+  // independently and a create cannot smuggle in grants.
+  const withDefaults = input.grantRoleDefaults === true && defaultPermissionsForRole(input.role).length > 0;
+  if (withDefaults) {
+    await authorizeOperation(actor, 'MANAGE_USER_SECURITY', meta);
+  }
   const temporaryPassword = generateTemporaryPassword();
   const passwordHash = await hashPassword(temporaryPassword);
   const branchId = input.branchId ?? null;
 
-  const user = await prisma.$transaction(async (tx) => {
+  const { user, permissionsGranted } = await prisma.$transaction(async (tx) => {
     if (branchId) {
       const branch = await tx.branch.findUnique({ where: { id: branchId } });
       if (!branch || !branch.isActive) {
@@ -157,10 +184,13 @@ export const createUser = async (
       note: 'temporary password issued to administrator',
     });
 
-    return created;
+    const granted = withDefaults
+      ? await grantRoleDefaults(tx, actor, created.id, input.role, 'Rol varsayılan yetkileri (kullanıcı oluşturma)', new Date(), trace, meta)
+      : [];
+    return { user: await loadUserDto(tx, created.id), permissionsGranted: granted };
   });
 
-  return { user, temporaryPassword };
+  return { user, temporaryPassword, permissionsGranted };
 };
 
 // ── Permissions ────────────────────────────────────────────────────────────
@@ -225,7 +255,72 @@ export const grantPermission = async (
       note: input.reason,
     });
 
-    return tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
+    return loadUserDto(tx, targetUserId);
+  });
+};
+
+// Grants every special permission the role holds by default that the user
+// does not hold right now — never granted, or expired (an expired grant is
+// renewed without expiry). Each one is written and audited exactly like a
+// manual grant (permission.grant, previous grant as oldValue), inside the
+// caller's transaction (INV-8). Returns what was granted.
+const grantRoleDefaults = async (
+  tx: Prisma.TransactionClient,
+  actor: AuthContext,
+  targetUserId: string,
+  role: Role,
+  note: string,
+  now: Date,
+  trace: TraceContext | undefined,
+  meta: Meta,
+): Promise<Permission[]> => {
+  const held = await tx.userPermission.findMany({ where: { userId: targetUserId } });
+  const missing = missingPermissionsOf(role, held, now);
+  for (const permission of missing) {
+    const previous = held.find((g) => g.permission === permission);
+    const key = { userId_permission: { userId: targetUserId, permission } };
+    await tx.userPermission.upsert({
+      where: key,
+      create: { userId: targetUserId, permission, grantedBy: actor.userId, expiresAt: null },
+      update: { grantedBy: actor.userId, grantedAt: now, expiresAt: null },
+    });
+    await writeAuditLog(tx, trace, {
+      userId: actor.userId,
+      action: 'permission.grant',
+      entityType: 'UserPermission',
+      entityId: `${targetUserId}:${permission}`,
+      ...(previous ? { oldValue: grantSnapshot(previous) } : {}),
+      newValue: { targetUserId, permission, grantedBy: actor.userId, expiresAt: null },
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      note,
+    });
+  }
+  return missing;
+};
+
+// "Eksik yetkileri ver": one click on the admin screens grants everything
+// the user's role holds by default and they lack. Same rules as a single
+// grant (never one's own account, never an inactive user), under a row lock
+// so two admins clicking at once grant each permission once. Nothing
+// missing is a no-op, not an error: a retried click finds the work done.
+export const grantMissingPermissions = async (
+  actor: AuthContext,
+  targetUserId: string,
+  reason: string,
+  now: Date,
+  trace: TraceContext | undefined,
+  meta: Meta,
+): Promise<{ user: AdminUserDto; permissionsGranted: Permission[] }> => {
+  refuseSelf(actor, targetUserId, 'grant permissions');
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${targetUserId}::uuid FOR UPDATE`;
+    const target = await loadTarget(tx, targetUserId);
+    if (!target.isActive) {
+      throw new DomainError('USER_INACTIVE', 'Cannot grant permissions to an inactive user');
+    }
+    const permissionsGranted = await grantRoleDefaults(tx, actor, targetUserId, target.role, `Eksik yetkiler: ${reason}`, now, trace, meta);
+    return { user: await loadUserDto(tx, targetUserId), permissionsGranted };
   });
 };
 
@@ -259,7 +354,7 @@ export const revokePermission = async (
       note: reason,
     });
 
-    return tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
+    return loadUserDto(tx, targetUserId);
   });
 
 // ── Sessions ───────────────────────────────────────────────────────────────
@@ -271,15 +366,13 @@ export type AdminSessionDto = {
   userAgent: string | null;
   createdAt: Date;
   expiresAt: Date;
-  mfaAt: Date | null;
-  stepUpAt: Date | null;
 };
 
 export const listActiveSessions = async (actor: AuthContext, targetUserId: string, now: Date): Promise<AdminSessionDto[]> => {
   assertMayManageSessionsOf(actor, await loadTarget(prisma, targetUserId));
   return prisma.session.findMany({
     where: { userId: targetUserId, revokedAt: null, expiresAt: { gt: now } },
-    select: { id: true, familyId: true, ip: true, userAgent: true, createdAt: true, expiresAt: true, mfaAt: true, stepUpAt: true },
+    select: { id: true, familyId: true, ip: true, userAgent: true, createdAt: true, expiresAt: true },
     orderBy: { createdAt: 'desc' },
   });
 };
@@ -337,59 +430,11 @@ export const terminateSessions = async (
   return { revoked: result.revoked };
 };
 
-// ── 2FA reset ──────────────────────────────────────────────────────────────
-
-// For a lost or compromised authenticator. Clears the secret and every unused
-// recovery code, and terminates all sessions — they were MFA-verified with
-// the device being retired. A mandatory-MFA role is then forced through
-// enrollment at next login (and gets fresh recovery codes there); other
-// roles sign in with their password and may re-enroll. Used recovery codes
-// are kept: they are the record of past recoveries.
-export const resetTotp = async (
-  actor: AuthContext,
-  targetUserId: string,
-  reason: string,
-  now: Date,
-  trace: TraceContext | undefined,
-  meta: Meta,
-): Promise<{ sessionsRevoked: number; recoveryCodesCleared: number }> => {
-  refuseSelf(actor, targetUserId, 'reset two-factor authentication');
-
-  const result = await prisma.$transaction(async (tx) => {
-    const target = await loadTarget(tx, targetUserId);
-
-    await tx.user.update({
-      where: { id: targetUserId },
-      data: { totpEnabled: false, totpSecret: null, totpLastStep: null },
-    });
-    const cleared = await tx.recoveryCode.deleteMany({ where: { userId: targetUserId, usedAt: null } });
-    await lockUserSessions(tx, targetUserId);
-    const revoked = await tx.session.updateMany({ where: { userId: targetUserId, revokedAt: null }, data: { revokedAt: now } });
-
-    await writeAuditLog(tx, trace, {
-      userId: actor.userId,
-      action: 'user.totp_reset',
-      entityType: 'User',
-      entityId: targetUserId,
-      oldValue: { totpEnabled: target.totpEnabled, pendingSecret: !target.totpEnabled && target.totpSecret !== null },
-      newValue: { totpEnabled: false, recoveryCodesCleared: cleared.count, sessionsRevoked: revoked.count },
-      ip: meta.ip,
-      userAgent: meta.userAgent,
-      note: reason,
-    });
-
-    return { sessionsRevoked: revoked.count, recoveryCodesCleared: cleared.count };
-  });
-
-  disconnectUser(targetUserId);
-  return result;
-};
-
 // The administrator corrects a user's display name and/or sign-in email.
 // The row is locked first so the audit row's oldValue is what was actually
 // replaced, even when two administrators edit at once. Fields submitted
 // unchanged are not changes; nothing changed writes no audit row. Sessions
-// are untouched: neither is a credential (the password and 2FA stay), and
+// are untouched: neither is a credential (the password stays), and
 // the user sees the change at their next sign-in or refresh. An email must
 // stay unique, compared case-insensitively as on create.
 export const updateUser = async (
@@ -405,7 +450,7 @@ export const updateUser = async (
     const fullName = input.fullName !== undefined && input.fullName !== target.fullName ? input.fullName : undefined;
     const newEmail = input.email !== undefined && input.email !== target.email ? input.email : undefined;
     if (fullName === undefined && newEmail === undefined) {
-      return tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
+      return loadUserDto(tx, targetUserId);
     }
     // Only a different address can clash; a letter-case fix of one's own cannot.
     if (newEmail !== undefined && newEmail.toLowerCase() !== target.email.toLowerCase()) {
@@ -430,7 +475,7 @@ export const updateUser = async (
       userAgent: meta.userAgent,
       note: input.reason,
     });
-    return user;
+    return toDto(user);
   });
 
 // ── Role & branch ──────────────────────────────────────────────────────────
@@ -438,9 +483,7 @@ export const updateUser = async (
 const ASSIGNABLE: ReadonlySet<Role> = new Set<Role>(['COLLECTION_AGENT', 'BRANCH_MANAGER']);
 
 // Changing who someone is (§13.1: what they may see is their role and
-// branch). MANAGE_USER_SECURITY at the route: a SYSTEM_ADMIN with a fresh
-// 2FA step-up — promoting an account to GENERAL_MANAGER or SYSTEM_ADMIN is
-// what a hijacked admin session would do first. In one transaction, with
+// branch). MANAGE_USER_SECURITY at the route (SYSTEM_ADMIN). In one transaction, with
 // its audit row ("user.role_change", always audited per §14):
 //   - never on the administrator's own account (separation of duties; also
 //     what keeps at least one SYSTEM_ADMIN in place);
@@ -453,7 +496,7 @@ const ASSIGNABLE: ReadonlySet<Role> = new Set<Role>(['COLLECTION_AGENT', 'BRANCH
 //     grant only means something for a role the matrix lets use it);
 //   - every session ends and open sockets are cut: an access token carries
 //     the role and branch for up to 15 minutes, and the old ones must not
-//     outlive the change. A role that needs 2FA enrols at next sign-in.
+//     outlive the change.
 export const changeUserAccess = async (
   actor: AuthContext,
   targetUserId: string,
@@ -461,7 +504,7 @@ export const changeUserAccess = async (
   now: Date,
   trace: TraceContext | undefined,
   meta: Meta,
-): Promise<{ user: AdminUserDto; sessionsRevoked: number; permissionsRevoked: Permission[] }> => {
+): Promise<{ user: AdminUserDto; sessionsRevoked: number; permissionsRevoked: Permission[]; permissionsGranted: Permission[] }> => {
   refuseSelf(actor, targetUserId, 'change the role or branch');
   const role = input.role;
   const branchId = input.branchId ?? null;
@@ -470,8 +513,8 @@ export const changeUserAccess = async (
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${targetUserId}::uuid FOR UPDATE`;
     const target = await loadTarget(tx, targetUserId);
     if (target.role === role && target.branchId === branchId) {
-      const user = await tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
-      return { user, sessionsRevoked: 0, permissionsRevoked: [] as Permission[], changed: false };
+      const user = await loadUserDto(tx, targetUserId);
+      return { user, sessionsRevoked: 0, permissionsRevoked: [] as Permission[], permissionsGranted: [] as Permission[], changed: false };
     }
     if (branchId !== null) {
       const branch = await tx.branch.findUnique({ where: { id: branchId } });
@@ -513,6 +556,12 @@ export const changeUserAccess = async (
     }
 
     await tx.user.update({ where: { id: targetUserId }, data: { role, branchId } });
+    // "Bu rolün tüm özel yetkilerini ver": the new role's eligible
+    // permissions the user lacks, granted in this transaction.
+    const granted =
+      input.grantRoleDefaults === true
+        ? await grantRoleDefaults(tx, actor, targetUserId, role, `Rol varsayılan yetkileri (${role}): ${input.reason}`, now, trace, meta)
+        : [];
     await lockUserSessions(tx, targetUserId);
     const revoked = await tx.session.updateMany({ where: { userId: targetUserId, revokedAt: null }, data: { revokedAt: now } });
 
@@ -522,26 +571,31 @@ export const changeUserAccess = async (
       entityType: 'User',
       entityId: targetUserId,
       oldValue: { role: target.role, branchId: target.branchId },
-      newValue: { role, branchId, permissionsRevoked: revoke.map((g) => g.permission), sessionsRevoked: revoked.count },
+      newValue: { role, branchId, permissionsRevoked: revoke.map((g) => g.permission), permissionsGranted: granted, sessionsRevoked: revoked.count },
       ip: meta.ip,
       userAgent: meta.userAgent,
       note: input.reason,
     });
 
-    const user = await tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
-    return { user, sessionsRevoked: revoked.count, permissionsRevoked: revoke.map((g) => g.permission), changed: true };
+    const user = await loadUserDto(tx, targetUserId);
+    return { user, sessionsRevoked: revoked.count, permissionsRevoked: revoke.map((g) => g.permission), permissionsGranted: granted, changed: true };
   });
 
   if (result.changed) disconnectUser(targetUserId);
-  return { user: result.user, sessionsRevoked: result.sessionsRevoked, permissionsRevoked: result.permissionsRevoked };
+  return {
+    user: result.user,
+    sessionsRevoked: result.sessionsRevoked,
+    permissionsRevoked: result.permissionsRevoked,
+    permissionsGranted: result.permissionsGranted,
+  };
 };
 
 // ── Password reset ─────────────────────────────────────────────────────────
 
 // A staff member locked out of their account (forgotten password, or the
-// login limiter after failed attempts). MANAGE_USER_SECURITY at the route —
-// SYSTEM_ADMIN with a fresh 2FA step-up — since a reset hands the admin a
-// working password for someone else's account. In one transaction with its
+// login limiter after failed attempts). MANAGE_USER_SECURITY at the route
+// (SYSTEM_ADMIN) — a reset hands the admin a working password for someone
+// else's account. In one transaction with its
 // audit row ("user.password_reset", never the password or its hash):
 //   - never on the administrator's own account (they change their own
 //     password themselves, knowing the current one);
@@ -549,7 +603,6 @@ export const changeUserAccess = async (
 //     with mustChangePassword: the account can do nothing but replace it;
 //   - every session ends and open sockets are cut, so whoever held the old
 //     password keeps nothing.
-// 2FA is left as it is: a lost phone is resetTotp, a separate decision.
 // The per-account login limiter is cleared afterwards, so the person can
 // sign in now rather than when its 15-minute window runs out. An inactive
 // account may be reset (e.g. before reactivation) but still cannot sign in.
@@ -585,7 +638,7 @@ export const resetPassword = async (
       note: reason,
     });
 
-    const user = await tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
+    const user = await loadUserDto(tx, targetUserId);
     return { user, sessionsRevoked: revoked.count, email: target.email };
   });
 
@@ -642,7 +695,7 @@ export const deactivateUser = async (
       note: reason,
     });
 
-    const user = await tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
+    const user = await loadUserDto(tx, targetUserId);
     return { user, sessionsRevoked: revoked.count };
   });
 
@@ -676,5 +729,5 @@ export const reactivateUser = async (
       note: reason,
     });
 
-    return tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: userDtoSelect });
+    return loadUserDto(tx, targetUserId);
   });

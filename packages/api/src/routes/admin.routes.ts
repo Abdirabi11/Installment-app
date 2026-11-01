@@ -13,8 +13,10 @@ import {
   userIdParamSchema,
   userPermissionParamSchema,
   userSessionParamSchema,
+  defaultPermissionsForRole,
+  roleSchema,
 } from '@alacak-takip/shared';
-import { Router, type Router as RouterType } from 'express';
+import { Router, type Request, type Router as RouterType } from 'express';
 
 import {
   createUserHandler,
@@ -27,7 +29,7 @@ import {
   listSessionsHandler,
   listUsersHandler,
   reactivateUserHandler,
-  resetTotpHandler,
+  grantMissingPermissionsHandler,
   revokePermissionHandler,
   terminateAllSessionsHandler,
   terminateSessionHandler,
@@ -42,15 +44,15 @@ import {
 import { authMiddleware } from '../middlewares/auth.middleware.js';
 import { idempotencyMiddleware, idempotent } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter, writeRateLimiter } from '../middlewares/rateLimit.middleware.js';
+import { requirePasswordConfirmation } from '../middlewares/confirmPassword.middleware.js';
 import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
 
 export const adminRouter: RouterType = Router();
 
 // All SYSTEM_ADMIN only (§13.2 "Manage users / settings"). MANAGE_USERS for
-// reads, onboarding and session termination; MANAGE_USER_SECURITY — the same
-// role plus a fresh TOTP step-up — for permission grants/revokes and 2FA
-// resets. Writes carry Idempotency-Key (INV-13) and the write rate limit.
+// reads, onboarding and session termination; MANAGE_USER_SECURITY for
+// permission grants/revokes, role/branch changes and password resets. Writes carry Idempotency-Key (INV-13) and the write rate limit.
 // Session listing and termination (remote logout) are TERMINATE_SESSIONS:
 // SYSTEM_ADMIN and GENERAL_MANAGER.
 const admin = [authMiddleware, globalApiRateLimiter, rbacMiddleware('MANAGE_USERS')];
@@ -90,7 +92,21 @@ adminRouter.delete(
 );
 adminRouter.get('/admin/users', ...admin, validate({ query: listUsersQuerySchema }), listUsersHandler);
 // The response carries the one-time temporary password: cached encrypted.
-adminRouter.post('/admin/users', ...adminWrite, idempotent({ sensitiveResponse: true }), validate({ body: createUserSchema }), createUserHandler);
+// Ticking "Bu rolün tüm özel yetkilerini ver" grants permissions: then the
+// admin confirms with their own password, like any other grant.
+const createsWithGrants = (req: Request): boolean => {
+  const body = req.body as { role?: unknown; grantRoleDefaults?: unknown } | undefined;
+  const role = roleSchema.safeParse(body?.role);
+  return body?.grantRoleDefaults === true && role.success && defaultPermissionsForRole(role.data).length > 0;
+};
+adminRouter.post(
+  '/admin/users',
+  ...adminWrite,
+  requirePasswordConfirmation('user.create_with_permissions', { when: createsWithGrants }),
+  idempotent({ sensitiveResponse: true }),
+  validate({ body: createUserSchema }),
+  createUserHandler,
+);
 
 adminRouter.get('/admin/users/:userId', ...admin, validate({ params: userIdParamSchema }), getUserHandler);
 // Correcting a user's name and/or email (MANAGE_USERS): audited with old and new values and the reason.
@@ -102,24 +118,26 @@ adminRouter.patch(
   validate({ body: updateUserSchema }),
   updateUserHandler,
 );
-// Role and/or branch (MANAGE_USER_SECURITY: SYSTEM_ADMIN + fresh 2FA step-up).
+// Role and/or branch (MANAGE_USER_SECURITY: SYSTEM_ADMIN).
 // Ends the user's sessions; refused on one's own account and while the user
 // still holds open work the change would strand.
 adminRouter.post(
   '/admin/users/:userId/access',
   ...adminSecurityWrite,
   validate({ params: userIdParamSchema }),
+  requirePasswordConfirmation('user.role_change'),
   idempotencyMiddleware,
   validate({ body: changeUserAccessSchema }),
   changeUserAccessHandler,
 );
-// Password reset (MANAGE_USER_SECURITY: SYSTEM_ADMIN + fresh 2FA step-up).
+// Password reset (MANAGE_USER_SECURITY: SYSTEM_ADMIN).
 // The response carries the one-time temporary password: cached encrypted,
 // as on create. Never on one's own account; ends every session.
 adminRouter.post(
   '/admin/users/:userId/password-reset',
   ...adminSecurityWrite,
   validate({ params: userIdParamSchema }),
+  requirePasswordConfirmation('user.password_reset'),
   idempotent({ sensitiveResponse: true }),
   validate({ body: adminReasonSchema }),
   resetPasswordHandler,
@@ -146,34 +164,39 @@ adminRouter.post(
   '/admin/users/:userId/permissions',
   ...adminSecurityWrite,
   validate({ params: userIdParamSchema }),
+  requirePasswordConfirmation('permission.grant'),
   idempotencyMiddleware,
   validate({ body: grantPermissionSchema }),
   grantPermissionHandler,
+);
+// "Eksik yetkileri ver" (MANAGE_USER_SECURITY, like a single grant): the
+// role's eligible permissions the user lacks, each audited as a grant.
+adminRouter.post(
+  '/admin/users/:userId/permissions/grant-missing',
+  ...adminSecurityWrite,
+  validate({ params: userIdParamSchema }),
+  requirePasswordConfirmation('permission.grant_missing'),
+  idempotencyMiddleware,
+  validate({ body: adminReasonSchema }),
+  grantMissingPermissionsHandler,
 );
 adminRouter.post(
   '/admin/users/:userId/permissions/:permission/revoke',
   ...adminSecurityWrite,
   validate({ params: userPermissionParamSchema }),
+  requirePasswordConfirmation('permission.revoke'),
   idempotencyMiddleware,
   validate({ body: adminReasonSchema }),
   revokePermissionHandler,
 );
-adminRouter.post(
-  '/admin/users/:userId/totp/reset',
-  ...adminSecurityWrite,
-  validate({ params: userIdParamSchema }),
-  idempotencyMiddleware,
-  validate({ body: adminReasonSchema }),
-  resetTotpHandler,
-);
-
 // Offboarding: instant, total (sessions revoked, sockets cut, login refused)
-// and reversible. MANAGE_USERS, not the step-up tier: cutting access must be
-// fast in an incident, and it grants nothing.
+// and reversible. MANAGE_USERS: cutting access must be fast in an incident,
+// and it grants nothing.
 adminRouter.post(
   '/admin/users/:userId/deactivate',
   ...adminWrite,
   validate({ params: userIdParamSchema }),
+  requirePasswordConfirmation('user.deactivate'),
   idempotencyMiddleware,
   validate({ body: adminReasonSchema }),
   deactivateUserHandler,

@@ -78,11 +78,9 @@ const makeTokenActor = async (role: RoleType, name: string, branchId: string | n
       refreshTokenHash: `${TAG}-${name}-${randomUUID()}`,
       familyId: randomUUID(),
       expiresAt: new Date(now.getTime() + 3_600_000),
-      mfaAt: now,
-      stepUpAt: now,
     },
   });
-  return { id: user.id, token: await signAccessToken({ sub: user.id, role, branchId, sessionId: session.id, mfa: true }) };
+  return { id: user.id, token: await signAccessToken({ sub: user.id, role, branchId, sessionId: session.id }) };
 };
 
 const login = (email: string, password = PASSWORD) => call('POST', '/auth/login', { body: { email, password } });

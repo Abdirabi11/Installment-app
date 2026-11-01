@@ -7,6 +7,7 @@ import type { TraceContext } from '../middlewares/traceContext.js';
 import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { writeAuditLog } from './audit.service.js';
+import { authorizeOperation } from './authorization.service.js';
 import { applyAdvanceToFile, lockFileForFinancialMutation } from './collection.service.js';
 import { assertFileInScope } from './scopeGuard.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
@@ -46,7 +47,7 @@ export type RefundDto = {
   method: string;
 };
 
-// §13.2 (Issue refund, PERM+2FA REFUND_ISSUE) / §11 event catalogue
+// §13.2 (Issue refund, PERM REFUND_ISSUE) / §11 event catalogue
 // (RefundIssued). Draws down the customer's available CustomerAdvance
 // balance — the only claimable-balance mechanism the schema supports (see
 // collection.service.ts's createAdvanceFromRemainder, which is what feeds
@@ -59,6 +60,8 @@ export const issueRefund = async (
   now: Date,
 ): Promise<RefundDto> => {
   assertFinancialAccess(auth);
+  // ISSUE_REFUND + the REFUND_ISSUE grant, as at the route (defence in depth).
+  await authorizeOperation(auth, 'ISSUE_REFUND', meta, now);
 
   const result = await prisma.$transaction(
     async (tx) => {
@@ -201,6 +204,8 @@ export const applyAdvance = async (
   now: Date,
 ): Promise<ApplyAdvanceDto> => {
   assertFinancialAccess(auth);
+  // APPLY_ADVANCE (ACCOUNTING / GENERAL_MANAGER), as at the route.
+  await authorizeOperation(auth, 'APPLY_ADVANCE', meta, now);
 
   return prisma.$transaction(
     async (tx) => {

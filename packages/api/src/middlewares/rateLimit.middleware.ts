@@ -22,7 +22,7 @@ const storeFor = (prefix: string): RedisStore =>
     },
   });
 
-// §6.4: "Login / 2FA — 10 failed per 5 min per IP + 5 per 15 min per
+// §6.4: "Login — 10 failed per 5 min per IP + 5 per 15 min per
 // account". Independent limiters stacked on the route: all must pass. IP
 // alone is not enough (NAT'd offices share one IP); account alone is not
 // enough (an attacker can spray many accounts from one IP). The IP limiter
@@ -75,30 +75,9 @@ export const authAccountRateLimiter: RateLimitHandler = rateLimit({
   store: storeFor('auth-account'),
 });
 
-// Second-factor endpoints that run before a session exists (TOTP / recovery
-// code at login, enrollment verify) key on the challenge token itself: 5
-// guesses per token. A new token costs a password attempt, which
-// authAccountRateLimiter already caps — so guessing a second factor from
-// many IPs is still bounded per account, not just per IP.
-const challengeKey = (req: Request): string => {
-  const body = req.body as { mfaToken?: unknown; enrollmentToken?: unknown } | undefined;
-  const token = typeof body?.mfaToken === 'string' ? body.mfaToken : body?.enrollmentToken;
-  return typeof token === 'string' && token.length > 0
-    ? `chal:${createHash('sha256').update(token).digest('hex')}`
-    : `ip:${req.ip}`;
-};
-
-export const authChallengeRateLimiter: RateLimitHandler = rateLimit({
-  windowMs: 15 * MINUTE_MS,
-  limit: 5,
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: challengeKey,
-  store: storeFor('auth-challenge'),
-});
-
-// Same "5 per 15 min per account" tier, for step-up re-entry — the account
-// there is the already-authenticated user (req.auth), not an email in the body.
+// Same "5 per 15 min per account" tier, for the password change — the
+// account there is the already-authenticated user (req.auth), not an email
+// in the body.
 export const authUserRateLimiter: RateLimitHandler = rateLimit({
   windowMs: 15 * MINUTE_MS,
   limit: 5,
@@ -124,7 +103,7 @@ const BEARER_PREFIX = 'Bearer ';
 
 // True when the request carries an access token whose signature and expiry
 // verify. Only a key choice rests on it: authMiddleware still checks the
-// session, the user and MFA afterwards. A forged or expired token is not
+// session and the user afterwards. A forged or expired token is not
 // valid, so it cannot buy its way out of the per-IP bucket.
 const hasValidAccessToken = async (req: Request): Promise<boolean> => {
   const header = req.header('authorization');

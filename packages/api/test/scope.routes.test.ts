@@ -42,7 +42,7 @@ let branchB: { id: string };
 let agentA: Actor; // branch A
 let agentA2: Actor; // branch A, a different agent
 let agentB: Actor; // branch B
-let managerA: Actor; // branch A, COLLECTION_CANCEL + fresh step-up
+let managerA: Actor; // branch A, COLLECTION_CANCEL
 let accounting: Actor; // all branches
 let customerA: { id: string };
 let customerB: { id: string };
@@ -62,7 +62,7 @@ let documentBCustomerOnly: { id: string };
 const userIds: string[] = [];
 const fileFixtures: FileFixture[] = [];
 
-const makeActor = async (role: RoleType, branchId: string | null, name: string, stepUp = false): Promise<Actor> => {
+const makeActor = async (role: RoleType, branchId: string | null, name: string): Promise<Actor> => {
   const { signAccessToken } = await import('../src/security/jwt.js');
   const user = await prisma.user.create({
     data: { email: `${TAG.toLowerCase()}-${name}@example.com`, passwordHash: 'x', fullName: `${TAG} ${name}`, role, branchId },
@@ -74,13 +74,9 @@ const makeActor = async (role: RoleType, branchId: string | null, name: string, 
       refreshTokenHash: `${TAG}-${name}-${randomUUID()}`,
       familyId: randomUUID(),
       expiresAt: new Date(Date.now() + 60 * 60 * 1000),
-      // MFA-verified sessions: these tests are about §13.1 scope, and
-      // mandatory-MFA roles (ACCOUNTING here) are refused outright without it.
-      mfaAt: new Date(),
-      ...(stepUp ? { stepUpAt: new Date() } : {}),
     },
   });
-  const token = await signAccessToken({ sub: user.id, role, branchId, sessionId: session.id, mfa: true });
+  const token = await signAccessToken({ sub: user.id, role, branchId, sessionId: session.id });
   return { id: user.id, token };
 };
 
@@ -147,6 +143,15 @@ const expectOutOfScope = (result: ApiResult): void => {
   expect(result.body.error?.code).toBe('OUT_OF_SCOPE');
 };
 
+// Cancelling/correcting collections and applying advances (including an
+// OFFSET remainder) are ACCOUNTING / GENERAL_MANAGER only since the client's
+// 2026-10-29 decision. Both roles see every branch, so for these operations
+// a branch-scoped caller is refused on role before scope is ever consulted.
+const expectRoleRefused = (result: ApiResult): void => {
+  expect(result.status, JSON.stringify(result.body)).toBe(403);
+  expect(result.body.error?.code).toBe('ROLE_NOT_ELIGIBLE');
+};
+
 const securityDenials = (userId: string, entityId: string) =>
   prisma.auditLog.count({ where: { action: 'authz.permission_denied', userId, entityId } });
 
@@ -167,7 +172,7 @@ beforeAll(async () => {
   agentA = await makeActor(Role.COLLECTION_AGENT, branchA.id, 'agent-a');
   agentA2 = await makeActor(Role.COLLECTION_AGENT, branchA.id, 'agent-a2');
   agentB = await makeActor(Role.COLLECTION_AGENT, branchB.id, 'agent-b');
-  managerA = await makeActor(Role.BRANCH_MANAGER, branchA.id, 'manager-a', true);
+  managerA = await makeActor(Role.BRANCH_MANAGER, branchA.id, 'manager-a');
   accounting = await makeActor(Role.ACCOUNTING, null, 'accounting');
   await prisma.userPermission.create({
     data: { userId: managerA.id, permission: 'COLLECTION_CANCEL', grantedBy: managerA.id },
@@ -328,8 +333,8 @@ describe('§13.1 scope — collections', () => {
 
   it('an OFFSET remainder cannot be pushed into a same-customer file in another branch', async () => {
     // 1000.00 installment, 1000.10 paid → 0.10 remainder offset to customer
-    // A's branch-B file. Same customer, so it passes the OFFSET validity
-    // rule — only scope stops it. The whole posting rolls back.
+    // A's branch-B file. An OFFSET applies an advance (APPLY_ADVANCE), so a
+    // branch agent is refused on role before scope. The posting rolls back.
     const res = await api(
       agentA,
       'POST',
@@ -343,13 +348,13 @@ describe('§13.1 scope — collections', () => {
       },
       true,
     );
-    expectOutOfScope(res);
+    expectRoleRefused(res);
     expect(await prisma.collection.count({ where: { fileId: fileAOffset.fileId } })).toBe(0);
   });
 
-  it("branch A manager (with permission + step-up) cannot cancel or correct branch B's collection", async () => {
+  it("branch A manager (even holding COLLECTION_CANCEL) cannot cancel or correct branch B's collection", async () => {
     const cancel = await api(managerA, 'POST', `/collections/${collectionB.id}/cancel`, { reason: 'scope test' }, true);
-    expectOutOfScope(cancel);
+    expectRoleRefused(cancel);
 
     const correct = await api(
       managerA,
@@ -358,13 +363,13 @@ describe('§13.1 scope — collections', () => {
       { amount: '40000', paidAt: today, method: 'CASH', mode: { kind: 'AUTO' }, reason: 'scope test' },
       true,
     );
-    expectOutOfScope(correct);
+    expectRoleRefused(correct);
 
     const collection = await prisma.collection.findUniqueOrThrow({ where: { id: collectionB.id } });
     expect(collection.cancelledAt).toBeNull();
   });
 
-  it('control: the same manager can cancel a collection in their own branch (so the 403 above is scope, not RBAC)', async () => {
+  it('the same manager cannot cancel a collection in their own branch either — the grant has no effect for a branch manager', async () => {
     const posted = await api(
       agentA,
       'POST',
@@ -375,7 +380,8 @@ describe('§13.1 scope — collections', () => {
     expect(posted.status, JSON.stringify(posted.body)).toBe(201);
 
     const cancel = await api(managerA, 'POST', `/collections/${posted.body['id'] as string}/cancel`, { reason: 'control' }, true);
-    expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
+    expectRoleRefused(cancel);
+    expect((await prisma.collection.findUniqueOrThrow({ where: { id: posted.body['id'] as string } })).cancelledAt).toBeNull();
   });
 });
 
@@ -407,7 +413,7 @@ describe('§13.1 scope — advances', () => {
       { advanceId: advanceB.id, fileId: fileB.fileId, amount: '1000' },
       true,
     );
-    expectOutOfScope(res);
+    expectRoleRefused(res);
     const advance = await prisma.customerAdvance.findUniqueOrThrow({ where: { id: advanceB.id } });
     expect(advance.usedAmount.toString()).toBe('0');
   });

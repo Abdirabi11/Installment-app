@@ -17,7 +17,8 @@ const ROW_CLASS: Record<RowEmphasis, string> = {
 // as a trailing button column on the rows `enabled` accepts.
 export type ReportRowAction = { label: string; enabled: (row: ReportRow) => boolean; onSelect: (row: ReportRow) => void };
 
-export function ReportTable({ reportType, rows, rowAction }: { reportType: ReportTypeInput; rows: ReportRow[]; rowAction?: ReportRowAction }) {
+// Several actions per row are allowed (e.g. aging: Müşterileri Gör + Taksitleri Gör).
+export function ReportTable({ reportType, rows, rowActions = [] }: { reportType: ReportTypeInput; rows: ReportRow[]; rowActions?: readonly ReportRowAction[] }) {
   const lookups = useLookupNames();
 
   if (rows.length === 0) {
@@ -36,9 +37,9 @@ export function ReportTable({ reportType, rows, rowAction }: { reportType: Repor
                 {col.header}
               </th>
             ))}
-            {rowAction && (
+            {rowActions.length > 0 && (
               <th scope="col" className="px-4 py-3">
-                <span className="sr-only">{rowAction.label}</span>
+                <span className="sr-only">İşlemler</span>
               </th>
             )}
           </tr>
@@ -56,13 +57,13 @@ export function ReportTable({ reportType, rows, rowAction }: { reportType: Repor
                     {cellText(col.cell(row, lookups))}
                   </td>
                 ))}
-                {rowAction && (
-                  <td className="whitespace-nowrap px-4 py-2 text-right">
-                    {rowAction.enabled(row) && (
-                      <button type="button" onClick={() => rowAction.onSelect(row)} className="text-blue-700 underline-offset-2 hover:underline">
-                        {rowAction.label}
+                {rowActions.length > 0 && (
+                  <td className="space-x-3 whitespace-nowrap px-4 py-2 text-right">
+                    {rowActions.filter((a) => a.enabled(row)).map((a) => (
+                      <button key={a.label} type="button" onClick={() => a.onSelect(row)} className="text-blue-700 underline-offset-2 hover:underline">
+                        {a.label}
                       </button>
-                    )}
+                    ))}
                   </td>
                 )}
               </tr>

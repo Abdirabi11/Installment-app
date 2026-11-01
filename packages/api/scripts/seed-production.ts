@@ -3,8 +3,8 @@
 // installments, collections or any other business row is ever created here
 // (the script only touches Branch, User and the audit log). Sensitive
 // permissions (COLLECTION_CANCEL, REFUND_ISSUE, …) are not granted here:
-// in the app that is a SYSTEM_ADMIN action behind a fresh 2FA step-up
-// (MANAGE_USER_SECURITY), and a bootstrap script must not bypass it.
+// in the app that is an audited SYSTEM_ADMIN action (MANAGE_USER_SECURITY),
+// and a bootstrap script must not bypass it.
 //
 //   Dry run (default) — validates the config and prints what would change:
 //     pnpm --filter @alacak-takip/api exec tsx --env-file=.env scripts/seed-production.ts --config ../../production-seed.json
@@ -27,8 +27,7 @@
 // mustChangePassword: the person signs in with it, then must choose their
 // own before doing anything else — so a shared first-login password does
 // not outlive anyone's first sign-in. The credentials are printed once, as a
-// Markdown table, at the end of an --apply run. ACCOUNTING,
-// GENERAL_MANAGER and SYSTEM_ADMIN enrol TOTP at first login (§6.1).
+// Markdown table, at the end of an --apply run.
 //
 // Rerunnable: branches are matched by code, users by email (case-
 // insensitive). An existing user is left exactly as it is — no password
@@ -270,8 +269,7 @@ const main = async (): Promise<void> => {
     // A Markdown table, ready to paste. Pipes in a name would break a row.
     const cell = (v: string): string => v.replace(/\|/g, '\\|');
     console.log('\n──────── FIRST-LOGIN CREDENTIALS — shown once ────────');
-    console.log('Every account must choose its own password at first login;');
-    console.log('ACCOUNTING, GENERAL_MANAGER and SYSTEM_ADMIN also enrol 2FA.\n');
+    console.log('Every account must choose its own password at first login.\n');
     console.log('| Role | Name | Branch | Email | Password |');
     console.log('|---|---|---|---|---|');
     for (const i of report.issued) {

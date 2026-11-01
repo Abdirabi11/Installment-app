@@ -27,6 +27,9 @@ export const COLLECTION_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   ADVANCE_FUNDED_COLLECTION_NOT_CANCELLABLE: 'Avanstan yapılan bir uygulama bu yolla iptal edilemez veya düzeltilemez.',
   COLLECTION_ADVANCE_IN_USE:
     'Bu tahsilatın fazla ödemesinden oluşan avans kısmen veya tamamen kullanılmış ya da iade edilmiş; tahsilat iptal edilemez. Muhasebe ile görüşün.',
+  // The file's debt was written off (borç silme): nothing can become owed
+  // again on it (client, 2026-11-01).
+  FILE_WRITTEN_OFF: 'Bu dosyanın borcu silinmiş; tahsilatları iptal edilemez veya düzeltilemez. Muhasebe ile görüşün.',
   COLLECTION_NOT_IN_FILE: 'Tahsilat bu dosyaya ait değil.',
   INSUFFICIENT_ADVANCE_BALANCE: 'Tutar, müşterinin kullanılabilir avans bakiyesini aşıyor. Bakiye bu arada değişmiş olabilir.',
   ADVANCE_VOIDED: 'Bu avans, kaynağı olan tahsilat iptal edildiği için geçersiz.',

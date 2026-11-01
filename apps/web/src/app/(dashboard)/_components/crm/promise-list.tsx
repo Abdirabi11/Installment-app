@@ -2,9 +2,12 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
+import { useState } from 'react';
 
 import { ReasonAction } from '../reason-action';
 import { CalendarIcon, CHANNEL_ICON, FileIcon, InfoIcon } from './icons';
+import { PromiseEditDialog } from './promise-edit-dialog';
+import { PromiseHistory } from './promise-history';
 import { daysUntil } from './time';
 import { Badge, InfoAlert, Tooltip } from './ui';
 
@@ -16,6 +19,7 @@ import {
   PROMISE_STATUS_LABELS,
   PROMISE_STATUS_TONE,
 } from '@/lib/crm-labels';
+import { useStaffOptions } from '@/lib/lookup-api';
 import { formatMinorUnits } from '@/lib/money-format';
 import { cancelPromise } from '@/lib/promise-api';
 import type { PaymentPromise } from '@/lib/promise-types';
@@ -33,14 +37,14 @@ const whenLabel = (p: PaymentPromise): { text: string; tone: string } => {
   if (p.status !== 'PENDING') return { text: '', tone: '' };
   if (days > 1) return { text: `${days} gün kaldı`, tone: 'text-slate-500' };
   if (days === 1) return { text: 'yarın', tone: 'text-amber-600' };
-  if (days === 0) return { text: 'bugün — gece değerlendirilecek', tone: 'text-amber-600' };
+  if (days === 0) return { text: 'bugün — gün bitince değerlendirilir', tone: 'text-amber-600' };
   return { text: 'süresi doldu — ilk gece çalışmasında değerlendirilir', tone: 'text-slate-500' };
 };
 
 function PromiseStatusBadge({ promise }: { promise: PaymentPromise }) {
   const tip =
     promise.status === 'PENDING'
-      ? 'Bu durum elle değiştirilemez. Söz tarihi geldiğinde sistem gece gerçek tahsilatlara bakarak Tutuldu / Kısmen Tutuldu / Bozuldu olarak günceller.'
+      ? 'Bu durum elle değiştirilemez. Müşterinin ödemek için söz gününün tamamı vardır: sistem ertesi gece gerçek tahsilatlara bakarak Tutuldu / Kısmen Tutuldu / Bozuldu olarak günceller (tutarın tamamı gelirse hemen Tutuldu olur).'
       : promise.status === 'CANCELLED'
         ? 'Bu söz iptal edildi; değerlendirilmez.'
         : `Sistem tarafından ${promise.evaluatedAt ? new Date(promise.evaluatedAt).toLocaleDateString('tr-TR') : ''} tarihinde gerçek tahsilat kayıtlarına göre belirlendi; elle değiştirilemez.`;
@@ -62,6 +66,13 @@ function PromiseCard({ promise, showCustomer }: { promise: PaymentPromise; showC
   const evaluated = promise.status === 'KEPT' || promise.status === 'PARTIALLY_KEPT' || promise.status === 'BROKEN';
   const pct = evaluated ? Math.min(100, Number((BigInt(promise.keptAmount) * 100n) / (BigInt(promise.amount) || 1n))) : 0;
   const when = whenLabel(promise);
+  const [editing, setEditing] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const staff = useStaffOptions(historyOpen);
+  const staffName = (id: string): string => staff.data?.find((s) => s.id === id)?.fullName ?? 'Bilinmeyen personel';
+  // §23: editable while the system has not judged it — PENDING, its day
+  // not passed (the API enforces the same).
+  const editable = promise.status === 'PENDING' && daysUntil(promise.promisedAt) >= 0;
 
   return (
     <li className={`rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:shadow-md ${promise.status === 'CANCELLED' ? 'opacity-70' : ''}`}>
@@ -78,6 +89,20 @@ function PromiseCard({ promise, showCustomer }: { promise: PaymentPromise; showC
         </div>
         <div className="flex items-center gap-2">
           <PromiseStatusBadge promise={promise} />
+          {promise.edited && (
+            <button type="button" onClick={() => setHistoryOpen((o) => !o)} aria-expanded={historyOpen} title="Kim, ne zaman, ne değişti, neden">
+              <Badge tone="blue">Düzenlendi</Badge>
+            </button>
+          )}
+          {editable && (
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              className="rounded-md px-2 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            >
+              Düzenle
+            </button>
+          )}
           {promise.status === 'PENDING' && (
             <ReasonAction
               label="İptal Et"
@@ -125,6 +150,13 @@ function PromiseCard({ promise, showCustomer }: { promise: PaymentPromise; showC
         )}
       </div>
       {promise.note && <p className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">{promise.note}</p>}
+      {historyOpen && (
+        <div className="mt-3 border-t border-slate-100 pt-3">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Değişiklik geçmişi</p>
+          <PromiseHistory promiseId={promise.id} currency={promise.currency} staffName={staffName} />
+        </div>
+      )}
+      {editing && <PromiseEditDialog promise={promise} onClose={() => setEditing(false)} />}
     </li>
   );
 }

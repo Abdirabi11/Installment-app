@@ -20,8 +20,9 @@
 // Standard logins (password AgentPassword2026!): owner@example.com — the
 // clinic owner, GENERAL_MANAGER with every permission the operation matrix
 // allows that role (§13.2); accounting@example.com — ACCOUNTING lead, plus
-// accounting.staff1/2@example.com (ACCOUNTING, no extra permissions). Both
-// roles require TOTP, enrolled on first login.
+// accounting.staff1/2@example.com. Every ACCOUNTING user holds all of the
+// role's special permissions — the client's default (2026-10), what the
+// admin screen grants with "Bu rolün tüm özel yetkilerini ver".
 // audit_logs rows stay: they are append-only by design (INV-9).
 //
 // Every financial fact is produced by the real services — createFile,
@@ -44,7 +45,7 @@ import {
   createTaskSchema,
   issueRefundSchema,
   postCollectionSchema,
-  updatePromiseSchema,
+  cancelPromiseSchema,
   type LocalDateInput,
 } from '@alacak-takip/shared';
 import type { PaymentMethod, Permission, Role } from '@prisma/client';
@@ -53,7 +54,7 @@ import { prisma } from '../src/db.js';
 import { redis } from '../src/redis.js';
 import type { AuthContext } from '../src/security/authContext.js';
 import { hashPassword } from '../src/security/password.js';
-import { rolesEligibleForPermission } from '../src/security/rbac.js';
+import { defaultPermissionsForRole, rolesEligibleForPermission } from '../src/security/rbac.js';
 import { agingTaskGenerator, dailyStatusSweep } from '../src/services/aging.service.js';
 import { writeAuditLog } from '../src/services/audit.service.js';
 import { cancelCollection, postCollection } from '../src/services/collection.service.js';
@@ -71,25 +72,18 @@ const EMAIL_DOMAIN = 'dev.alacak.test';
 // The standard demo logins, outside EMAIL_DOMAIN so they are easy to type.
 const OWNER_EMAIL = 'owner@example.com';
 const ACCOUNTING_EMAIL = 'accounting@example.com';
-// The rest of the accounting team: the role only, no sensitive permissions
-// (refunds and cancellations stay with the lead, accounting@example.com).
+// The rest of the accounting team, with the same default permissions as the lead.
 const ACCOUNTING_STAFF = [
   { email: 'accounting.staff1@example.com', fullName: 'Burak Aydın' },
   { email: 'accounting.staff2@example.com', fullName: 'Selin Koç' },
 ];
 const STANDARD_EMAILS = [OWNER_EMAIL, ACCOUNTING_EMAIL, ...ACCOUNTING_STAFF.map((a) => a.email)];
-// Everything the operation matrix (§13.2) lets a GENERAL_MANAGER do on
-// top of the role baseline. Each still needs a fresh TOTP step-up at use.
-const OWNER_PERMISSIONS: Permission[] = [
-  'RESTRUCTURE_APPROVE',
-  'COLLECTION_CANCEL',
-  'REFUND_ISSUE',
-  'DEBT_REDUCE',
-  'DEBT_WRITE_OFF',
-  'DUE_DATE_CHANGE',
-  'LEGAL_TRANSFER',
-  'FILE_CLOSE',
-];
+// Each role's default special permissions (client, 2026-10 and 2026-11-01):
+// the owner all, accounting its six (it requests changes, never approves),
+// a branch manager vade-change approval.
+const OWNER_PERMISSIONS: Permission[] = defaultPermissionsForRole('GENERAL_MANAGER');
+const ACCOUNTING_PERMISSIONS: Permission[] = defaultPermissionsForRole('ACCOUNTING');
+const MANAGER_PERMISSIONS: Permission[] = defaultPermissionsForRole('BRANCH_MANAGER');
 const BRANCH_PREFIX = 'DEV-';
 const META = { ip: '127.0.0.1', userAgent: 'seed-dev-data' } as const;
 
@@ -182,7 +176,6 @@ const wipe = async (): Promise<void> => {
   ]);
   await prisma.customer.deleteMany({});
   await prisma.idempotencyRecord.deleteMany({ where: { userId: { in: seededUsers } } });
-  await prisma.recoveryCode.deleteMany({ where: { userId: { in: seededUsers } } });
   await prisma.userPermission.deleteMany({ where: { userId: { in: seededUsers } } });
   await prisma.session.deleteMany({ where: { userId: { in: seededUsers } } });
   await prisma.user.deleteMany({ where: { id: { in: seededUsers } } });
@@ -229,7 +222,9 @@ const MANAGERS: ReadonlyArray<{ branch: BranchKey; login: string; name: string }
   { branch: 'sfk', login: 'sibel.ucar', name: 'Sibel Uçar' },
   { branch: 'isw', login: 'derya.yildirim', name: 'Derya Yıldırım' },
 ];
-const MANAGER_PERMISSIONS: Permission[] = ['COLLECTION_CANCEL', 'DUE_DATE_CHANGE', 'FILE_CLOSE'];
+// Branch managers hold no special permissions: every financial change is
+// ACCOUNTING's or the GENERAL_MANAGER's (client decision, 2026-10-29), and
+// mk() refuses a grant the role is not eligible for.
 
 const AGENTS = [
   { key: 'ayse', branch: 'avc', login: 'ayse.yilmaz', name: 'Ayşe Yılmaz' },
@@ -310,8 +305,8 @@ const seedOrganisation = async (): Promise<Org> => {
   for (const m of MANAGERS) managers[m.branch] = await mk(m.login, m.name, 'BRANCH_MANAGER', branches[m.branch].id, MANAGER_PERMISSIONS);
   const agents = {} as Org['agents'];
   for (const a of AGENTS) agents[a.key] = await mk(a.login, a.name, 'COLLECTION_AGENT', branches[a.branch].id);
-  const elif = await mk(ACCOUNTING_EMAIL, 'Elif Şahin', 'ACCOUNTING', null, ['REFUND_ISSUE', 'COLLECTION_CANCEL']);
-  for (const staff of ACCOUNTING_STAFF) await mk(staff.email, staff.fullName, 'ACCOUNTING', null);
+  const elif = await mk(ACCOUNTING_EMAIL, 'Elif Şahin', 'ACCOUNTING', null, ACCOUNTING_PERMISSIONS);
+  for (const staff of ACCOUNTING_STAFF) await mk(staff.email, staff.fullName, 'ACCOUNTING', null, ACCOUNTING_PERMISSIONS);
   const owner = await mk(OWNER_EMAIL, 'Kemal Öztürk', 'GENERAL_MANAGER', null, OWNER_PERMISSIONS);
   console.log(
     `• ${BRANCHES.length} branches, ${MANAGERS.length} branch managers, ${AGENTS.length} agents, ${1 + ACCOUNTING_STAFF.length} accounting users, 1 owner (general manager)`,
@@ -626,7 +621,7 @@ const seedFilesAndHistory = async (org: Org, customers: Map<string, { id: string
     }
   }
 
-  // A mistaken payment, cancelled by the branch manager the next day
+  // A mistaken payment, cancelled by accounting the next day
   // (REVERSAL in the ledger — the statement shows both).
   const onTimeFile = files.find((f) => f.spec.customer === 'DEV-C008');
   if (onTimeFile) {
@@ -639,17 +634,18 @@ const seedFilesAndHistory = async (org: Org, customers: Map<string, { id: string
       META,
       at(-20, 15, 5),
     );
-    await cancelCollection(org.managers.avc.auth, oops.id, 'Tahsilat yanlış müşteri dosyasına girilmiş', undefined, META, at(-19, 9, 40));
+    await cancelCollection(org.elif.auth, oops.id, 'Tahsilat yanlış müşteri dosyasına girilmiş', undefined, META, at(-19, 9, 40));
     collections++;
   }
 
-  // Başkent Mobilya's leftover from file #1 applied to file #2; Boğaziçi's stays banked.
+  // Başkent Mobilya's leftover from file #1 applied to file #2 by accounting
+  // (APPLY_ADVANCE); Boğaziçi's stays banked.
   const baskent = customers.get('DEV-C010');
   const second = files.find((f) => f.spec.description.endsWith('#2'));
   if (baskent && second) {
     const adv = await prisma.customerAdvance.findFirst({ where: { customerId: baskent.id, voidedAt: null } });
     if (adv) {
-      await applyAdvance(baskent.agent.auth, applyAdvanceSchema.parse({ advanceId: adv.id, fileId: second.id, amount: TL(5_000).toString() }), undefined, META, at(-9, 14, 20));
+      await applyAdvance(org.elif.auth, applyAdvanceSchema.parse({ advanceId: adv.id, fileId: second.id, amount: TL(5_000).toString() }), undefined, META, at(-9, 14, 20));
     }
   }
   // Accounting refunds part of Boğaziçi Diş Kliniği's overpayment; the rest stays as an advance.
@@ -740,7 +736,7 @@ const seedCrm = async (org: Org, files: SeededFile[]) => {
   await talk(zehra, -25, 14, 'PHONE', 'PROMISE_GIVEN', 'Cuma ödeyecek.');
   const zp = await promise(zehra, -25, 2, TL(1_600), 'PHONE');
   if (zehra && zp) {
-    await cancelPromise(zehra.agent.auth, zp.id, updatePromiseSchema.parse({ status: 'CANCELLED', note: 'Yanlış tutar girildi, yeniden kaydedildi' }), NOW);
+    await cancelPromise(zehra.agent.auth, zp.id, cancelPromiseSchema.parse({ status: 'CANCELLED', note: 'Yanlış tutar girildi, yeniden kaydedildi' }), undefined, META, NOW);
     await promise(zehra, -25, 2, TL(3_200), 'PHONE', 'İki taksit');
   }
 
@@ -825,7 +821,7 @@ const main = async (): Promise<void> => {
   const today = ld(0);
   const sweep = await dailyStatusSweep(today, NOW);
   const aging = await agingTaskGenerator(today, NOW);
-  const evaluated = await evaluatePromises(today, NOW);
+  const evaluated = await evaluatePromises(today, NOW, { trigger: 'SWEEP' });
   console.log(`• nightly jobs: status sweep ${JSON.stringify(sweep)}, aging tasks ${JSON.stringify(aging)}, promises ${JSON.stringify(evaluated)}`);
 
   // Proof: the books reconcile.
@@ -855,7 +851,6 @@ const main = async (): Promise<void> => {
     const agents = AGENTS.filter((x) => x.branch === b.key).map((x) => `${x.login}@${EMAIL_DOMAIN}`);
     console.log(`  ${b.name}: ${m ? `${m.login}@${EMAIL_DOMAIN} (şube müdürü), ` : ''}${agents.join(', ')}`);
   }
-  console.log('  (owner and accounting: 2FA is mandatory for these roles, so the first login walks through TOTP enrollment.)');
 };
 
 main()

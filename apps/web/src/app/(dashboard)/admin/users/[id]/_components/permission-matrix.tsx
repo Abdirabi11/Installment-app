@@ -6,25 +6,24 @@ import { useState } from 'react';
 
 import { ADMIN_ERROR_MESSAGES, PERMISSION_LABELS, ROLE_LABELS, formatDateTime } from '../../../_components/labels';
 import { ReasonAction } from '../../../../_components/reason-action';
+import { isConfirmationCancelled, useConfirmationStep } from '../../../../_components/confirm-action-dialog';
 
 import { grantPermission, revokePermission } from '@/lib/admin-api';
 import type { AdminUser } from '@/lib/admin-types';
 import { describeApiError } from '@/lib/errors';
 import { useIdempotencyKey } from '@/lib/idempotency';
-import { withStepUp } from '@/lib/step-up';
 
 type PermissionMatrixProps = {
   user: AdminUser;
   isSelf: boolean;
-  requestStepUp: () => Promise<void>;
   onChanged: (user: AdminUser) => void;
 };
 
-// §13.2's PERM column for one user. Grant/revoke are MANAGE_USER_SECURITY
-// (fresh TOTP step-up). Eligibility is shown from the shared table the API
+// §13.2's PERM column for one user. Grant/revoke are MANAGE_USER_SECURITY.
+// Eligibility is shown from the shared table the API
 // enforces (PERMISSION_ELIGIBLE_ROLES, kept equal to rbac.ts by a test) —
 // an ineligible permission is not offered rather than offered and refused.
-export function PermissionMatrix({ user, isSelf, requestStepUp, onChanged }: PermissionMatrixProps) {
+export function PermissionMatrix({ user, isSelf, onChanged }: PermissionMatrixProps) {
   const [granting, setGranting] = useState<PermissionInput | null>(null);
   const granted = new Map(user.permissions.map((p) => [p.permission, p]));
   const blockedReason = isSelf
@@ -38,7 +37,7 @@ export function PermissionMatrix({ user, isSelf, requestStepUp, onChanged }: Per
       <div className="border-b border-slate-200 px-4 py-3">
         <h2 className="font-semibold text-slate-900">Yetkiler</h2>
         <p className="text-sm text-slate-500">
-          Rol: {ROLE_LABELS[user.role]}. Verme ve geri alma işlemleri kimlik doğrulama kodu (2FA) ister ve denetim kaydına yazılır.
+          Rol: {ROLE_LABELS[user.role]}. Verme ve geri alma işlemleri denetim kaydına yazılır.
         </p>
         {blockedReason && <p className="mt-1 text-sm text-amber-700">{blockedReason}</p>}
       </div>
@@ -67,7 +66,17 @@ export function PermissionMatrix({ user, isSelf, requestStepUp, onChanged }: Per
                     </p>
                   </td>
                   <td className="px-4 py-3">
-                    {grant ? (
+                    {grant && !eligible ? (
+                      // A grant from before the role matrix changed (e.g. a
+                      // branch manager's COLLECTION_CANCEL before 2026-10-29):
+                      // the API checks the role first, so it does nothing.
+                      <span
+                        title="Bu rol artık bu işlemi yapamaz; yetki kaydı hiçbir etki yapmaz. Temizlemek için geri alın."
+                        className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800"
+                      >
+                        Etkisiz — rol için geçerli değil
+                      </span>
+                    ) : grant ? (
                       <span
                         className={`rounded-full px-2 py-0.5 text-xs font-medium ${
                           expired ? 'bg-slate-200 text-slate-600' : 'bg-emerald-100 text-emerald-800'
@@ -102,8 +111,8 @@ export function PermissionMatrix({ user, isSelf, requestStepUp, onChanged }: Per
                         tone="danger"
                         disabled={isSelf}
                         {...(isSelf ? { disabledReason: 'Kendi yetkilerinizi değiştiremezsiniz.' } : {})}
-                        run={(reason, key) => revokePermission(user.id, permission, reason, key)}
-                        requestStepUp={requestStepUp}
+                        requirePassword
+                        run={(reason, key, confirmPassword) => revokePermission(user.id, permission, reason, key, confirmPassword)}
                         onSuccess={onChanged}
                         errorMessages={ADMIN_ERROR_MESSAGES}
                       />
@@ -132,7 +141,6 @@ export function PermissionMatrix({ user, isSelf, requestStepUp, onChanged }: Per
         <GrantDialog
           user={user}
           permission={granting}
-          requestStepUp={requestStepUp}
           onClose={() => setGranting(null)}
           onGranted={(updated) => {
             setGranting(null);
@@ -147,15 +155,16 @@ export function PermissionMatrix({ user, isSelf, requestStepUp, onChanged }: Per
 type GrantDialogProps = {
   user: AdminUser;
   permission: PermissionInput;
-  requestStepUp: () => Promise<void>;
   onClose: () => void;
   onGranted: (user: AdminUser) => void;
 };
 
 // Grant takes an optional expiry (a temporary grant, e.g. cover for a
 // holiday) as well as the reason — so it has its own dialog.
-function GrantDialog({ user, permission, requestStepUp, onClose, onGranted }: GrantDialogProps) {
+function GrantDialog({ user, permission, onClose, onGranted }: GrantDialogProps) {
   const { key, renew } = useIdempotencyKey();
+  // High-risk admin action: the last step asks for the admin's own password.
+  const { confirm, dialog: confirmationDialog } = useConfirmationStep();
   const [reason, setReason] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
   const [issues, setIssues] = useState<Partial<Record<'reason' | 'expiresAt', string>>>({});
@@ -163,7 +172,12 @@ function GrantDialog({ user, permission, requestStepUp, onClose, onGranted }: Gr
 
   const mutation = useMutation({
     mutationFn: (input: { permission: PermissionInput; reason: string; expiresAt?: Date }) =>
-      withStepUp(() => grantPermission(user.id, input, key), requestStepUp),
+      confirm({
+        title: 'Yetki vermeyi onayla',
+        summary: `${user.fullName} kullanıcısına ${meta.label} yetkisi verilecek.`,
+        requirePassword: true,
+        run: (confirmPassword) => grantPermission(user.id, input, key, confirmPassword),
+      }),
     onSuccess: (updated) => {
       renew();
       onGranted(updated);
@@ -231,7 +245,7 @@ function GrantDialog({ user, permission, requestStepUp, onClose, onGranted }: Gr
             {issues.reason && <span className="text-xs text-red-600">{issues.reason}</span>}
           </label>
 
-          {mutation.isError && (
+          {mutation.isError && !isConfirmationCancelled(mutation.error) && (
             <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
               {describeApiError(mutation.error, ADMIN_ERROR_MESSAGES)}
             </p>
@@ -256,6 +270,7 @@ function GrantDialog({ user, permission, requestStepUp, onClose, onGranted }: Gr
           </div>
         </form>
       </div>
+      {confirmationDialog}
     </div>
   );
 }

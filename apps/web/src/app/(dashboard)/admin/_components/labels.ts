@@ -9,14 +9,17 @@ export const ROLE_LABELS: Record<RoleInput, string> = {
 };
 
 export const PERMISSION_LABELS: Record<PermissionInput, { label: string; description: string }> = {
-  DEBT_REDUCE: { label: 'Borç İndirimi', description: 'Bir dosyanın borcunu indirme' },
-  DEBT_WRITE_OFF: { label: 'Borç Silme', description: 'Tahsil edilemeyen borcu silme' },
+  DEBT_REDUCE: { label: 'Borç Azaltma Talebi', description: 'Bir dosyanın borcunu azaltma talebi oluşturma (onaya gider)' },
+  DEBT_WRITE_OFF: { label: 'Borç Silme Talebi', description: 'Tahsil edilemeyen borcun silinmesini talep etme (onaya gider)' },
   COLLECTION_CANCEL: { label: 'Tahsilat İptali', description: 'Kaydedilmiş bir tahsilatı ters kayıtla iptal etme' },
   REFUND_ISSUE: { label: 'İade', description: 'Müşteri avansından para iadesi yapma' },
   RESTRUCTURE_APPROVE: { label: 'Yapılandırma Onayı', description: 'Ödeme planı yapılandırma taleplerini onaylama' },
-  DUE_DATE_CHANGE: { label: 'Vade Değişikliği', description: 'Taksit vade tarihini değiştirme' },
+  DUE_DATE_CHANGE: { label: 'Vade Değişikliği Talebi', description: 'Taksit vadelerinin değiştirilmesini talep etme (onaya gider)' },
   LEGAL_TRANSFER: { label: 'Hukuka Aktarım', description: 'Dosyayı hukuki takibe aktarma' },
   FILE_CLOSE: { label: 'Dosya Kapatma', description: 'Alacak dosyasını kapatma' },
+  DUE_DATE_CHANGE_APPROVE: { label: 'Vade Değişikliği Onayı', description: 'Vade değişikliği taleplerini onaylama / reddetme (şube müdürü: kendi şubesi)' },
+  DEBT_REDUCE_APPROVE: { label: 'Borç Azaltma Onayı', description: 'Borç azaltma taleplerini onaylama / reddetme' },
+  DEBT_WRITE_OFF_APPROVE: { label: 'Borç Silme Onayı', description: 'Borç silme taleplerini onaylama / reddetme' },
 };
 
 export const WEBHOOK_EVENT_LABELS: Record<WebhookEventInput, { label: string; description: string }> = {

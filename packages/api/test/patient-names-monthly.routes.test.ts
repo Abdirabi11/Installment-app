@@ -79,7 +79,9 @@ describe('GET /reports/monthly-summary', () => {
   const range = (from: string, to: string) => `/reports/monthly-summary?dateFrom=${from}&dateTo=${to}`;
 
   it('an agent gets their own portfolio, whole months, with a total row', async () => {
-    const file = await oneFile();
+    // Due today, so the paid installment falls in the month queried below
+    // (oneFile's day(-3) is last month on the 1st–3rd of a month).
+    const file = await createActiveFile(h, '120000', { planType: 'EQUAL', count: 2, intervalType: 'MONTHLY', firstDueDate: day(0) });
     expect((await post(h, h.agent, file.fileId, { amount: '10000' })).status).toBe(201);
     const t = day(0);
     // A single day is widened to its whole month (wholeMonthRange).

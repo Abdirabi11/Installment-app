@@ -4,10 +4,9 @@ import type { CreateWebhookResult, WebhookSubscription } from './admin-types';
 import { apiClient } from './api-client';
 import { idempotencyHeaders } from './idempotency';
 
-// §19 outbound webhook subscriptions — SYSTEM_ADMIN only. Creating needs a
-// fresh TOTP step-up (CREATE_WEBHOOK; callers wrap it in withStepUp) and is
-// the only response that ever carries the signing secret. Disabling is
-// permanent and needs no step-up.
+// §19 outbound webhook subscriptions — SYSTEM_ADMIN only. Creating
+// (CREATE_WEBHOOK) is the only response that ever carries the signing
+// secret. Disabling is permanent.
 
 export const webhookKeys = { all: ['admin-webhooks'] as const };
 

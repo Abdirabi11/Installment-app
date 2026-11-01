@@ -155,9 +155,9 @@ beforeAll(async () => {
     });
     const now = new Date();
     const session = await prisma.session.create({
-      data: { userId: user.id, refreshTokenHash: `${TAG}-${name}-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(now.getTime() + 3_600_000), mfaAt: now },
+      data: { userId: user.id, refreshTokenHash: `${TAG}-${name}-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(now.getTime() + 3_600_000) },
     });
-    return { id: user.id, token: await signAccessToken({ sub: user.id, role, branchId, sessionId: session.id, mfa: true }) };
+    return { id: user.id, token: await signAccessToken({ sub: user.id, role, branchId, sessionId: session.id }) };
   };
   agent = await makeActor(Role.COLLECTION_AGENT, 'agent', branch.id);
   otherAgent = await makeActor(Role.COLLECTION_AGENT, 'other', branch.id);
@@ -285,9 +285,9 @@ describe('the report-export worker', () => {
     const { istanbulDbDate } = await import('../src/services/localDate.util.js');
     const expected = await getAgingReport(istanbulDbDate(new Date()), branch.id);
     const lines = bytes.toString('utf8').replace(/^\uFEFF/, '').trimEnd().split('\r\n');
-    expect(lines[0]).toBe('Şube;Gecikme Grubu;Dosya;Taksit;Gecikmiş Tutar (₺)');
+    expect(lines[0]).toBe('Şube;Gecikme Grubu;Dosya Sayısı;Taksit;Tutar (₺)');
     expect(lines.length - 1).toBe(expected.length);
-    expect(lines).toContain(`${TAG} Branch;Takip (8–30 gün);1;1;500,00`);
+    expect(lines).toContain(`${TAG} Branch;8–30 Gün;1;1;500,00`);
     expect(lines).toContain(`${TAG} Branch;Şube Toplamı;1;1;500,00`);
 
     // Nobody else heard about it.
@@ -371,9 +371,11 @@ describe('CSV safety', () => {
       reportType: 'STAFF_PERFORMANCE',
       title: 'Personel Performansı',
       meta: [],
-      rows: [{ staffId: randomUUID(), staffName: '=cmd', branchId: null, dueAmount: '-1000', collectedAmount: '0', kpi: null }],
+      rows: [{ staffId: randomUUID(), staffName: '=cmd', branchId: null, assignedFileCount: 0, dueAmount: '-1000', collectedAmount: '0', kpi: null, interactionCount: 0, promisesTaken: 0, promisesKept: 0, promisesBroken: 0, recoveredFileCount: 0 }],
       lookups: { branchName: () => null, staffName: () => null },
     }).toString('utf8');
-    expect(csv).toBe(`\uFEFFPersonel;Şube;Beklenen Tahsilat (₺);Tahsil Edilen (₺);Başarı Oranı (%)\r\n'=cmd;—;-10,00;0,00;\r\n`);
+    expect(csv).toBe(
+      `\uFEFFPersonel;Şube;Atanan Dosya;Vadesi Gelen Alacak (₺);Tahsil Edilen (₺);Tahsilat Oranı (%);Yapılan Görüşme;Alınan Ödeme Sözü;Tutulan Ödeme Sözü;Tutulmayan Ödeme Sözü;Gecikmeden Kurtarılan Dosya\r\n'=cmd;—;0;-10,00;0,00;;0;0;0;0;0\r\n`,
+    );
   });
 });

@@ -9,7 +9,7 @@ const booleanFlag = (defaultValue: boolean) =>
     .default(defaultValue ? 'true' : 'false')
     .transform((v) => v === 'true');
 
-const envSchema = z
+export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().positive().default(3000),
@@ -64,6 +64,16 @@ const envSchema = z
     // commercial message under İYS/ETK is a legal question. Off until the
     // client has a written answer. Transactional receipts are not affected.
     AUTOMATED_DEBTOR_SMS_ENABLED: booleanFlag(false),
+
+    // ── Password confirmation for high-risk actions (client, 2026-10) ─────
+    // 2FA was removed (2026-10-29). In its place the signed-in user re-types
+    // their own current password to confirm cancelling or correcting a
+    // collection, refunds, applying an advance, cancelling / closing a file,
+    // due-date change, debt reduction and write-off, and the administrator's
+    // permission, role/branch, password-reset and deactivation actions
+    // (middlewares/confirmPassword.middleware.ts). true by default; false
+    // turns the check off everywhere (the field is then accepted and ignored).
+    CONFIRM_PASSWORD_FOR_SENSITIVE_ACTIONS: booleanFlag(true),
 
     // ── Outbound webhooks — §19 ───────────────────────────────────────────
     // The subscriber URL is typed in by an administrator and fetched by the

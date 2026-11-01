@@ -33,9 +33,10 @@ afterAll(async () => {
 }, 60_000);
 
 const d = (year: number, month: number, dayOfMonth: number) => ({ year, month, day: dayOfMonth });
-const createPlan = (fileId: string, body: Record<string, unknown>) => h.call(h.agent, 'POST', `/files/${fileId}/plans`, body);
-const activate = (fileId: string, planId: string, body: Record<string, unknown> = {}, key?: string) =>
-  h.call(h.agent, 'POST', `/files/${fileId}/plans/${planId}/activate`, body, key);
+const createPlan = (fileId: string, body: Record<string, unknown>, actor: Harness['agent'] = h.agent) =>
+  h.call(actor, 'POST', `/files/${fileId}/plans`, body);
+const activate = (fileId: string, planId: string, body: Record<string, unknown> = {}, key?: string, actor: Harness['agent'] = h.agent) =>
+  h.call(actor, 'POST', `/files/${fileId}/plans/${planId}/activate`, body, key);
 
 describe('schedule generation', () => {
   it('EQUAL: floor split with the remainder on the first line (§7.1), monthly steps', async () => {
@@ -143,7 +144,11 @@ describe('schedule generation', () => {
     expect(second.body['version']).toBe(2);
 
     expect((await activate(fileId, second.body['id'] as string)).status).toBe(200);
-    const late = await createPlan(fileId, body);
+    // Once a plan is active, another one is a replacement (REPLACE_PLAN):
+    // branch staff are refused on role; accounting gets past RBAC and meets
+    // the domain rule that a plan can only be added to a DRAFT file.
+    expect((await createPlan(fileId, body)).body.error?.code).toBe('ROLE_NOT_ELIGIBLE');
+    const late = await createPlan(fileId, body, h.accounting);
     expect(late.status).toBe(422);
     expect(late.body.error?.code).toBe('FILE_NOT_DRAFT');
   });
@@ -284,9 +289,13 @@ describe('activation — only once', () => {
 
     expect((await activate(fileId, first, { downPaymentMethod: 'CASH' })).status).toBe(200);
 
-    const again = await activate(fileId, first, { downPaymentMethod: 'CASH' });
+    // Branch staff: refused on role (REPLACE_PLAN); accounting: past RBAC,
+    // refused by the domain (INV-5).
+    expect((await activate(fileId, first, { downPaymentMethod: 'CASH' })).body.error?.code).toBe('ROLE_NOT_ELIGIBLE');
+    expect((await activate(fileId, second, { downPaymentMethod: 'CASH' })).body.error?.code).toBe('ROLE_NOT_ELIGIBLE');
+    const again = await activate(fileId, first, { downPaymentMethod: 'CASH' }, undefined, h.accounting);
     expect(again.status).toBe(422);
-    const other = await activate(fileId, second, { downPaymentMethod: 'CASH' });
+    const other = await activate(fileId, second, { downPaymentMethod: 'CASH' }, undefined, h.accounting);
     expect(other.status).toBe(422);
 
     expect((await h.prisma.installmentPlan.findUniqueOrThrow({ where: { id: second } })).status).toBe('DRAFT');
@@ -301,9 +310,11 @@ describe('activation — only once', () => {
       'id'
     ] as string;
 
+    // Accounting on both sides, so the loser meets the domain rule (422);
+    // an agent's losing request would be refused on role instead (403).
     const results = await Promise.all([
-      activate(fileId, planId, { downPaymentMethod: 'CASH' }),
-      activate(fileId, planId, { downPaymentMethod: 'CASH' }),
+      activate(fileId, planId, { downPaymentMethod: 'CASH' }, undefined, h.accounting),
+      activate(fileId, planId, { downPaymentMethod: 'CASH' }, undefined, h.accounting),
     ]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 422]);
     expect(await h.prisma.collection.count({ where: { fileId, isDownPayment: true } })).toBe(1);

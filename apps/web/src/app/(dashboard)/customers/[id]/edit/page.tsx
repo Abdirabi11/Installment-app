@@ -20,6 +20,7 @@ import { getCustomer, updateCustomer } from '@/lib/customer-api';
 import { getApiErrorMessage } from '@/lib/errors';
 import { blankToUndefined } from '@/lib/form-values';
 import { useIdempotencyKey } from '@/lib/idempotency';
+import { canEditCustomerIdentity } from '@/lib/permissions';
 import { useAuthStore } from '@/store/auth.store';
 
 const CUSTOMER_TYPE_LABELS: Record<'INDIVIDUAL' | 'COMPANY', string> = {
@@ -123,6 +124,11 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
   // Agents and branch managers keep a customer in their own branch
   // (constrainToScope forces it server-side anyway).
   const branchLocked = user?.role === 'COLLECTION_AGENT' || user?.role === 'BRANCH_MANAGER';
+  // Identity fields (type, name, TCKN, passport, tax number) change only by
+  // ACCOUNTING / GENERAL_MANAGER (EDIT_CUSTOMER_IDENTITY); branch staff edit
+  // contact details. The name stays in the form read-only — sent unchanged,
+  // which the server does not count as a change.
+  const mayEditIdentity = canEditCustomerIdentity(user?.role);
   const {
     register,
     handleSubmit,
@@ -173,7 +179,8 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
           </label>
           <select
             id="type"
-            className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"
+            disabled={!mayEditIdentity}
+            className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500 disabled:bg-slate-100 disabled:text-slate-500"
             {...register('type')}
           >
             {customerTypeSchema.options.map((type) => (
@@ -193,7 +200,8 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
         <input
           id="fullName"
           aria-required
-          className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"
+          readOnly={!mayEditIdentity}
+          className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm read-only:bg-slate-100 read-only:text-slate-500 focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"
           {...register('fullName')}
         />
         {errors.fullName && <p className="mt-1 text-sm text-red-600">{errors.fullName.message}</p>}
@@ -268,37 +276,53 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
         assigneeError={errors.assignedUserId?.message}
       />
 
-      <fieldset className="grid grid-cols-1 gap-4 rounded-md border border-slate-200 p-4 sm:grid-cols-3">
-        <legend className="px-1 text-sm font-medium text-slate-700">Kimlik Bilgileri</legend>
-        <p className="col-span-full -mt-1 text-xs text-slate-500">
-          Mevcut değerler güvenlik nedeniyle gösterilmez. Değiştirmek istemediğiniz alanları boş bırakın.
-          {!isCompany && !initial.hasNationalId && ' Bu müşterinin TCKN bilgisi eksik; kaydetmek için girin.'}
-          {isCompany && !initial.hasTaxNo && ' Bu müşterinin Vergi No bilgisi eksik; kaydetmek için girin.'}
-        </p>
-        <MaskedPiiInput
-          label="TCKN"
-          placeholder={initial.hasNationalId ? 'Değiştirmek için girin' : '11 haneli TCKN'}
-          maxLength={11}
-          required={!isCompany && !initial.hasNationalId}
-          registration={register('nationalId')}
-          error={errors.nationalId?.message}
-        />
-        <MaskedPiiInput
-          label="Pasaport No"
-          placeholder="Değiştirmek için girin"
-          maxLength={20}
-          registration={register('passportNo')}
-          error={errors.passportNo?.message}
-        />
-        <MaskedPiiInput
-          label="Vergi No"
-          placeholder={initial.hasTaxNo ? 'Değiştirmek için girin' : '10 veya 11 haneli VKN'}
-          maxLength={11}
-          required={isCompany && !initial.hasTaxNo}
-          registration={register('taxNo')}
-          error={errors.taxNo?.message}
-        />
-      </fieldset>
+      {mayEditIdentity ? (
+        <fieldset className="grid grid-cols-1 gap-4 rounded-md border border-slate-200 p-4 sm:grid-cols-3">
+          <legend className="px-1 text-sm font-medium text-slate-700">Kimlik Bilgileri</legend>
+          <p className="col-span-full -mt-1 text-xs text-slate-500">
+            Mevcut değerler güvenlik nedeniyle gösterilmez. Değiştirmek istemediğiniz alanları boş bırakın.
+            {!isCompany && !initial.hasNationalId && ' Bu müşterinin TCKN bilgisi eksik; kaydetmek için girin.'}
+            {isCompany && !initial.hasTaxNo && ' Bu müşterinin Vergi No bilgisi eksik; kaydetmek için girin.'}
+          </p>
+          <MaskedPiiInput
+            label="TCKN"
+            placeholder={initial.hasNationalId ? 'Değiştirmek için girin' : '11 haneli TCKN'}
+            maxLength={11}
+            required={!isCompany && !initial.hasNationalId}
+            registration={register('nationalId')}
+            error={errors.nationalId?.message}
+          />
+          <MaskedPiiInput
+            label="Pasaport No"
+            placeholder="Değiştirmek için girin"
+            maxLength={20}
+            registration={register('passportNo')}
+            error={errors.passportNo?.message}
+          />
+          <MaskedPiiInput
+            label="Vergi No"
+            placeholder={initial.hasTaxNo ? 'Değiştirmek için girin' : '10 veya 11 haneli VKN'}
+            maxLength={11}
+            required={isCompany && !initial.hasTaxNo}
+            registration={register('taxNo')}
+            error={errors.taxNo?.message}
+          />
+        </fieldset>
+      ) : (
+        <div className="rounded-md border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+          <p className="font-medium text-slate-700">Kimlik Bilgileri</p>
+          <p className="mt-1">
+            Müşteri türü, ad soyad, TCKN, pasaport ve vergi numarası yalnızca muhasebe veya genel müdür tarafından değiştirilebilir.
+            {!isCompany && !initial.hasNationalId && ' Bu müşterinin TCKN bilgisi eksik; kayıt tamamlanana kadar muhasebeye iletin.'}
+            {isCompany && !initial.hasTaxNo && ' Bu müşterinin Vergi No bilgisi eksik; kayıt tamamlanana kadar muhasebeye iletin.'}
+          </p>
+          {(errors.nationalId ?? errors.taxNo) && (
+            <p role="alert" className="mt-1 text-red-600">
+              Kaydedilemedi: {(errors.nationalId ?? errors.taxNo)?.message}. Kimlik bilgisini muhasebe veya genel müdür tamamlamalıdır.
+            </p>
+          )}
+        </div>
+      )}
 
       <CommunicationFields
         language={register('preferredLanguage')}

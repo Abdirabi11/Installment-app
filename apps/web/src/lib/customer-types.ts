@@ -49,6 +49,9 @@ export type CustomerSearchResult = {
 // not what a caller building the request actually has before defaults).
 export type CustomerSearchParams = ListFilterParams & {
   q?: string;
+  // §30 drill-down from the aging report.
+  agingBucket?: string;
+  type?: 'TEDAVI' | 'ORTODONTI';
   nationalId?: string;
   passportNo?: string;
   taxNo?: string;

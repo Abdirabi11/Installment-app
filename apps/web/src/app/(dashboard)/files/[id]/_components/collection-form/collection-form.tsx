@@ -6,6 +6,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useForm } from 'react-hook-form';
 
+import { isConfirmationCancelled } from '../../../../_components/confirm-action-dialog';
 import { AllocationPreview } from './allocation-preview';
 import { buildMode, olderOverdueThan, previewAllocation, readManual, type InstallmentRow, type ModeKind } from './allocation-model';
 import { collectionFormSchema, type CollectionFormValues } from './form-schema';
@@ -22,6 +23,7 @@ import { BACKDATE_WINDOW_DAYS, daysBack, isPostingSupervisor, MIN_BACKDATE_REASO
 import { dateInputToLocalDate, formatLocalDate, localTodayInput } from '@/lib/local-date';
 import { formatMinorUnits } from '@/lib/money-format';
 import { parseMajorAmountToMinorUnits } from '@/lib/money-input';
+import { canApplyAdvance } from '@/lib/permissions';
 import { useAuthStore } from '@/store/auth.store';
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethodInput, string> = {
@@ -132,7 +134,7 @@ export function CollectionForm({
   const offsetQuery = useQuery({
     queryKey: ['files', { customerId: file.customerId, status: 'ACTIVE', purpose: 'offset' }],
     queryFn: () => searchFiles({ customerId: file.customerId, status: 'ACTIVE', pageSize: 100 }),
-    enabled: needsDisposition,
+    enabled: needsDisposition && canApplyAdvance(role),
   });
   const offsetFiles = offsetQuery.data?.items.filter((f) => f.id !== file.id && f.currency === file.currency);
 
@@ -202,7 +204,8 @@ export function CollectionForm({
 
   const money = (v: bigint): string => formatMinorUnits(v.toString(), file.currency);
   const serverError =
-    mutation.isError && getApiErrorCode(mutation.error) !== 'OLDER_OVERDUE_REQUIRES_ACKNOWLEDGEMENT'
+    // A closed password confirmation sent nothing: nothing to show.
+    mutation.isError && !isConfirmationCancelled(mutation.error) && getApiErrorCode(mutation.error) !== 'OLDER_OVERDUE_REQUIRES_ACKNOWLEDGEMENT'
       ? describeApiError(mutation.error, COLLECTION_ERROR_MESSAGES)
       : null;
   const blockedReason =
@@ -354,6 +357,7 @@ export function CollectionForm({
         {needsDisposition && (
           <RemainderDisposition
             allowRefund={supervisor}
+            allowOffset={canApplyAdvance(role)}
             remainder={previewRemainder > 0n ? previewRemainder : null}
             currency={file.currency}
             selected={values.dispositionKind}

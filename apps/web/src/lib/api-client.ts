@@ -122,14 +122,7 @@ apiClient.interceptors.response.use(
     const status = error.response?.status;
     const isRefreshCall = originalRequest?.url?.includes('/auth/refresh') ?? false;
 
-    // §6.1: a mandatory-MFA role holding a session that never passed 2FA
-    // (e.g. signed in before enforcement) gets 403 MFA_REQUIRED on every
-    // request. Refreshing can't fix that — only signing in again, which now
-    // routes through TOTP or enrollment — so treat it like a dead session.
     const errorCode = (error.response?.data as { error?: { code?: string } } | undefined)?.error?.code;
-    if (status === 403 && errorCode === 'MFA_REQUIRED') {
-      return endSessionSilently();
-    }
     // An account on a temporary password can do nothing but change it.
     if (status === 403 && errorCode === 'PASSWORD_CHANGE_REQUIRED') {
       if (typeof window !== 'undefined' && window.location.pathname !== '/change-password') {
@@ -139,12 +132,11 @@ apiClient.interceptors.response.use(
     }
 
     // A 401 means "your access token is no good" only for a request that
-    // carried one. The sign-in endpoints (login, 2FA at login, enrollment)
-    // are sent without it, and their 401 is the real answer — a wrong
-    // password or code — to show on the form, never a cue to refresh.
+    // carried one. The sign-in endpoint is sent without it, and its 401 is
+    // the real answer — a wrong password — to show on the form, never a cue to refresh.
     const hadAccessToken = originalRequest?.headers?.has('Authorization') ?? false;
     // A retry that still gets 401 right after a successful refresh is that
-    // endpoint's own answer (a wrong step-up code, a wrong current password),
+    // endpoint's own answer (a wrong current password),
     // not a dead session: show it and keep the user signed in.
     if (!originalRequest || status !== 401 || !hadAccessToken || originalRequest._retry || isRefreshCall) {
       return Promise.reject(error);

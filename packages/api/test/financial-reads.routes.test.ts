@@ -22,9 +22,9 @@ beforeAll(async () => {
       data: { email: `${h.tag.toLowerCase()}-${name}@example.com`, passwordHash: 'x', fullName: `${h.tag} ${name}`, role, branchId },
     });
     const session = await h.prisma.session.create({
-      data: { userId: user.id, refreshTokenHash: `${h.tag}-${name}-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000), mfaAt: new Date(), stepUpAt: new Date() },
+      data: { userId: user.id, refreshTokenHash: `${h.tag}-${name}-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000) },
     });
-    return { id: user.id, sessionId: session.id, token: await signAccessToken({ sub: user.id, role, branchId, sessionId: session.id, mfa: true }) };
+    return { id: user.id, sessionId: session.id, token: await signAccessToken({ sub: user.id, role, branchId, sessionId: session.id }) };
   };
   otherAgent = await make('COLLECTION_AGENT', 'other-agent', h.branch.id);
   admin = await make('SYSTEM_ADMIN', 'admin', null);
@@ -77,7 +77,7 @@ describe('GET /customers/:id/advances', () => {
     expect(adv.items[0]).toMatchObject({ amount: '20000', usedAmount: '0', available: '20000', status: 'AVAILABLE' });
     expect(adv.items[0]?.source?.receiptNo).toBe(posted.body['receiptNo']);
 
-    // Refund 50.00 (accounting, PERM+2FA) — the balance the screen shows drops.
+    // Refund 50.00 (accounting, PERM) — the balance the screen shows drops.
     const refund = await h.call(h.accounting, 'POST', '/refunds', {
       customerId: h.customer.id, fileId: paid.fileId, amount: '5000', currency: 'TRY', reason: 'Müşteri talebi', method: 'TRANSFER',
     });
@@ -87,7 +87,7 @@ describe('GET /customers/:id/advances', () => {
     expect(adv.items[0]).toMatchObject({ usedAmount: '5000', available: '15000', status: 'AVAILABLE' });
 
     // Apply the remaining 150.00 to the other file.
-    const applied = await h.call(h.agent, 'POST', '/advances/apply', { advanceId: adv.items[0]?.id, fileId: target.fileId, amount: '15000' });
+    const applied = await h.call(h.accounting, 'POST', '/advances/apply', { advanceId: adv.items[0]?.id, fileId: target.fileId, amount: '15000' });
     expect(applied.status, JSON.stringify(applied.body)).toBe(201);
     adv = await advancesOf();
     expect(adv.balances).toEqual([]);
@@ -105,7 +105,7 @@ describe('GET /customers/:id/advances', () => {
     const file = await oneInstallment('30000');
     const posted = await post(h, h.agent, file.fileId, { amount: '40000', remainderDisposition: { kind: 'ADVANCE' } });
     expect((await advancesOf()).balances).toEqual([{ currency: 'TRY', available: '10000' }]);
-    const cancelled = await h.call(h.manager, 'POST', `/collections/${posted.body['id'] as string}/cancel`, { reason: 'Yanlış dosya' });
+    const cancelled = await h.call(h.accounting, 'POST', `/collections/${posted.body['id'] as string}/cancel`, { reason: 'Yanlış dosya' });
     expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
     const adv = await advancesOf();
     expect(adv.balances).toEqual([]);
@@ -150,12 +150,12 @@ describe('GET /collections/:id', () => {
     const target = await oneInstallment('50000', 40);
     const banking = await post(h, h.agent, overpaid.fileId, { amount: '30000', remainderDisposition: { kind: 'ADVANCE' } });
     const adv = (await advancesOf()).items[0];
-    const applied = await h.call(h.agent, 'POST', '/advances/apply', { advanceId: adv?.id, fileId: target.fileId, amount: '5000' });
+    const applied = await h.call(h.accounting, 'POST', '/advances/apply', { advanceId: adv?.id, fileId: target.fileId, amount: '5000' });
     const fundedByAdvance = applied.body['collectionId'] as string;
 
     const plain = await post(h, h.agent, target.fileId, { amount: '1000' });
     const twiceCancelled = await post(h, h.agent, target.fileId, { amount: '1000' });
-    await h.call(h.manager, 'POST', `/collections/${twiceCancelled.body['id'] as string}/cancel`, { reason: 'ilk iptal' });
+    await h.call(h.accounting, 'POST', `/collections/${twiceCancelled.body['id'] as string}/cancel`, { reason: 'ilk iptal' });
 
     // A plan replaced by a newer one (restructuring, §25 — no API yet) leaves
     // no ACTIVE plan; simulated here directly, since nothing else reaches it.
@@ -174,7 +174,7 @@ describe('GET /collections/:id', () => {
     const seen: string[] = [];
     for (const [label, id] of cases) {
       const { correctionBlockers } = await detailOf(id);
-      const res = await h.call(h.manager, 'POST', `/collections/${id}/cancel`, { reason: 'parity check' });
+      const res = await h.call(h.accounting, 'POST', `/collections/${id}/cancel`, { reason: 'parity check' });
       if (correctionBlockers.length === 0) {
         expect(res.status, `${label}: no blockers, so the engine must accept`).toBe(200);
       } else {

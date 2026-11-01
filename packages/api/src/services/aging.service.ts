@@ -157,16 +157,38 @@ const completeSettledFiles = async (fileIds: string[], now: Date): Promise<numbe
   return completed;
 };
 
-export type AgingTaskGeneratorResult = { tasksCreated: number; skippedUnassigned: number };
+export type AgingTaskGeneratorResult = { tasksCreated: number; skippedUnassigned: number; skippedOpenTask: number };
 
-// §12.2 aging-task-generator (00:15) — "create overdue tasks for newly
-// entered buckets". Idempotency is the CRITICAL requirement here: sourceKey
-// is OVERDUE:<installmentId>:<bucketCode>, unique per installment+bucket
-// pair, so an installment sitting in the same bucket across multiple runs
-// never accumulates duplicate tasks — only crossing into a *new* bucket
-// produces a new sourceKey and therefore a new task. Each chunk is one
-// createMany with skipDuplicates (INSERT ... ON CONFLICT DO NOTHING), whose
-// count is exactly the tasks that didn't exist yet.
+// §21 Öncelik by how late the installment is (the §20 class it is in): the
+// later, the more urgent. Legacy / unknown codes: NORMAL.
+const PRIORITY_BY_CLASS: Readonly<Record<string, 'NORMAL' | 'HIGH' | 'URGENT'>> = {
+  NEW_OVERDUE: 'NORMAL',
+  FIRST_FOLLOW_UP: 'NORMAL',
+  SECOND_FOLLOW_UP: 'HIGH',
+  CRITICAL_30: 'HIGH',
+  HIGH_RISK: 'URGENT',
+  VERY_HIGH_RISK: 'URGENT',
+  LEGAL_CANDIDATE: 'URGENT',
+};
+
+// §12.2 aging-task-generator (00:15) / §21 "Gecikme oluştuğunda sistem
+// otomatik görev oluşturmalıdır" — "create overdue tasks for newly entered
+// buckets". The buckets are the §20 gecikme sınıfları from Sistem Ayarları
+// (the worker passes readAgingClasses()). Idempotency is the CRITICAL
+// requirement here: sourceKey is OVERDUE:<installmentId>:<bucketCode>,
+// unique per installment+bucket pair, so an installment sitting in the same
+// bucket across multiple runs never accumulates duplicate tasks — only
+// crossing into a *new* bucket produces a new sourceKey and therefore a new
+// task. Each chunk is one createMany with skipDuplicates (INSERT ... ON
+// CONFLICT DO NOTHING), whose count is exactly the tasks that didn't exist
+// yet.
+//
+// And never a second OPEN task for the same installment: while the
+// automatic task raised for it is still OPEN / IN_PROGRESS, a new class
+// adds nothing (skippedOpenTask). Without this, editing the class ranges in
+// Sistem Ayarları — or the switch from the earlier bucket codes to the §20
+// classes — would hand every overdue installment a second task for the
+// same lateness.
 export const agingTaskGenerator = async (
   today: LocalDate,
   now: Date,
@@ -175,6 +197,7 @@ export const agingTaskGenerator = async (
 ): Promise<AgingTaskGeneratorResult> => {
   let tasksCreated = 0;
   let skippedUnassigned = 0;
+  let skippedOpenTask = 0;
   let cursor: string | undefined;
   const taskDueDate = new Date(Date.UTC(today.year, today.month - 1, today.day));
 
@@ -182,7 +205,9 @@ export const agingTaskGenerator = async (
     const chunk = await prisma.installment.findMany({
       where: {
         status: { in: ['OVERDUE', 'PARTIAL_OVERDUE'] },
-        plan: { status: 'ACTIVE' },
+        // ACTIVE files only: a written-off file keeps its plan as history and
+        // must not get collection calls.
+        plan: { status: 'ACTIVE', file: { status: 'ACTIVE' } },
         ...(cursor !== undefined ? { id: { gt: cursor } } : {}),
       },
       select: {
@@ -197,6 +222,17 @@ export const agingTaskGenerator = async (
     const last = chunk.at(-1);
     if (!last) break;
     cursor = last.id;
+
+    // Installments of this chunk that already have an open automatic task.
+    const open = await prisma.collectionTask.findMany({
+      where: {
+        autoCreated: true,
+        status: { in: ['OPEN', 'IN_PROGRESS'] },
+        OR: chunk.map((i) => ({ sourceKey: { startsWith: `OVERDUE:${i.id}:` } })),
+      },
+      select: { sourceKey: true },
+    });
+    const withOpenTask = new Set(open.map((t) => t.sourceKey?.split(':')[1]));
 
     const tasks: Prisma.CollectionTaskCreateManyInput[] = [];
     for (const installment of chunk) {
@@ -217,12 +253,18 @@ export const agingTaskGenerator = async (
         continue;
       }
 
+      if (withOpenTask.has(installment.id)) {
+        skippedOpenTask += 1;
+        continue;
+      }
+
       tasks.push({
         customerId: file.customerId,
         fileId: file.id,
         type: 'OVERDUE_CALL',
         dueDate: taskDueDate,
         ownerId: file.assignedUserId,
+        priority: PRIORITY_BY_CLASS[bucket] ?? 'NORMAL',
         autoCreated: true,
         sourceKey: `OVERDUE:${installment.id}:${bucket}`,
       });
@@ -236,5 +278,5 @@ export const agingTaskGenerator = async (
     if (chunk.length < chunkSize) break;
   }
 
-  return { tasksCreated, skippedUnassigned };
+  return { tasksCreated, skippedUnassigned, skippedOpenTask };
 };

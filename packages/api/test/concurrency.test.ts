@@ -31,6 +31,7 @@ const N = 10;
 
 let branch: { id: string };
 let agent: { id: string };
+let accountant: { id: string };
 let customer: { id: string };
 
 const minorUnits = (d: Prisma.Decimal): bigint => BigInt(d.mul(100).toFixed(0));
@@ -78,6 +79,13 @@ beforeAll(async () => {
   agent = await prisma.user.create({
     data: { email: `${FIXTURE_TAG.toLowerCase()}@example.com`, passwordHash: 'x', fullName: 'Concurrency Test Agent', role: Role.COLLECTION_AGENT, branchId: branch.id },
   });
+  // Cancelling is ACCOUNTING / GENERAL_MANAGER with the COLLECTION_CANCEL
+  // grant, checked in the service too — the race needs a genuinely allowed
+  // canceller, not the agent.
+  accountant = await prisma.user.create({
+    data: { email: `${FIXTURE_TAG.toLowerCase()}-acc@example.com`, passwordHash: 'x', fullName: 'Concurrency Test Accountant', role: Role.ACCOUNTING },
+  });
+  await prisma.userPermission.create({ data: { userId: accountant.id, permission: 'COLLECTION_CANCEL', grantedBy: accountant.id } });
   customer = await prisma.customer.create({
     data: { customerNo: `${FIXTURE_TAG}-C`, type: 'INDIVIDUAL', fullName: 'Concurrency Test Customer', phone: uniqueTestPhone(), branchId: branch.id, assignedUserId: agent.id },
   });
@@ -86,6 +94,8 @@ beforeAll(async () => {
 afterAll(async () => {
   await prisma.customer.delete({ where: { id: customer.id } });
   await prisma.user.delete({ where: { id: agent.id } });
+  await prisma.userPermission.deleteMany({ where: { userId: accountant.id } });
+  await prisma.user.delete({ where: { id: accountant.id } });
   await prisma.branch.delete({ where: { id: branch.id } });
   await prisma.$disconnect();
 });
@@ -250,6 +260,7 @@ describe('lock ordering — postCollection racing cancelCollection on one Receiv
       // The interleaving is timing-dependent, so it is run for several
       // rounds on a fresh file each time rather than trusted to one attempt.
       const ROUNDS = 15;
+      const cancellerAuth = { userId: accountant.id, role: Role.ACCOUNTING, branchId: null, sessionId: randomUUID() };
       const auth = { userId: agent.id, role: Role.COLLECTION_AGENT, branchId: branch.id, sessionId: randomUUID() };
       const today = { year: new Date().getUTCFullYear(), month: new Date().getUTCMonth() + 1, day: new Date().getUTCDate() };
 
@@ -283,7 +294,7 @@ describe('lock ordering — postCollection racing cancelCollection on one Receiv
             { ip: null, userAgent: null },
             new Date(),
           ),
-          cancelCollection(auth, seed.id, 'lock-order race test', undefined, { ip: null, userAgent: null }, new Date()),
+          cancelCollection(cancellerAuth, seed.id, 'lock-order race test', undefined, { ip: null, userAgent: null }, new Date()),
         ]);
 
         const failures = results.flatMap((r) => (r.status === 'rejected' ? [r.reason as unknown] : []));

@@ -8,7 +8,7 @@ import type { Permission as PermissionType, PrismaClient, Role as RoleType } fro
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 // SYSTEM_ADMIN user & permission management — through the real app (auth,
-// liveness, MFA, RBAC incl. step-up, validation, idempotency, error
+// liveness, RBAC, validation, idempotency, error
 // middleware) against live Postgres and Redis. Two questions throughout:
 // can anyone but a SYSTEM_ADMIN do this, and does every action leave a
 // complete audit row?
@@ -30,13 +30,11 @@ let server: Server;
 let baseUrl: string;
 let closeAll: () => Promise<void>;
 let resetAuthRateLimits: () => Promise<void>;
-let generateTotpCode: typeof import('../src/security/totp.js').generateTotpCode;
 
 type Actor = { id: string; token: string; sessionId: string };
 let branch: { id: string };
 let inactiveBranch: { id: string };
-let admin: Actor; // fresh step-up
-let adminNoStepUp: Actor; // same admin, a session without step-up
+let admin: Actor;
 let agent: Actor;
 let manager: Actor;
 let accounting: Actor;
@@ -70,11 +68,10 @@ const call = async (
 const makeActor = async (
   role: RoleType,
   name: string,
-  opts: { stepUp?: boolean; existingUserId?: string; totpSecret?: string } = {},
+  opts: { existingUserId?: string } = {},
 ): Promise<Actor> => {
   const { signAccessToken } = await import('../src/security/jwt.js');
   const { hashPassword } = await import('../src/security/password.js');
-  const { encrypt } = await import('../src/security/encryption.js');
   const branchScoped = role === Role.COLLECTION_AGENT || role === Role.BRANCH_MANAGER;
   const userId =
     opts.existingUserId ??
@@ -86,7 +83,6 @@ const makeActor = async (
           fullName: `${TAG} ${name}`,
           role,
           branchId: branchScoped ? branch.id : null,
-          ...(opts.totpSecret ? { totpSecret: encrypt(opts.totpSecret), totpEnabled: true } : {}),
         },
       })
     ).id;
@@ -98,8 +94,6 @@ const makeActor = async (
       refreshTokenHash: `${TAG}-${name}-${randomUUID()}`,
       familyId: randomUUID(),
       expiresAt: new Date(now.getTime() + 60 * 60 * 1000),
-      mfaAt: now,
-      ...(opts.stepUp === false ? {} : { stepUpAt: now }),
     },
   });
   const token = await signAccessToken({
@@ -107,7 +101,6 @@ const makeActor = async (
     role,
     branchId: branchScoped ? branch.id : null,
     sessionId: session.id,
-    mfa: true,
   });
   return { id: userId, token, sessionId: session.id };
 };
@@ -124,7 +117,7 @@ const expectCompleteAuditRow = (row: { ip: string | null; userAgent: string | nu
   expect(row?.requestId).toBeTruthy();
 };
 
-// Socket.IO over long-polling (no client library needed): see mfa.routes.test.ts.
+// Socket.IO over long-polling (no client library needed).
 const openSocket = async (token: string): Promise<string> => {
   const open = await fetch(`${baseUrl}/socket.io/?EIO=4&transport=polling`);
   const sid = (JSON.parse((await open.text()).slice(1)) as { sid: string }).sid;
@@ -151,7 +144,6 @@ const socketWasDisconnected = async (url: string): Promise<boolean> => {
 beforeAll(async () => {
   ({ prisma } = await import('../src/db.js'));
   ({ Role, Permission } = await import('@prisma/client'));
-  ({ generateTotpCode } = await import('../src/security/totp.js'));
   const { createApp } = await import('../src/app.js');
   const { initSocketServer } = await import('../src/realtime/socket.js');
   const { closeEmitter } = await import('../src/realtime/emitter.js');
@@ -180,7 +172,6 @@ beforeAll(async () => {
   inactiveBranch = await prisma.branch.create({ data: { code: `${TAG}-X`, name: `${TAG} Closed`, isActive: false } });
 
   admin = await makeActor(Role.SYSTEM_ADMIN, 'admin');
-  adminNoStepUp = await makeActor(Role.SYSTEM_ADMIN, 'admin', { stepUp: false, existingUserId: admin.id });
   agent = await makeActor(Role.COLLECTION_AGENT, 'agent');
   manager = await makeActor(Role.BRANCH_MANAGER, 'manager');
   accounting = await makeActor(Role.ACCOUNTING, 'accounting');
@@ -197,7 +188,6 @@ beforeEach(async () => {
 afterAll(async () => {
   const created = await prisma.user.findMany({ where: { email: { in: createdEmails } }, select: { id: true } });
   const ids = [...userIds, ...created.map((u) => u.id)];
-  await prisma.recoveryCode.deleteMany({ where: { userId: { in: ids } } });
   await prisma.userPermission.deleteMany({ where: { userId: { in: ids } } });
   await prisma.idempotencyRecord.deleteMany({ where: { userId: { in: ids } } });
   await prisma.session.deleteMany({ where: { userId: { in: ids } } });
@@ -247,7 +237,12 @@ describe('only a SYSTEM_ADMIN can reach user management (GENERAL_MANAGER: remote
       path: `/admin/users/${gm.id}/permissions/DEBT_WRITE_OFF/revoke`,
       body: { reason: 'deny test' },
     },
-    { name: 'reset 2FA', method: 'POST', path: `/admin/users/${gm.id}/totp/reset`, body: { reason: 'deny test' } },
+    {
+      name: 'grant missing permissions',
+      method: 'POST',
+      path: `/admin/users/${accounting.id}/permissions/grant-missing`,
+      body: { reason: 'deny test' },
+    },
     { name: 'change role/branch', method: 'POST', path: `/admin/users/${agent.id}/access`, body: { role: 'GENERAL_MANAGER', reason: 'deny test' } },
     { name: 'reset password', method: 'POST', path: `/admin/users/${agent.id}/password-reset`, body: { reason: 'deny test' } },
     { name: 'deactivate user', method: 'POST', path: `/admin/users/${agent.id}/deactivate`, body: { reason: 'deny test' } },
@@ -256,7 +251,7 @@ describe('only a SYSTEM_ADMIN can reach user management (GENERAL_MANAGER: remote
   ];
 
   it.each(['agent', 'manager', 'accounting', 'gm'] as const)(
-    '%s (MFA-verified, fresh step-up; gm holding every permission) gets 403 ROLE_NOT_ELIGIBLE on every route it is not eligible for, audited, with no effect',
+    '%s (gm holding every permission) gets 403 ROLE_NOT_ELIGIBLE on every route it is not eligible for, audited, with no effect',
     async (who) => {
       const actor = { agent, manager, accounting, gm }[who];
       const deniedBefore = await prisma.auditLog.count({ where: { action: 'authz.permission_denied', userId: actor.id } });
@@ -292,31 +287,20 @@ describe('only a SYSTEM_ADMIN can reach user management (GENERAL_MANAGER: remote
       expect(res.status, route.name).toBe(401);
     }
   });
-
-  it('a SYSTEM_ADMIN without a fresh step-up is refused the security-sensitive routes only', async () => {
-    for (const route of routes().filter((r) => ['grant permission', 'revoke permission', 'reset 2FA', 'change role/branch', 'reset password'].includes(r.name))) {
-      const res = await call(route.method, route.path, { token: adminNoStepUp.token, body: route.body, idempotent: true });
-      expect(res.status, route.name).toBe(403);
-      expect(res.body.error?.code, route.name).toBe('STEP_UP_REQUIRED');
-    }
-    expect((await call('GET', '/admin/users', { token: adminNoStepUp.token })).status).toBe(200);
-  });
 });
 
 // ── Create user ────────────────────────────────────────────────────────────
 
 describe('user detail', () => {
-  it('returns the admin DTO — permissions included, no password hash or TOTP secret — and 404 for an unknown id', async () => {
+  it('returns the admin DTO — permissions included, no password hash — and 404 for an unknown id', async () => {
     const res = await call('GET', `/admin/users/${gm.id}`, { token: admin.token });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ id: gm.id, role: 'GENERAL_MANAGER', isActive: true });
     expect(Array.isArray(res.body['permissions'])).toBe(true);
     expect((res.body['permissions'] as unknown[]).length).toBeGreaterThan(0);
-    for (const secret of ['passwordHash', 'totpSecret', 'refreshTokenHash']) {
+    for (const secret of ['passwordHash', 'refreshTokenHash']) {
       expect(Object.keys(res.body)).not.toContain(secret);
     }
-    // A plain read: no step-up needed.
-    expect((await call('GET', `/admin/users/${gm.id}`, { token: adminNoStepUp.token })).status).toBe(200);
     expect((await call('GET', `/admin/users/${randomUUID()}`, { token: admin.token })).status).toBe(404);
     expect((await call('GET', '/admin/users/not-a-uuid', { token: admin.token })).status).toBe(400);
   });
@@ -326,12 +310,12 @@ describe('creating users', () => {
   it('creates an agent in a branch; the one-time password works; the audit row is complete and holds no secret', async () => {
     const newEmail = email('new-agent');
     const res = await call('POST', '/admin/users', {
-      token: adminNoStepUp.token, // onboarding doesn't need step-up
+      token: admin.token,
       body: { email: newEmail, fullName: 'New Agent', role: 'COLLECTION_AGENT', branchId: branch.id },
       idempotent: true,
     });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    const user = res.body['user'] as { id: string; role: string; branchId: string; totpEnabled: boolean };
+    const user = res.body['user'] as { id: string; role: string; branchId: string };
     const temporaryPassword = res.body['temporaryPassword'] as string;
     expect(user.role).toBe('COLLECTION_AGENT');
     expect(user.branchId).toBe(branch.id);
@@ -362,7 +346,7 @@ describe('creating users', () => {
     expect(rowJson).not.toMatch(/argon2/);
   });
 
-  it('a newly created privileged user is sent to 2FA enrollment at first login, never straight in', async () => {
+  it('a newly created privileged user signs in with the password alone, straight to the password change', async () => {
     const newEmail = email('new-accounting');
     const res = await call('POST', '/admin/users', {
       token: admin.token,
@@ -371,8 +355,9 @@ describe('creating users', () => {
     });
     expect(res.status).toBe(201);
     const signIn = await login(newEmail, res.body['temporaryPassword'] as string);
-    expect(signIn.body['enrollmentRequired']).toBe(true);
-    expect(signIn.body['accessToken']).toBeUndefined();
+    expect(signIn.status).toBe(200);
+    expect(typeof signIn.body['accessToken']).toBe('string');
+    expect((signIn.body['user'] as { mustChangePassword: boolean }).mustChangePassword).toBe(true);
   });
 
   it('rejects invalid role/branch combinations, unknown or closed branches, duplicate emails, and missing idempotency keys', async () => {
@@ -399,47 +384,47 @@ describe('creating users', () => {
 // ── Permissions ────────────────────────────────────────────────────────────
 
 describe('granting and revoking permissions', () => {
-  // A real PERM+2FA route, used to prove the grant takes effect: before the
-  // grant RBAC stops the manager (PERMISSION_MISSING); after it, the request
-  // gets past RBAC to the service (404 — no such collection).
-  const managerCancels = () =>
-    call('POST', `/collections/${randomUUID()}/cancel`, { token: manager.token, body: { reason: 'probe' }, idempotent: true });
+  // A real PERM route, used to prove the grant takes effect: before the
+  // grant RBAC stops the accountant (PERMISSION_MISSING); after it, the
+  // request gets past RBAC to the service (404 — no such collection).
+  const accountingCancels = () =>
+    call('POST', `/collections/${randomUUID()}/cancel`, { token: accounting.token, body: { reason: 'probe' }, idempotent: true });
 
   it('grant opens the operation on the very next request, revoke closes it; both fully audited', async () => {
-    const before = await managerCancels();
+    const before = await accountingCancels();
     expect(before.body.error?.code).toBe('PERMISSION_MISSING');
 
-    const grant = await call('POST', `/admin/users/${manager.id}/permissions`, {
+    const grant = await call('POST', `/admin/users/${accounting.id}/permissions`, {
       token: admin.token,
       body: { permission: 'COLLECTION_CANCEL', reason: 'covering branch audit week' },
       idempotent: true,
     });
     expect(grant.status, JSON.stringify(grant.body)).toBe(200);
-    expect((await managerCancels()).status).toBe(404);
+    expect((await accountingCancels()).status).toBe(404);
 
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-    const regrant = await call('POST', `/admin/users/${manager.id}/permissions`, {
+    const regrant = await call('POST', `/admin/users/${accounting.id}/permissions`, {
       token: admin.token,
       body: { permission: 'COLLECTION_CANCEL', expiresAt, reason: 'limit to one week' },
       idempotent: true,
     });
     expect(regrant.status).toBe(200);
 
-    const revoke = await call('POST', `/admin/users/${manager.id}/permissions/COLLECTION_CANCEL/revoke`, {
+    const revoke = await call('POST', `/admin/users/${accounting.id}/permissions/COLLECTION_CANCEL/revoke`, {
       token: admin.token,
       body: { reason: 'audit week over' },
       idempotent: true,
     });
     expect(revoke.status).toBe(200);
-    expect((await managerCancels()).body.error?.code).toBe('PERMISSION_MISSING');
+    expect((await accountingCancels()).body.error?.code).toBe('PERMISSION_MISSING');
 
-    const entityId = `${manager.id}:COLLECTION_CANCEL`;
+    const entityId = `${accounting.id}:COLLECTION_CANCEL`;
     const grants = await auditRows('permission.grant', entityId);
     expect(grants).toHaveLength(2);
     for (const row of grants) expectCompleteAuditRow(row);
     expect(grants[0]?.note).toBe('covering branch audit week');
     expect(grants[0]?.oldValue).toBeNull();
-    expect(grants[0]?.newValue).toMatchObject({ targetUserId: manager.id, permission: 'COLLECTION_CANCEL', grantedBy: admin.id });
+    expect(grants[0]?.newValue).toMatchObject({ targetUserId: accounting.id, permission: 'COLLECTION_CANCEL', grantedBy: admin.id });
     expect(grants[1]?.oldValue).toMatchObject({ permission: 'COLLECTION_CANCEL', expiresAt: null });
     expect(grants[1]?.newValue).toMatchObject({ expiresAt });
 
@@ -449,20 +434,67 @@ describe('granting and revoking permissions', () => {
     expect(revoked?.oldValue).toMatchObject({ permission: 'COLLECTION_CANCEL', grantedBy: admin.id, expiresAt });
   });
 
+  it('follows the matrix: cancel/close grants are accounting’s and the GM’s; change-request rights are grantable to branch staff (client 2026-11-01)', async () => {
+    const grant = (userId: string, permission: string) =>
+      call('POST', `/admin/users/${userId}/permissions`, { token: admin.token, body: { permission, reason: 'matrix check' }, idempotent: true });
+    // Still accounting's / the GM's only (2026-10-29).
+    for (const permission of ['COLLECTION_CANCEL', 'FILE_CLOSE', 'DEBT_REDUCE_APPROVE', 'DEBT_WRITE_OFF_APPROVE']) {
+      const res = await grant(manager.id, permission);
+      expect(res.status, permission).toBe(422);
+      expect(res.body.error?.code, permission).toBe('PERMISSION_NOT_APPLICABLE');
+    }
+    // Grants decide (2026-11-01): a branch manager may request all three
+    // and approve vade changes (§34).
+    for (const permission of ['DUE_DATE_CHANGE', 'DEBT_REDUCE', 'DEBT_WRITE_OFF', 'DUE_DATE_CHANGE_APPROVE']) {
+      expect((await grant(manager.id, permission)).status, permission).toBe(200);
+    }
+    for (const permission of ['DEBT_REDUCE', 'DEBT_WRITE_OFF', 'FILE_CLOSE', 'DUE_DATE_CHANGE']) {
+      expect((await grant(accounting.id, permission)).status, permission).toBe(200);
+    }
+    // Accounting requests but never approves (§34).
+    for (const permission of ['DUE_DATE_CHANGE_APPROVE', 'DEBT_REDUCE_APPROVE', 'DEBT_WRITE_OFF_APPROVE']) {
+      expect((await grant(accounting.id, permission)).body.error?.code, permission).toBe('PERMISSION_NOT_APPLICABLE');
+    }
+    await prisma.userPermission.deleteMany({ where: { userId: { in: [accounting.id, manager.id] } } });
+  });
+
+  it('a branch manager’s grant from before 2026-10-29 is still listed and can be revoked, audited', async () => {
+    // Written directly: the API no longer accepts it, but rows from before
+    // the decision exist. They are inert (role is checked first — see
+    // role-restrictions.routes.test.ts); the admin screen shows them as
+    // "Etkisiz" and offers to revoke.
+    await prisma.userPermission.create({ data: { userId: manager.id, permission: 'FILE_CLOSE', grantedBy: admin.id } });
+    const detail = await call('GET', `/admin/users/${manager.id}`, { token: admin.token });
+    expect(detail.status).toBe(200);
+    expect(JSON.stringify(detail.body)).toContain('FILE_CLOSE');
+
+    const revoke = await call('POST', `/admin/users/${manager.id}/permissions/FILE_CLOSE/revoke`, {
+      token: admin.token,
+      body: { reason: 'role no longer eligible' },
+      idempotent: true,
+    });
+    expect(revoke.status, JSON.stringify(revoke.body)).toBe(200);
+    expect(await prisma.userPermission.count({ where: { userId: manager.id } })).toBe(0);
+    const [row] = await auditRows('permission.revoke', `${manager.id}:FILE_CLOSE`);
+    expectCompleteAuditRow(row);
+  });
+
   it('refuses grants that could never be used, grants to oneself, past expiries, and revoking what was never granted', async () => {
     const grant = (userId: string, body: unknown) =>
       call('POST', `/admin/users/${userId}/permissions`, { token: admin.token, body, idempotent: true });
 
-    const toAgent = await grant(agent.id, { permission: 'DEBT_WRITE_OFF', reason: 'should fail' });
+    const toAgent = await grant(agent.id, { permission: 'COLLECTION_CANCEL', reason: 'should fail' });
     expect(toAgent.body.error?.code).toBe('PERMISSION_NOT_APPLICABLE');
+    const approveToAgent = await grant(agent.id, { permission: 'DUE_DATE_CHANGE_APPROVE', reason: 'should fail' });
+    expect(approveToAgent.body.error?.code).toBe('PERMISSION_NOT_APPLICABLE');
 
     const toSelf = await grant(admin.id, { permission: 'DEBT_WRITE_OFF', reason: 'should fail' });
     expect(toSelf.body.error?.code).toBe('CANNOT_TARGET_SELF');
 
-    const past = await grant(manager.id, { permission: 'FILE_CLOSE', expiresAt: '2020-01-01T00:00:00Z', reason: 'should fail' });
+    const past = await grant(accounting.id, { permission: 'FILE_CLOSE', expiresAt: '2020-01-01T00:00:00Z', reason: 'should fail' });
     expect(past.body.error?.code).toBe('EXPIRY_IN_PAST');
 
-    const notGranted = await call('POST', `/admin/users/${manager.id}/permissions/FILE_CLOSE/revoke`, {
+    const notGranted = await call('POST', `/admin/users/${accounting.id}/permissions/FILE_CLOSE/revoke`, {
       token: admin.token,
       body: { reason: 'nothing to revoke' },
       idempotent: true,
@@ -474,6 +506,201 @@ describe('granting and revoking permissions', () => {
 });
 
 // ── Sessions ───────────────────────────────────────────────────────────────
+
+// ── Role default permissions (client decision, 2026-10) ────────────────────
+// Each role's DEFAULT permissions (client decisions 2026-10 and 2026-11-01):
+// ACCOUNTING its six (it requests changes, never approves them), the GM
+// every permission including the three approve grants, a branch manager
+// vade-change approval, an agent none. Granted on create / role change when
+// asked (grantRoleDefaults), flagged as missingPermissions otherwise, and
+// topped up in one click (grant-missing). Each grant is audited like a
+// manual one.
+
+// Literals: Permission is imported in beforeAll, after the env is set.
+const ACCOUNTING_PERMISSIONS = ['DEBT_REDUCE', 'DEBT_WRITE_OFF', 'COLLECTION_CANCEL', 'REFUND_ISSUE', 'DUE_DATE_CHANGE', 'FILE_CLOSE'].sort();
+const sorted = (v: unknown): string[] => [...(v as string[])].sort();
+
+describe('role default permissions', () => {
+  const create = (body: Record<string, unknown>) => call('POST', '/admin/users', { token: admin.token, body, idempotent: true });
+  const heldBy = async (userId: string): Promise<string[]> =>
+    (await prisma.userPermission.findMany({ where: { userId } })).map((p) => p.permission).sort();
+
+  it('creating an ACCOUNTING user with grantRoleDefaults grants all six of its permissions, each audited in the same request', async () => {
+    const res = await create({ email: email('acc-defaults'), fullName: 'Acc Defaults', role: 'ACCOUNTING', grantRoleDefaults: true });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const user = res.body['user'] as { id: string; missingPermissions: string[] };
+    expect(sorted(res.body['permissionsGranted'])).toEqual(ACCOUNTING_PERMISSIONS);
+    expect(user.missingPermissions).toEqual([]);
+    expect(await heldBy(user.id)).toEqual(ACCOUNTING_PERMISSIONS);
+
+    const [created] = await auditRows('user.create', user.id);
+    for (const permission of ACCOUNTING_PERMISSIONS) {
+      const [row] = await auditRows('permission.grant', `${user.id}:${permission}`);
+      expectCompleteAuditRow(row);
+      expect(row?.newValue).toMatchObject({ targetUserId: user.id, permission, grantedBy: admin.id, expiresAt: null });
+      expect(row?.note).toContain('varsayılan');
+      // Same request (and transaction) as the create itself.
+      expect(row?.requestId).toBe(created?.requestId);
+    }
+  });
+
+  it('a GENERAL_MANAGER gets all eleven (incl. the three approve grants); an agent with the box ticked gets none (it has no defaults)', async () => {
+    const owner = await create({ email: email('gm-defaults'), fullName: 'GM Defaults', role: 'GENERAL_MANAGER', grantRoleDefaults: true });
+    expect(owner.status, JSON.stringify(owner.body)).toBe(201);
+    expect(sorted(owner.body['permissionsGranted'])).toEqual(Object.values(Permission).sort());
+
+    const agentRes = await create({ email: email('agent-defaults'), fullName: 'Agent Defaults', role: 'COLLECTION_AGENT', branchId: branch.id, grantRoleDefaults: true });
+    expect(agentRes.status, JSON.stringify(agentRes.body)).toBe(201);
+    expect(agentRes.body['permissionsGranted']).toEqual([]);
+    expect(await heldBy((agentRes.body['user'] as { id: string }).id)).toEqual([]);
+  });
+
+  it('a BRANCH_MANAGER with the box ticked gets vade-change approval only', async () => {
+    const res = await create({ email: email('bm-defaults'), fullName: 'BM Defaults', role: 'BRANCH_MANAGER', branchId: branch.id, grantRoleDefaults: true });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body['permissionsGranted']).toEqual(['DUE_DATE_CHANGE_APPROVE']);
+    expect((res.body['user'] as { missingPermissions: string[] }).missingPermissions).toEqual([]);
+  });
+
+  it('without the flag nothing is granted, and the user is flagged with every missing permission ("Eksik yetki")', async () => {
+    const res = await create({ email: email('acc-bare'), fullName: 'Acc Bare', role: 'ACCOUNTING' });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const user = res.body['user'] as { id: string; missingPermissions: string[] };
+    expect(res.body['permissionsGranted']).toEqual([]);
+    expect(sorted(user.missingPermissions)).toEqual(ACCOUNTING_PERMISSIONS);
+    expect(await heldBy(user.id)).toEqual([]);
+
+    const list = await call('GET', '/admin/users?role=ACCOUNTING&pageSize=100', { token: admin.token });
+    const listed = (list.body['items'] as Array<{ id: string; missingPermissions: string[] }>).find((u) => u.id === user.id);
+    expect(sorted(listed?.missingPermissions)).toEqual(ACCOUNTING_PERMISSIONS);
+    // Roles with no default permissions are never flagged.
+    const agentDetail = await call('GET', `/admin/users/${agent.id}`, { token: admin.token });
+    expect(agentDetail.body['missingPermissions']).toEqual([]);
+    // A branch manager without vade-change approval is (2026-11-01).
+    const managerDetail = await call('GET', `/admin/users/${manager.id}`, { token: admin.token });
+    expect(managerDetail.body['missingPermissions']).toEqual(['DUE_DATE_CHANGE_APPROVE']);
+  });
+
+  it('a role change to GENERAL_MANAGER with grantRoleDefaults grants what the new role lacks, audited with the role change', async () => {
+    const target = await makeActor(Role.ACCOUNTING, `to-gm-${randomUUID().slice(0, 4)}`);
+    await prisma.userPermission.create({ data: { userId: target.id, permission: Permission.REFUND_ISSUE, grantedBy: admin.id } });
+
+    const res = await call('POST', `/admin/users/${target.id}/access`, {
+      token: admin.token,
+      body: { role: 'GENERAL_MANAGER', reason: 'genel müdür oldu', grantRoleDefaults: true },
+      idempotent: true,
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const expectedGranted = Object.values(Permission).filter((p) => p !== Permission.REFUND_ISSUE).sort();
+    expect(sorted(res.body['permissionsGranted'])).toEqual(expectedGranted);
+    expect((res.body['user'] as { missingPermissions: string[] }).missingPermissions).toEqual([]);
+    expect(await heldBy(target.id)).toEqual(Object.values(Permission).sort());
+
+    const [audit] = await auditRows('user.role_change', target.id);
+    expect(sorted((audit?.newValue as { permissionsGranted: string[] }).permissionsGranted)).toEqual(expectedGranted);
+    // The grant it already held is not re-granted (no second audit row).
+    expect(await auditRows('permission.grant', `${target.id}:REFUND_ISSUE`)).toHaveLength(0);
+    for (const permission of expectedGranted) {
+      expectCompleteAuditRow((await auditRows('permission.grant', `${target.id}:${permission}`))[0]);
+    }
+  });
+
+  it('a role change without the flag grants nothing', async () => {
+    const target = await makeActor(Role.ACCOUNTING, `to-gm-bare-${randomUUID().slice(0, 4)}`);
+    const res = await call('POST', `/admin/users/${target.id}/access`, {
+      token: admin.token,
+      body: { role: 'GENERAL_MANAGER', reason: 'genel müdür oldu' },
+      idempotent: true,
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body['permissionsGranted']).toEqual([]);
+    expect(sorted((res.body['user'] as { missingPermissions: string[] }).missingPermissions)).toEqual(Object.values(Permission).sort());
+  });
+});
+
+describe('"Eksik yetkileri ver" — POST /admin/users/:userId/permissions/grant-missing', () => {
+  const grantMissing = (userId: string, body: Record<string, unknown> = { reason: 'varsayılan yetkiler tamamlandı' }) =>
+    call('POST', `/admin/users/${userId}/permissions/grant-missing`, { token: admin.token, body, idempotent: true });
+
+  it('grants exactly what is missing — an expired grant is renewed without expiry — and a second click is a no-op', async () => {
+    const target = await makeActor(Role.ACCOUNTING, `missing-${randomUUID().slice(0, 4)}`);
+    await prisma.userPermission.createMany({
+      data: [
+        { userId: target.id, permission: Permission.COLLECTION_CANCEL, grantedBy: admin.id },
+        { userId: target.id, permission: Permission.FILE_CLOSE, grantedBy: admin.id, expiresAt: new Date(Date.now() - 60_000) },
+      ],
+    });
+
+    const first = await grantMissing(target.id);
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    const expected = ACCOUNTING_PERMISSIONS.filter((p) => p !== Permission.COLLECTION_CANCEL);
+    expect(sorted(first.body['permissionsGranted'])).toEqual(expected);
+    expect((first.body['user'] as { missingPermissions: string[] }).missingPermissions).toEqual([]);
+
+    const fileClose = await prisma.userPermission.findUniqueOrThrow({
+      where: { userId_permission: { userId: target.id, permission: Permission.FILE_CLOSE } },
+    });
+    expect(fileClose.expiresAt).toBeNull();
+    const [renewal] = await auditRows('permission.grant', `${target.id}:FILE_CLOSE`);
+    expectCompleteAuditRow(renewal);
+    expect(renewal?.oldValue).toMatchObject({ permission: 'FILE_CLOSE' });
+    expect(renewal?.note).toContain('varsayılan yetkiler tamamlandı');
+
+    const grantsBefore = await prisma.auditLog.count({ where: { action: 'permission.grant', entityId: { startsWith: `${target.id}:` } } });
+    const second = await grantMissing(target.id);
+    expect(second.status).toBe(200);
+    expect(second.body['permissionsGranted']).toEqual([]);
+    expect(await prisma.auditLog.count({ where: { action: 'permission.grant', entityId: { startsWith: `${target.id}:` } } })).toBe(grantsBefore);
+  });
+
+  it('a GM missing the new approve grants (client 2026-11-01) is flagged with them and grant-missing tops them up', async () => {
+    const target = await makeActor(Role.GENERAL_MANAGER, `approve-${randomUUID().slice(0, 4)}`);
+    // A GM set up before the approve grants existed: every older permission.
+    const older = Object.values(Permission).filter((p) => !p.endsWith('_APPROVE') || p === Permission.RESTRUCTURE_APPROVE);
+    await prisma.userPermission.createMany({ data: older.map((permission) => ({ userId: target.id, permission, grantedBy: admin.id })) });
+    const detail = await call('GET', `/admin/users/${target.id}`, { token: admin.token });
+    const approveGrants = [Permission.DUE_DATE_CHANGE_APPROVE, Permission.DEBT_REDUCE_APPROVE, Permission.DEBT_WRITE_OFF_APPROVE].sort();
+    expect(sorted(detail.body['missingPermissions'])).toEqual(approveGrants);
+    const res = await grantMissing(target.id);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(sorted(res.body['permissionsGranted'])).toEqual(approveGrants);
+    for (const permission of approveGrants) expectCompleteAuditRow((await auditRows('permission.grant', `${target.id}:${permission}`))[0]);
+  });
+
+  it('individual revoke stays possible afterwards, and the user is flagged again', async () => {
+    const target = await makeActor(Role.GENERAL_MANAGER, `revoke-after-${randomUUID().slice(0, 4)}`);
+    expect((await grantMissing(target.id)).status).toBe(200);
+    const revoke = await call('POST', `/admin/users/${target.id}/permissions/LEGAL_TRANSFER/revoke`, {
+      token: admin.token,
+      body: { reason: 'hukuk işleri avukatta' },
+      idempotent: true,
+    });
+    expect(revoke.status, JSON.stringify(revoke.body)).toBe(200);
+    expect(revoke.body['missingPermissions']).toEqual([Permission.LEGAL_TRANSFER]);
+  });
+
+  it('two admins clicking at once grant each permission exactly once', async () => {
+    const target = await makeActor(Role.ACCOUNTING, `race-${randomUUID().slice(0, 4)}`);
+    const results = await Promise.all([grantMissing(target.id), grantMissing(target.id)]);
+    expect(results.map((r) => r.status)).toEqual([200, 200]);
+    expect(results.flatMap((r) => r.body['permissionsGranted'] as string[]).sort()).toEqual(ACCOUNTING_PERMISSIONS);
+    for (const permission of ACCOUNTING_PERMISSIONS) {
+      expect(await prisma.auditLog.count({ where: { action: 'permission.grant', entityId: `${target.id}:${permission}` } }), permission).toBe(1);
+    }
+  });
+
+  it('needs a reason; refused on one’s own account and on an inactive user', async () => {
+    const target = await makeActor(Role.ACCOUNTING, `refuse-${randomUUID().slice(0, 4)}`);
+    expect((await grantMissing(target.id, {})).status).toBe(400);
+    const self = await grantMissing(admin.id);
+    expect(self.body.error?.code).toBe('CANNOT_TARGET_SELF');
+    await prisma.user.update({ where: { id: target.id }, data: { isActive: false } });
+    const inactive = await grantMissing(target.id);
+    expect(inactive.status).toBe(422);
+    expect(inactive.body.error?.code).toBe('USER_INACTIVE');
+    expect(await prisma.userPermission.count({ where: { userId: target.id } })).toBe(0);
+  });
+});
 
 describe('editing a user’s name', () => {
   it('updates the name, returns the user and audits old name, new name and reason', async () => {
@@ -566,14 +793,16 @@ describe('changing a user’s role and branch', () => {
 
   it('promotes a branch manager to accounting: branch cleared, ineligible permissions revoked, sessions ended — all audited', async () => {
     const target = await makeActor(Role.BRANCH_MANAGER, `promote-${randomUUID().slice(0, 4)}`);
-    // DUE_DATE_CHANGE is a branch-manager/GM permission, COLLECTION_CANCEL one accounting may hold too.
+    // LEGAL_TRANSFER is the GM's alone; COLLECTION_CANCEL accounting may hold
+    // too. (Both are inert while the holder is a branch manager — rows from
+    // before the 2026-10-29 matrix, inserted directly.)
     await prisma.userPermission.createMany({
-      data: [Permission.DUE_DATE_CHANGE, Permission.COLLECTION_CANCEL].map((permission) => ({ userId: target.id, permission, grantedBy: admin.id })),
+      data: [Permission.LEGAL_TRANSFER, Permission.COLLECTION_CANCEL].map((permission) => ({ userId: target.id, permission, grantedBy: admin.id })),
     });
 
     const res = await change(admin, target.id, { role: 'ACCOUNTING', branchId: null });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(res.body['permissionsRevoked']).toEqual([Permission.DUE_DATE_CHANGE]);
+    expect(res.body['permissionsRevoked']).toEqual([Permission.LEGAL_TRANSFER]);
     expect(res.body['sessionsRevoked']).toBe(1);
     expect(res.body['user']).toMatchObject({ role: 'ACCOUNTING', branchId: null });
 
@@ -587,9 +816,9 @@ describe('changing a user’s role and branch', () => {
     const [audit] = await auditRows('user.role_change', target.id);
     expectCompleteAuditRow(audit);
     expect(audit?.oldValue).toEqual({ role: 'BRANCH_MANAGER', branchId: branch.id });
-    expect(audit?.newValue).toMatchObject({ role: 'ACCOUNTING', branchId: null, permissionsRevoked: ['DUE_DATE_CHANGE'], sessionsRevoked: 1 });
+    expect(audit?.newValue).toMatchObject({ role: 'ACCOUNTING', branchId: null, permissionsRevoked: ['LEGAL_TRANSFER'], sessionsRevoked: 1 });
     expect(audit?.note).toBe('görev değişikliği');
-    expect(await auditRows('permission.revoke', `${target.id}:DUE_DATE_CHANGE`)).toHaveLength(1);
+    expect(await auditRows('permission.revoke', `${target.id}:LEGAL_TRANSFER`)).toHaveLength(1);
   });
 
   it('the same role and branch again changes nothing: no audit row, sessions kept', async () => {
@@ -845,68 +1074,5 @@ describe('terminating sessions', () => {
     expect((await call('POST', '/auth/logout', { cookie: newCookie })).status).toBe(204);
     expect((await call('GET', '/files', { token: before })).status).toBe(401);
     expect((await call('GET', '/files', { token: after })).status).toBe(401);
-  });
-});
-
-// ── 2FA reset ──────────────────────────────────────────────────────────────
-
-describe('resetting 2FA', () => {
-  it('clears the secret and recovery codes, ends every session, forces re-enrollment — fully audited, no secret in the log', async () => {
-    const targetEmail = email('gm-lost-phone');
-    const created = await call('POST', '/admin/users', {
-      token: admin.token,
-      body: { email: targetEmail, fullName: 'GM Lost Phone', role: 'GENERAL_MANAGER' },
-      idempotent: true,
-    });
-    const targetId = (created.body['user'] as { id: string }).id;
-    const tempPassword = created.body['temporaryPassword'] as string;
-
-    // Enroll exactly as a real user would.
-    const { enrollmentToken } = (await login(targetEmail, tempPassword)).body as { enrollmentToken: string };
-    const { secret } = (await call('POST', '/auth/login/enroll/start', { body: { enrollmentToken } })).body as { secret: string };
-    const enrolled = await call('POST', '/auth/login/enroll/verify', { body: { enrollmentToken, code: generateTotpCode(secret) } });
-    const gmToken = enrolled.body['accessToken'] as string;
-    const newPassword = 'Gm-own-passphrase-2026';
-    expect(
-      (await call('POST', '/auth/password', { token: gmToken, body: { currentPassword: tempPassword, newPassword } })).status,
-    ).toBe(200);
-    expect((await call('GET', '/dashboard', { token: gmToken })).status).toBe(200);
-    expect(await prisma.recoveryCode.count({ where: { userId: targetId, usedAt: null } })).toBe(10);
-    await resetAuthRateLimits();
-
-    const reset = await call('POST', `/admin/users/${targetId}/totp/reset`, {
-      token: admin.token,
-      body: { reason: 'phone lost, identity confirmed in person' },
-      idempotent: true,
-    });
-    expect(reset.status, JSON.stringify(reset.body)).toBe(200);
-    expect(reset.body).toMatchObject({ recoveryCodesCleared: 10, sessionsRevoked: 1 });
-
-    expect((await call('GET', '/dashboard', { token: gmToken })).status).toBe(401);
-    const user = await prisma.user.findUniqueOrThrow({ where: { id: targetId } });
-    expect(user.totpEnabled).toBe(false);
-    expect(user.totpSecret).toBeNull();
-    expect(await prisma.recoveryCode.count({ where: { userId: targetId, usedAt: null } })).toBe(0);
-
-    const again = await login(targetEmail, newPassword);
-    expect(again.body['enrollmentRequired']).toBe(true);
-    expect(again.body['accessToken']).toBeUndefined();
-
-    const [row] = await auditRows('user.totp_reset', targetId);
-    expectCompleteAuditRow(row);
-    expect(row?.note).toBe('phone lost, identity confirmed in person');
-    expect(row?.oldValue).toMatchObject({ totpEnabled: true });
-    expect(row?.newValue).toMatchObject({ totpEnabled: false, recoveryCodesCleared: 10, sessionsRevoked: 1 });
-    expect(JSON.stringify(row, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v))).not.toContain(secret);
-  });
-
-  it('an administrator cannot reset their own 2FA', async () => {
-    const res = await call('POST', `/admin/users/${admin.id}/totp/reset`, {
-      token: admin.token,
-      body: { reason: 'should fail' },
-      idempotent: true,
-    });
-    expect(res.status).toBe(422);
-    expect(res.body.error?.code).toBe('CANNOT_TARGET_SELF');
   });
 });

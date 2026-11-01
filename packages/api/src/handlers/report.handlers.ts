@@ -1,7 +1,9 @@
 import type {
   AgingDrillThroughQueryInput,
   BranchOnlyFilterInput,
+  BranchPerformanceQueryInput,
   CollectionReportQueryInput,
+  DebtAdjustmentReportQueryInput,
   ExportJobIdParamInput,
   FinancialSummaryQueryInput,
   MonthlySummaryQueryInput,
@@ -15,8 +17,11 @@ import { UnauthorizedError } from '../security/errors.js';
 import {
   getAgingDrillThroughView,
   getAgingReportView,
+  getBranchPerformanceView,
+  getOverdueClassesView,
   getCashFlowProjectionView,
   getCollectionReportView,
+  getDebtAdjustmentReportView,
   getFinancialSummaryReport,
   getMonthlySummaryView,
   getStaffPerformanceView,
@@ -83,4 +88,19 @@ export const getExportStatusHandler = async (req: Request, res: Response): Promi
   const auth = requireAuth(req);
   const { jobId } = req.params as unknown as ExportJobIdParamInput;
   res.status(200).json(await getExportStatus(auth, jobId));
+};
+
+export const getDebtAdjustmentReportHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  res.status(200).json(await getDebtAdjustmentReportView(auth, req.query as unknown as DebtAdjustmentReportQueryInput));
+};
+
+export const getBranchPerformanceHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  res.status(200).json(await getBranchPerformanceView(auth, req.query as unknown as BranchPerformanceQueryInput));
+};
+
+export const getOverdueClassesHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  res.status(200).json(await getOverdueClassesView(auth, req.query as unknown as BranchOnlyFilterInput));
 };

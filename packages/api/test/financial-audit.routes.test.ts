@@ -29,9 +29,9 @@ beforeAll(async () => {
       data: { email: `${h.tag.toLowerCase()}-${name}@example.com`, passwordHash: 'x', fullName: `${h.tag} ${name}`, role },
     });
     const session = await h.prisma.session.create({
-      data: { userId: user.id, refreshTokenHash: `${h.tag}-${name}-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000), mfaAt: new Date() },
+      data: { userId: user.id, refreshTokenHash: `${h.tag}-${name}-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000) },
     });
-    return { id: user.id, sessionId: session.id, token: await signAccessToken({ sub: user.id, role, branchId: null, sessionId: session.id, mfa: true }) };
+    return { id: user.id, sessionId: session.id, token: await signAccessToken({ sub: user.id, role, branchId: null, sessionId: session.id }) };
   };
   gm = await make('GENERAL_MANAGER', 'gm');
   admin = await make('SYSTEM_ADMIN', 'admin');
@@ -63,7 +63,7 @@ beforeAll(async () => {
   const mistaken = await post(h, h.agent, fileId, { amount: '12500' });
   expect(mistaken.status, JSON.stringify(mistaken.body)).toBe(201);
   cancelledId = mistaken.body['id'] as string;
-  const cancelled = await h.call(h.manager, 'POST', `/collections/${cancelledId}/cancel`, { reason: 'Yanlış dosyaya girildi' });
+  const cancelled = await h.call(h.accounting, 'POST', `/collections/${cancelledId}/cancel`, { reason: 'Yanlış dosyaya girildi' });
   expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
 }, 120_000);
 
@@ -80,11 +80,12 @@ const trail = async (actor: Actor, query: string): Promise<FinancialAuditPage> =
   return res.body as unknown as FinancialAuditPage;
 };
 
-// Everything this suite's agent and manager did, newest first.
+// Everything this suite's agent and accounting user did, newest first
+// (accounting cancels: CANCEL_COLLECTION is ACCOUNTING / GENERAL_MANAGER).
 const mine = async (actor: Actor, extra = ''): Promise<FinancialAuditEntry[]> => {
   const byAgent = await trail(actor, `userId=${h.agent.id}&pageSize=100${extra}`);
-  const byManager = await trail(actor, `userId=${h.manager.id}&pageSize=100${extra}`);
-  return [...byAgent.items, ...byManager.items];
+  const byAccounting = await trail(actor, `userId=${h.accounting.id}&pageSize=100${extra}`);
+  return [...byAgent.items, ...byAccounting.items];
 };
 
 describe('GET /admin/financial-audit', () => {
@@ -95,14 +96,14 @@ describe('GET /admin/financial-audit', () => {
     expect(actions).toEqual(['collection.cancel', 'collection.post', 'collection.post', 'file.create', 'plan.activate'].sort());
 
     const agentName = (await h.prisma.user.findUniqueOrThrow({ where: { id: h.agent.id } })).fullName;
-    const managerName = (await h.prisma.user.findUniqueOrThrow({ where: { id: h.manager.id } })).fullName;
+    const accountingName = (await h.prisma.user.findUniqueOrThrow({ where: { id: h.accounting.id } })).fullName;
     const ref = { file: { id: fileId, fileNo }, customer: { id: h.customer.id, customerNo, name: customerName }, currency: 'TRY' };
 
     const posted = rows.find((r) => r.action === 'collection.post' && r.amount === '30000');
     expect(posted).toMatchObject({ ...ref, user: { id: h.agent.id, name: agentName }, reason: null, details: { mode: 'AUTO', allocationCount: 1 } });
 
     const cancel = rows.find((r) => r.action === 'collection.cancel');
-    expect(cancel).toMatchObject({ ...ref, user: { id: h.manager.id, name: managerName }, amount: '12500', reason: 'Yanlış dosyaya girildi' });
+    expect(cancel).toMatchObject({ ...ref, user: { id: h.accounting.id, name: accountingName }, amount: '12500', reason: 'Yanlış dosyaya girildi' });
 
     expect(rows.find((r) => r.action === 'file.create')).toMatchObject({ ...ref, amount: '120000', details: { downPayment: '20000' } });
     expect(rows.find((r) => r.action === 'plan.activate')).toMatchObject({ ...ref, amount: '120000', details: { installmentCount: 2, downPayment: '20000' } });
@@ -142,7 +143,7 @@ describe('GET /admin/financial-audit', () => {
     const res = await h.call(gm, 'GET', '/admin/financial-audit/actors');
     expect(res.status).toBe(200);
     const ids = (res.body['items'] as Array<{ id: string }>).map((a) => a.id);
-    expect(ids).toEqual(expect.arrayContaining([h.agent.id, h.manager.id]));
+    expect(ids).toEqual(expect.arrayContaining([h.agent.id, h.accounting.id]));
     expect(ids).not.toContain(gm.id); // has done nothing financial
   });
 

@@ -54,22 +54,29 @@ export type SecurityEventType =
   | 'SESSION_REVOKED'
   | 'MFA_ENROLLMENT_FAILED'
   | 'RECOVERY_CODE_USED'
-  | 'DUPLICATE_CUSTOMER_BLOCKED';
+  | 'DUPLICATE_CUSTOMER_BLOCKED'
+  | 'PASSWORD_CONFIRMATION_FAILED';
 
 const SECURITY_EVENT_ACTIONS: Record<SecurityEventType, string> = {
   LOGIN_FAILED: 'auth.login_failed',
   STEP_UP_FAILED: 'auth.step_up_failed',
   PERMISSION_DENIED: 'authz.permission_denied',
   SESSION_REVOKED: 'auth.session_revoked',
+  // STEP_UP_FAILED, MFA_ENROLLMENT_FAILED and RECOVERY_CODE_USED are no
+  // longer written — 2FA was removed (2026-10-29). They stay in this
+  // vocabulary because the audit log is append-only: rows written while 2FA
+  // existed must still show on the security screen.
   MFA_ENROLLMENT_FAILED: 'auth.mfa_enrollment_failed',
-  // Not a failure, but always worth a look: a recovery code means the
-  // user's authenticator was unavailable — or someone else has the codes.
   RECOVERY_CODE_USED: 'auth.recovery_code_used',
   // §13.1: a registration refused because the TCKN / VKN / phone already
   // belongs to a customer. The refusal tells the caller that the person is
   // a patient of some branch, so each one is recorded: a run of them from
   // one user is someone probing identity numbers.
   DUPLICATE_CUSTOMER_BLOCKED: 'customer.duplicate_blocked',
+  // A wrong current password typed to confirm a high-risk action (the
+  // lighter safeguard that replaced 2FA step-up). A run of them is someone
+  // guessing the password of a session they hold.
+  PASSWORD_CONFIRMATION_FAILED: 'auth.password_confirmation_failed',
 };
 
 const ACTION_TO_SECURITY_EVENT_TYPE: Record<string, SecurityEventType> = Object.fromEntries(
@@ -122,8 +129,8 @@ export type SecurityAuditLogResult = {
 };
 
 // §14.1: "surfaced on an admin screen: failed logins by account and IP,
-// step-up failures, permission denials, ... refresh-token reuse
-// detections." Always scoped to exactly these four action values — this is
+// permission denials, ... refresh-token reuse detections." Always scoped
+// to exactly these action values — this is
 // the security screen, not a general-purpose audit_logs browser (that's a
 // different, unimplemented endpoint over the financial trail).
 export const getSecurityAuditLog = async (query: SecurityAuditLogQueryInput): Promise<SecurityAuditLogResult> => {

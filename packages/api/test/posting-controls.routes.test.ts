@@ -87,7 +87,7 @@ describe('payment date', () => {
     const file = await overdueFile();
     const original = await post(h, h.manager, file.fileId, { amount: '30000', paidAt: day(-10), backdateReason: REASON });
     expect(original.status).toBe(201);
-    const corrected = await h.call(h.manager, 'POST', `/files/${file.fileId}/collections/${original.body['id'] as string}/correct`, {
+    const corrected = await h.call(h.accounting, 'POST', `/files/${file.fileId}/collections/${original.body['id'] as string}/correct`, {
       amount: '35000',
       paidAt: day(-10),
       method: 'CASH',

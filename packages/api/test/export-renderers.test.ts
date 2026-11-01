@@ -38,8 +38,8 @@ describe('CSV', () => {
     expect(text.startsWith('﻿')).toBe(true); // BOM: Excel keeps ş, ğ, İ
     const lines = text.slice(1).trimEnd().split('\r\n');
     expect(lines).toEqual([
-      'Şube;Gecikme Grubu;Dosya;Taksit;Gecikmiş Tutar (₺)',
-      'Ataşehir Şubesi;Takip (8–30 gün);3;4;26000,00', // not 2600000
+      'Şube;Gecikme Grubu;Dosya Sayısı;Taksit;Tutar (₺)',
+      'Ataşehir Şubesi;8–30 Gün;3;4;26000,00', // not 2600000
       'Ataşehir Şubesi;Şube Toplamı;3;4;26000,00',
     ]);
   });
@@ -49,10 +49,10 @@ describe('CSV', () => {
       reportType: 'STAFF_PERFORMANCE',
       title: 'Personel Performansı',
       meta: [],
-      rows: [{ staffId: 'x', staffName: 'Zeynep Arslan', branchId: BRANCH_B, dueAmount: '15840000', collectedAmount: '15180000', kpi: 0.958 }],
+      rows: [{ staffId: 'x', staffName: 'Zeynep Arslan', branchId: BRANCH_B, assignedFileCount: 12, dueAmount: '15840000', collectedAmount: '15180000', kpi: 0.958, interactionCount: 40, promisesTaken: 5, promisesKept: 3, promisesBroken: 1, recoveredFileCount: 2 }],
       lookups,
     }).toString('utf8');
-    expect(staff).toContain('Zeynep Arslan;İstwest Şubesi;158400,00;151800,00;95,8');
+    expect(staff).toContain('Zeynep Arslan;İstwest Şubesi;12;158400,00;151800,00;95,8;40;5;3;1;2');
     const collections = buildCsv({
       reportType: 'COLLECTION_REPORT',
       title: 'Tahsilat Raporu',
@@ -70,12 +70,13 @@ describe('CSV', () => {
 
 describe('row order', () => {
   it('aging groups run youngest to oldest with each branch’s subtotal after them, branches in Turkish order', () => {
-    const rows = ['CRITICAL', 'EARLY', null, 'LEGAL_CANDIDATE', 'FOLLOW_UP', 'SERIOUS'].flatMap((bucket) => [
+    const rows = ['CRITICAL', 'EARLY', null, 'LEGAL_CANDIDATE', 'NOT_DUE', 'FOLLOW_UP', 'SERIOUS'].flatMap((bucket) => [
       { branchId: BRANCH_B, bucket, fileCount: 1, installmentCount: 1, totalOverdueAmount: '100' },
       { branchId: BRANCH_A, bucket, fileCount: 1, installmentCount: 1, totalOverdueAmount: '100' },
     ]);
     const groups = buildCsv(aging(rows)).toString('utf8').slice(1).trimEnd().split('\r\n').slice(1).map((l) => l.split(';').slice(0, 2).join(' / '));
-    const order = ['Erken (1–7 gün)', 'Takip (8–30 gün)', 'Ciddi (31–60 gün)', 'Kritik (61–90 gün)', 'Hukuki Takip Adayı (91+ gün)', 'Şube Toplamı'];
+    // §30's rows: Vadesi Gelmemiş first, then 1–7 … 90+ Gün.
+    const order = ['Vadesi Gelmemiş', '1–7 Gün', '8–30 Gün', '31–60 Gün', '61–90 Gün', '90+ Gün', 'Şube Toplamı'];
     expect(groups).toEqual([...order.map((g) => `Ataşehir Şubesi / ${g}`), ...order.map((g) => `İstwest Şubesi / ${g}`)]);
   });
 
@@ -116,10 +117,10 @@ describe('Excel', () => {
     expect(sheet.name).toBe('Yaşlandırma Raporu');
     expect(sheet.getCell('A1').value).toBe('Yaşlandırma Raporu');
     const headerRow = sheet.getRow(6); // row 1 title, 2–4 meta lines, 5 blank
-    expect(headerRow.values).toEqual([undefined, 'Şube', 'Gecikme Grubu', 'Dosya', 'Taksit', 'Gecikmiş Tutar']);
+    expect(headerRow.values).toEqual([undefined, 'Şube', 'Gecikme Grubu', 'Dosya Sayısı', 'Taksit', 'Tutar']);
     const first = sheet.getRow(7);
     expect(first.getCell(1).value).toBe('Ataşehir Şubesi');
-    expect(first.getCell(2).value).toBe('Takip (8–30 gün)');
+    expect(first.getCell(2).value).toBe('8–30 Gün');
     expect(first.getCell(5).value).toBe(26000); // a number an accountant can sum — not "2600000"
     expect(first.getCell(5).numFmt).toBe('#,##0.00 "₺"');
     expect(first.getCell(3).value).toBe(3);

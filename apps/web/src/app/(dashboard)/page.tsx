@@ -1,50 +1,23 @@
 'use client';
 
-import type { FileStatusInput, RiskLevelInput } from '@alacak-takip/shared';
+import { istanbulIsoDay, type FileStatusInput, type RiskLevelInput } from '@alacak-takip/shared';
 import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { DashboardFiltersBar } from './_components/dashboard-filters';
 import { ExecutiveSummary } from './_components/executive/executive-summary';
 import { FrontDeskPanel } from './_components/front-desk/front-desk-panel';
-import { KpiCard } from './_components/kpi-card';
+import { KpiCard, KpiCompareCard } from './_components/kpi-card';
+import { ViewSwitch } from './_components/view-switch';
 import { getDashboard } from '@/lib/dashboard-api';
-import { formatDashboardAmount } from '@/lib/dashboard-money';
-import { formatCount, formatDecimal } from '@/lib/money-format';
-import type { DashboardFilters, DashboardKpis } from '@/lib/dashboard-types';
+import { formatKpi, KPI_DEFS, type KpiContext } from '@/lib/dashboard-kpis';
+import type { DashboardFilters } from '@/lib/dashboard-types';
+import { readStoredView, resolveView, storeView, viewReceivableType, withView, type DashboardView } from '@/lib/dashboard-view';
 import { getApiErrorMessage } from '@/lib/errors';
 import { useRealtimeDashboard } from '@/lib/socket';
 import { useAuthStore } from '@/store/auth.store';
-
-type KpiDef = { key: keyof DashboardKpis; label: string; kind: 'money' | 'count' | 'score' };
-
-// The repository's actual eleven fields (packages/api/src/repositories/sql/
-// reports.repository.ts's DashboardKpis) — §16 calls this "10 indicators",
-// the real query returns one more; the grid follows what the endpoint
-// returns.
-const KPI_DEFS: KpiDef[] = [
-  { key: 'totalOutstandingBalance', label: 'Toplam Açık Alacak', kind: 'money' },
-  { key: 'totalOverdueAmount', label: 'Toplam Gecikmiş Alacak', kind: 'money' },
-  { key: 'totalCollectedToday', label: 'Bugün Tahsil Edilen', kind: 'money' },
-  { key: 'totalCollectedInPeriod', label: 'Dönem İçi Tahsilat', kind: 'money' },
-  { key: 'totalFileCount', label: 'Toplam Dosya Sayısı', kind: 'count' },
-  { key: 'activeFileCount', label: 'Aktif Dosya Sayısı', kind: 'count' },
-  { key: 'overdueFileCount', label: 'Gecikmiş Dosya Sayısı', kind: 'count' },
-  { key: 'openTaskCount', label: 'Açık Görev Sayısı', kind: 'count' },
-  { key: 'pendingPromiseCount', label: 'Bekleyen Ödeme Sözü', kind: 'count' },
-  { key: 'highRiskCustomerCount', label: 'Yüksek Riskli Müşteri Sayısı', kind: 'count' },
-  { key: 'averageRiskScore', label: 'Ortalama Risk Skoru', kind: 'score' },
-];
-
-// Turkish formatting for every KPI: 405.700,00 ₺ · 1.234 · 42,5
-const formatKpi = (def: KpiDef, kpis: DashboardKpis): string => {
-  const value = kpis[def.key];
-  if (def.kind === 'money') return formatDashboardAmount(String(value));
-  if (def.kind === 'score') return formatDecimal(Number(value));
-  return formatCount(Number(value));
-};
 
 const filtersFromSearchParams = (params: URLSearchParams): DashboardFilters => {
   const branchId = params.get('branchId');
@@ -69,7 +42,24 @@ export default function DashboardPage() {
   const searchParams = useSearchParams();
   const user = useAuthStore((s) => s.user);
 
-  const filters = useMemo(() => filtersFromSearchParams(searchParams), [searchParams]);
+  // §4 ALACAK TÜRÜ view: ?type= (links, back button), else the one this
+  // browser used last, else Birleşik.
+  const [stored, setStored] = useState<string | null>(null);
+  useEffect(() => setStored(readStoredView()), []);
+  const view = resolveView(searchParams.get('type'), stored);
+  useEffect(() => {
+    // Put a remembered view into the URL, so what is shown can be shared.
+    if (searchParams.get('type') === null && stored !== null && view !== 'ALL') router.replace(withView(searchParams.toString(), view), { scroll: false });
+  }, [searchParams, stored, view, router]);
+  const changeView = (next: DashboardView): void => {
+    storeView(next);
+    setStored(next);
+    router.push(withView(searchParams.toString(), next), { scroll: false });
+  };
+
+  const baseFilters = useMemo(() => filtersFromSearchParams(searchParams), [searchParams]);
+  const receivableType = viewReceivableType(view);
+  const filters: DashboardFilters = useMemo(() => ({ ...baseFilters, ...(receivableType ? { receivableType } : {}) }), [baseFilters, receivableType]);
 
   const updateFilter = (patch: Partial<Record<keyof DashboardFilters, string>>): void => {
     const params = new URLSearchParams(searchParams.toString());
@@ -81,6 +71,16 @@ export default function DashboardPage() {
       }
     }
     router.replace(params.size > 0 ? `?${params.toString()}` : '?', { scroll: false });
+  };
+
+  const today = istanbulIsoDay(new Date());
+  const kpiContext: KpiContext = {
+    dateFrom: filters.dateFrom ?? `${today.slice(0, 8)}01`,
+    dateTo: filters.dateTo ?? today,
+    today,
+    periodWord: filters.dateFrom || filters.dateTo ? 'Dönem' : 'Bu Ay',
+    branchId: filters.branchId,
+    staffId: filters.staffId,
   };
 
   const query = useQuery({
@@ -107,7 +107,10 @@ export default function DashboardPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="text-xl font-semibold text-slate-900">Gösterge Paneli</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-semibold text-slate-900">Gösterge Paneli</h1>
+        <ViewSwitch view={view} onChange={changeView} />
+      </div>
 
       {/* Banko Ekranı: branch personnel's daily lists — an agent's own
           patients first thing; a branch manager's whole branch after the
@@ -116,13 +119,13 @@ export default function DashboardPage() {
 
       {isExecutive && (
         <>
-          <ExecutiveSummary dateFrom={filters.dateFrom} dateTo={filters.dateTo} />
+          <ExecutiveSummary dateFrom={filters.dateFrom} dateTo={filters.dateTo} view={view} />
           {user.role === 'BRANCH_MANAGER' && <FrontDeskPanel scope="branch" />}
           <h2 className="mt-4 border-t border-slate-200 pt-6 text-lg font-semibold text-slate-900">Detaylı Göstergeler</h2>
         </>
       )}
 
-      <DashboardFiltersBar role={user.role} filters={filters} onChange={updateFilter} />
+      <DashboardFiltersBar role={user.role} filters={filters} onChange={updateFilter} view={view} onViewChange={changeView} />
 
       {query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
 
@@ -138,14 +141,26 @@ export default function DashboardPage() {
 
       {query.isSuccess && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {KPI_DEFS.map((def) => (
-            <KpiCard
-              key={def.key}
-              label={def.label}
-              value={formatKpi(def, query.data)}
-            />
-          ))}
+          {KPI_DEFS.map((def) =>
+            view === 'COMPARE' ? (
+              <KpiCompareCard
+                key={def.key}
+                label={def.label(kpiContext)}
+                values={{ TEDAVI: formatKpi(def, query.data.byType.TEDAVI), ORTODONTI: formatKpi(def, query.data.byType.ORTODONTI) }}
+                total={formatKpi(def, query.data)}
+                hrefs={def.href ? { TEDAVI: def.href(kpiContext, 'TEDAVI'), ORTODONTI: def.href(kpiContext, 'ORTODONTI') } : {}}
+              />
+            ) : (
+              <KpiCard key={def.key} label={def.label(kpiContext)} value={formatKpi(def, query.data)} href={def.href?.(kpiContext, receivableType)} />
+            ),
+          )}
         </div>
+      )}
+      {query.isSuccess && view === 'COMPARE' && (
+        <p className="text-xs text-slate-500">
+          Tutarlar ve dosya sayıları iki türde toplama eşittir. Müşteri bazlı göstergelerde (gecikmedeki müşteri, risk) iki türde dosyası olan müşteri her iki tarafta
+          sayılır; dosyasız alınan ödeme sözleri yalnızca toplamda görünür.
+        </p>
       )}
     </div>
   );

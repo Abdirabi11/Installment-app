@@ -11,19 +11,14 @@ import { OneTimeSecret } from '../../_components/one-time-secret';
 
 import { describeApiError, getApiErrorCode, getApiErrorMessage, getValidationIssues } from '@/lib/errors';
 import { useIdempotencyKey } from '@/lib/idempotency';
-import { withStepUp } from '@/lib/step-up';
 import { createWebhook, webhookKeys } from '@/lib/webhook-api';
 
 type CreateWebhookFormProps = {
-  requestStepUp: () => Promise<void>;
   onClose: () => void;
 };
 
-// §19 — CREATE_WEBHOOK needs a fresh TOTP step-up: the first POST comes
-// back 403 STEP_UP_REQUIRED (before anything is created), withStepUp opens
-// the code prompt, and the same request — same Idempotency-Key — is sent
-// again. The signing secret in the response is shown once.
-export function CreateWebhookForm({ requestStepUp, onClose }: CreateWebhookFormProps) {
+// §19 — CREATE_WEBHOOK. The signing secret in the response is shown once.
+export function CreateWebhookForm({ onClose }: CreateWebhookFormProps) {
   const queryClient = useQueryClient();
   const { key, renew } = useIdempotencyKey();
   const [formError, setFormError] = useState<string | null>(null);
@@ -39,7 +34,7 @@ export function CreateWebhookForm({ requestStepUp, onClose }: CreateWebhookFormP
   });
 
   const mutation = useMutation({
-    mutationFn: (values: CreateWebhookSubscriptionInput) => withStepUp(() => createWebhook(values, key), requestStepUp),
+    mutationFn: (values: CreateWebhookSubscriptionInput) => createWebhook(values, key),
     onSuccess: () => {
       renew();
       void queryClient.invalidateQueries({ queryKey: webhookKeys.all });

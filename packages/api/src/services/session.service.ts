@@ -18,7 +18,7 @@ export type IssuedSession = { session: Session; refreshToken: string };
 
 // ══════════ Per-request session liveness — §6.1 "revocable server-side" ══════════
 // An access token is a 15-minute JWT; without this, terminating a session
-// (admin, logout, reuse detection, 2FA reset) left its access tokens working
+// (admin, logout, reuse detection) left its access tokens working
 // until they expired. Checked on every authenticated request and socket
 // handshake.
 //
@@ -48,13 +48,9 @@ export const assertSessionAlive = async (
   return { familyId: session.familyId, mustChangePassword: session.user.mustChangePassword };
 };
 
-// mfaAt: when this session passed 2FA, or null for a password-only session.
-// Only the login/enrollment handlers that actually verified a second factor
-// pass a date; assertMfaSatisfied reads it back via the access token claim.
 export const createSession = async (
   userId: string,
   meta: SessionMeta,
-  mfaAt: Date | null,
   familyId: string = randomUUID(),
 ): Promise<IssuedSession> => {
   const refreshToken = generateRefreshToken();
@@ -66,7 +62,6 @@ export const createSession = async (
       ip: meta.ip,
       userAgent: meta.userAgent,
       expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
-      mfaAt,
     },
   });
   return { session, refreshToken };
@@ -74,7 +69,7 @@ export const createSession = async (
 
 // Every transaction that creates or revokes a user's sessions takes this
 // lock first (rotation, grace siblings, logout, reuse revocation, admin
-// termination, 2FA reset, password change). Without it a session created
+// termination, password change). Without it a session created
 // concurrently with a revocation could commit after the revoking UPDATE
 // took its snapshot and survive it — a live session in a family just
 // revoked for theft. Per user, so unrelated logins never wait on each other.
@@ -123,9 +118,7 @@ const withinRotationGrace = (row: Session, meta: SessionMeta, now: Date): boolea
   row.rotatedByIp === meta.ip &&
   row.rotatedByUserAgent === meta.userAgent;
 
-// A new row in `from`'s family carrying its MFA and step-up state: rotation
-// proves possession of the refresh token, not of a second factor, so it can
-// keep but never grant either.
+// A new row in `from`'s family.
 const successorData = (from: Session, meta: SessionMeta, refreshToken: string) => ({
   userId: from.userId,
   refreshTokenHash: hashRefreshToken(refreshToken),
@@ -133,8 +126,6 @@ const successorData = (from: Session, meta: SessionMeta, refreshToken: string) =
   ip: meta.ip,
   userAgent: meta.userAgent,
   expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
-  mfaAt: from.mfaAt,
-  stepUpAt: from.stepUpAt,
 });
 
 const reportReuse = async (existing: Session, meta: SessionMeta, note: string): Promise<never> => {

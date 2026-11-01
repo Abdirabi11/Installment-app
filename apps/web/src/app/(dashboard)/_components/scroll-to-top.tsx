@@ -10,7 +10,7 @@ const SHOW_AFTER_PX = 300;
 // keyboard and screen readers.
 //
 // z-20: above the page, below the mobile sidebar (z-30), dialogs (z-40) and
-// the step-up prompt / toasts (z-50) — it must never float over an open
+// toasts (z-50) — it must never float over an open
 // dialog's backdrop.
 export function ScrollToTop() {
   const [visible, setVisible] = useState(false);

@@ -23,9 +23,9 @@ beforeAll(async () => {
       data: { email: `${h.tag.toLowerCase()}-${name}@example.com`, passwordHash: 'x', fullName: `${h.tag} ${name}`, role, branchId, isActive },
     });
     const session = await h.prisma.session.create({
-      data: { userId: user.id, refreshTokenHash: `${h.tag}-${name}-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000), mfaAt: new Date(), stepUpAt: new Date() },
+      data: { userId: user.id, refreshTokenHash: `${h.tag}-${name}-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000) },
     });
-    return { id: user.id, sessionId: session.id, token: await signAccessToken({ sub: user.id, role, branchId, sessionId: session.id, mfa: true }) };
+    return { id: user.id, sessionId: session.id, token: await signAccessToken({ sub: user.id, role, branchId, sessionId: session.id }) };
   };
   otherAgent = await make('COLLECTION_AGENT', 'other', h.branch.id);
   foreignAgent = await make('COLLECTION_AGENT', 'foreign', foreignBranch.id);

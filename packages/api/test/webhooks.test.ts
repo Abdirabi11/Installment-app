@@ -54,8 +54,7 @@ let workerConnection: Redis;
 let closeAll: () => Promise<void>;
 
 type Actor = { id: string; token: string };
-let admin: Actor; // fresh step-up
-let adminNoStepUp: Actor;
+let admin: Actor;
 let accounting: Actor;
 const userIds: string[] = [];
 const subscriptionIds: string[] = [];
@@ -213,7 +212,7 @@ beforeAll(async () => {
   });
   attachFailureHandling(worker, queues.deadLetterQueue);
 
-  const makeActor = async (role: RoleType, name: string, stepUp: boolean): Promise<Actor> => {
+  const makeActor = async (role: RoleType, name: string): Promise<Actor> => {
     const user = await prisma.user.create({
       data: { email: `${TAG.toLowerCase()}-${name}@example.com`, passwordHash: 'x', fullName: `${TAG} ${name}`, role },
     });
@@ -225,15 +224,12 @@ beforeAll(async () => {
         refreshTokenHash: `${TAG}-${name}-${randomUUID()}`,
         familyId: randomUUID(),
         expiresAt: new Date(now.getTime() + 3_600_000),
-        mfaAt: now,
-        ...(stepUp ? { stepUpAt: now } : {}),
       },
     });
-    return { id: user.id, token: await signAccessToken({ sub: user.id, role, branchId: null, sessionId: session.id, mfa: true }) };
+    return { id: user.id, token: await signAccessToken({ sub: user.id, role, branchId: null, sessionId: session.id }) };
   };
-  admin = await makeActor(Role.SYSTEM_ADMIN, 'admin', true);
-  adminNoStepUp = await makeActor(Role.SYSTEM_ADMIN, 'admin-nostepup', false);
-  accounting = await makeActor(Role.ACCOUNTING, 'accounting', true);
+  admin = await makeActor(Role.SYSTEM_ADMIN, 'admin');
+  accounting = await makeActor(Role.ACCOUNTING, 'accounting');
 
   closeAll = async () => {
     await workerConnection.quit();
@@ -323,15 +319,11 @@ describe('SYSTEM_ADMIN subscription API', () => {
     expect(JSON.stringify(list.body)).not.toContain(secret.slice(6));
   });
 
-  it('only SYSTEM_ADMIN, and creating needs a fresh step-up', async () => {
+  it('only SYSTEM_ADMIN', async () => {
     const body = { url: `${receiverUrl}/ok`, events: ['CollectionPosted'] };
-    const noStepUp = await call(adminNoStepUp, 'POST', '/admin/webhooks', body);
-    expect(noStepUp.status).toBe(403);
-    expect(noStepUp.body.error?.code).toBe('STEP_UP_REQUIRED');
     expect((await call(accounting, 'POST', '/admin/webhooks', body)).status).toBe(403);
     expect((await call(accounting, 'GET', '/admin/webhooks')).status).toBe(403);
-    // Listing does not need step-up.
-    expect((await call(adminNoStepUp, 'GET', '/admin/webhooks')).status).toBe(200);
+    expect((await call(admin, 'GET', '/admin/webhooks')).status).toBe(200);
   });
 
   it.each([

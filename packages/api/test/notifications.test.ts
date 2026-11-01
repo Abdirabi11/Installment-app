@@ -285,7 +285,8 @@ describe('notification-dispatch', () => {
     const ids = enqueued.map((e) => e.jobId);
     expect(ids).toContain(`due-${due.installment.id}`);
     expect(ids).toContain(`overdue-${overdue.installment.id}`);
-    expect(ids).toContain(`promise-${promise.id}`);
+    // Per promise and day (§23 edit moves the reminder with the promise).
+    expect(ids).toContain(`promise-${promise.id}-${today().toISOString().slice(0, 10)}`);
     expect(ids).not.toContain(`due-${paid.installment.id}`);
     expect(ids.every((id) => !id.includes(':'))).toBe(true); // BullMQ rejects ':' in job ids
 

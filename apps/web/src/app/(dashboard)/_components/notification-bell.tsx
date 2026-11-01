@@ -114,7 +114,7 @@ export function NotificationBell() {
                     <span className="min-w-0 flex-1">
                       <span className="block text-sm font-medium text-slate-900">
                         {n.title}
-                        {n.payload.scope === 'BRANCH' && <span className="ml-1.5 text-xs font-normal text-slate-500">· Şube</span>}
+                        {'scope' in n.payload && n.payload.scope === 'BRANCH' && <span className="ml-1.5 text-xs font-normal text-slate-500">· Şube</span>}
                       </span>
                       <span className="mt-0.5 block text-sm text-slate-600">{n.body}</span>
                       <span className="mt-1 block text-xs text-slate-400">{TIME_TR.format(new Date(n.createdAt))}</span>

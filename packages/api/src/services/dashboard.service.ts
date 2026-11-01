@@ -1,13 +1,19 @@
-import type { DashboardFilterInput } from '@alacak-takip/shared';
+import { ratioBps } from '@alacak-takip/domain';
+import { AT_RISK_FROM_CLASS, type DashboardFilterInput, type DashboardKpiFigures, type DashboardKpis } from '@alacak-takip/shared';
 
 import { redis } from '../redis.js';
-import { type DashboardKpiFilters, type DashboardKpis, getDashboardKpis } from '../repositories/sql/reports.repository.js';
+import { type DashboardKpiFilters, type DashboardKpiRaw, getDashboardKpis } from '../repositories/sql/reports.repository.js';
 import type { AuthContext } from '../security/authContext.js';
 import { resolveBranchStaffScope } from '../security/scope.js';
 import { istanbulDbDate } from './localDate.util.js';
+import { readAgingClasses } from './settings.service.js';
 
 const CACHE_TTL_SECONDS = 60;
 const CACHE_KEY_PREFIX = 'dashboard:v1';
+// Bumped with the payload shape (v2: §4 KPIs per Alacak Türü, byType) so an
+// entry cached in the old shape is never served. Stays under the
+// dashboard:v1:<branch>:… prefix the invalidation patterns match.
+const SHAPE = 'kpi-v3';
 
 // §13.1 — the same scope rule as every other service: an agent sees only
 // their own branch+assignment, a branch manager their whole branch,
@@ -21,8 +27,34 @@ const resolveScope = (auth: AuthContext, filters: DashboardFilterInput): Dashboa
     ...(staffId !== undefined ? { staffId } : {}),
     ...(filters.riskLevel !== undefined ? { riskLevel: filters.riskLevel } : {}),
     ...(filters.fileStatus !== undefined ? { fileStatus: filters.fileStatus } : {}),
+    ...(filters.receivableType !== undefined ? { receivableType: filters.receivableType } : {}),
   };
 };
+
+const toFigures = (r: DashboardKpiRaw): DashboardKpiFigures => ({
+  totalFileCount: r.totalFileCount,
+  activeFileCount: r.activeFileCount,
+  overdueFileCount: r.overdueFileCount,
+  overdueCustomerCount: r.overdueCustomerCount,
+  totalOutstandingBalance: r.totalOutstandingBalance.toString(),
+  notYetDueAmount: r.notYetDueAmount.toString(),
+  totalOverdueAmount: r.totalOverdueAmount.toString(),
+  totalCollectedToday: r.totalCollectedToday.toString(),
+  totalCollectedInPeriod: r.totalCollectedInPeriod.toString(),
+  dueInPeriod: r.dueInPeriod.toString(),
+  paidOfDueInPeriod: r.paidOfDueInPeriod.toString(),
+  // Tahsilat Oranı: paid of what fell due in the period; null when nothing did.
+  collectionRateBps: ratioBps(r.paidOfDueInPeriod, r.dueInPeriod),
+  openTaskCount: r.openTaskCount,
+  pendingPromiseCount: r.pendingPromiseCount,
+  brokenPromiseCount: r.brokenPromiseCount,
+  todayPromiseCount: r.todayPromiseCount,
+  dueTodayAmount: r.dueTodayAmount.toString(),
+  legalFollowUpAmount: r.legalFollowUpAmount.toString(),
+  atRiskAmount: r.atRiskAmount.toString(),
+  highRiskCustomerCount: r.highRiskCustomerCount,
+  averageRiskScore: r.averageRiskScore,
+});
 
 const isoDate = (d: Date): string => d.toISOString().slice(0, 10);
 
@@ -30,9 +62,12 @@ const cacheKey = (scope: DashboardKpiFilters, dateFrom: Date, dateTo: Date, asOf
   [
     CACHE_KEY_PREFIX,
     scope.branchId ?? 'ALL',
+    SHAPE,
     scope.staffId ?? 'ALL',
     scope.riskLevel ?? 'ALL',
     scope.fileStatus ?? 'ALL',
+    `type-${scope.receivableType ?? 'ALL'}`,
+    `risk-${scope.atRiskFromDays ?? 'D'}`,
     isoDate(dateFrom),
     isoDate(dateTo),
     isoDate(asOf), // "collected today" — a new İstanbul day is a new entry
@@ -49,7 +84,9 @@ export const getDashboard = async (
   filters: DashboardFilterInput,
   now: Date,
 ): Promise<DashboardKpis> => {
-  const scope = resolveScope(auth, filters);
+  // §4 Risk Altındaki Alacak starts at the §20 "Yüksek Risk" class (Sistem Ayarları).
+  const riskClass = (await readAgingClasses()).find((c) => c.code === AT_RISK_FROM_CLASS);
+  const scope = { ...resolveScope(auth, filters), ...(riskClass ? { atRiskFromDays: riskClass.minDays } : {}) };
   // İstanbul's calendar day, not the UTC one (a day behind until 03:00 —
   // and on the 1st, a month behind).
   const today = istanbulDbDate(now);
@@ -62,7 +99,12 @@ export const getDashboard = async (
     return JSON.parse(cached) as DashboardKpis;
   }
 
-  const kpis = await getDashboardKpis(today, dateFrom, dateTo, scope);
+  const raw = await getDashboardKpis(today, dateFrom, dateTo, scope);
+  const kpis: DashboardKpis = {
+    ...toFigures(raw.combined),
+    receivableType: scope.receivableType ?? null,
+    byType: { TEDAVI: toFigures(raw.byType.TEDAVI), ORTODONTI: toFigures(raw.byType.ORTODONTI) },
+  };
   await redis.set(key, JSON.stringify(kpis), 'EX', CACHE_TTL_SECONDS);
   return kpis;
 };

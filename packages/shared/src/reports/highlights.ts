@@ -1,5 +1,5 @@
 import { formatCount, formatRatio } from '../format/turkish.js';
-import type { ReportTypeInput } from '../schemas/report.js';
+import type { RenderableReportType } from '../schemas/report.js';
 import type { ReportCell, ReportRow } from './columns.js';
 
 // The three or four figures a reader wants before the table — the summary
@@ -35,7 +35,7 @@ const share = (part: bigint, whole: bigint, of: string): string | undefined => {
   return r === null ? undefined : `${of} ${formatRatio(r)}`;
 };
 
-export const reportHighlights = (reportType: ReportTypeInput, rows: readonly ReportRow[]): Highlight[] => {
+export const reportHighlights = (reportType: RenderableReportType, rows: readonly ReportRow[]): Highlight[] => {
   if (rows.length === 0) return [];
   switch (reportType) {
     case 'FINANCIAL_SUMMARY': {
@@ -103,6 +103,43 @@ export const reportHighlights = (reportType: ReportTypeInput, rows: readonly Rep
         { label: 'Alınması Gereken', cell: money(expected), note: `${formatCount(num(total, 'activeFileCount'))} aktif dosya` },
         { label: 'Alınan', cell: money(collected), ...optionalNote(share(collected, expected, 'Alınması gerekenin')) },
         { label: 'Alınamayan', cell: money(uncollected), tone: 'negative', ...optionalNote(share(uncollected, expected, 'Alınması gerekenin')) },
+      ];
+    }
+    case 'BRANCH_PERFORMANCE': {
+      const total = rows.find((r) => r['branchId'] === null);
+      const due = minor(total, 'dueAmount');
+      const collected = minor(total, 'collectedAmount');
+      return [
+        { label: 'Vadesi Gelen', cell: money(due) },
+        { label: 'Tahsil Edilen', cell: money(collected), ...optionalNote(share(collected, due, 'Vadesi gelenin')) },
+        { label: 'Gecikmiş Alacak', cell: money(minor(total, 'overdueAmount')), tone: 'negative' },
+        { label: 'Hukuki Takip', cell: money(minor(total, 'legalAmount')) },
+      ];
+    }
+    case 'OVERDUE_CLASSES': {
+      const total = rows.find((r) => r['code'] === null);
+      return [
+        { label: 'Gecikmiş Tutar', cell: money(minor(total, 'amount')), tone: 'negative' },
+        { label: 'Dosya', cell: count(num(total, 'fileCount')) },
+        { label: 'Taksit', cell: count(num(total, 'installmentCount')) },
+      ];
+    }
+    case 'DEBT_ADJUSTMENTS': {
+      const lines = rows.filter((r) => r['kind'] !== null);
+      const reductions = lines.filter((r) => r['kind'] === 'REDUCTION');
+      const writeOffs = lines.filter((r) => r['kind'] === 'WRITE_OFF');
+      return [
+        { label: 'Borç Azaltma', cell: money(sumMinor(reductions, 'amount')), note: `${formatCount(reductions.length)} işlem` },
+        { label: 'Borç Silme', cell: money(sumMinor(writeOffs, 'amount')), note: `${formatCount(writeOffs.length)} işlem`, tone: 'negative' },
+        { label: 'Toplam', cell: money(sumMinor(lines, 'amount')) },
+      ];
+    }
+    case 'ACCOUNT_STATEMENT': {
+      const last = rows.at(-1);
+      return [
+        { label: 'Toplam Borç', cell: money(sumMinor(rows, 'debit')) },
+        { label: 'Toplam Alacak', cell: money(sumMinor(rows, 'credit')) },
+        { label: 'Bakiye', cell: money(minor(last, 'runningBalance')) },
       ];
     }
   }

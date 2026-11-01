@@ -1,3 +1,4 @@
+import { CHANGE_REQUEST_KIND_LABELS, type StatementChangeInfo } from '@alacak-takip/shared';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 
@@ -29,6 +30,8 @@ const rawStatementRowSchema = z.object({
     'ADVANCE_IN',
     'ADVANCE_APPLIED',
     'REVERSAL',
+    // Not a ledger type: a due-date change, shown where it happened (below).
+    'PLAN_CHANGE',
   ]),
   description: z.string(),
   debit: decimalLikeSchema,
@@ -38,6 +41,12 @@ const rawStatementRowSchema = z.object({
   sourceType: z.string(),
   sourceId: z.string(),
   reversesId: z.string().uuid().nullable(),
+  changeKind: z.enum(['DUE_DATE_CHANGE', 'DEBT_REDUCTION', 'DEBT_WRITE_OFF']).nullable(),
+  requestId: z.string().uuid().nullable(),
+  requestedByName: z.string().nullable(),
+  approvedByName: z.string().nullable(),
+  changeReason: z.string().nullable(),
+  planVersion: z.number().int().nullable(),
 });
 
 export type StatementLine = {
@@ -52,6 +61,9 @@ export type StatementLine = {
   sourceType: string;
   sourceId: string;
   reversesId: string | null;
+  // §19: a line from an approved change request (vade değişikliği, borç
+  // azaltma, borç silme) — who asked, who approved, why. Null otherwise.
+  change: StatementChangeInfo | null;
 };
 
 // §12.3/§19 — statement lines from LedgerEntry ordered by (entryDate,
@@ -88,7 +100,69 @@ export const getAccountStatement = async (
         : Prisma.sql`AND ("fileId" IS NULL OR "fileId" = ANY(${visibleFileIds}::uuid[]))`;
   }
 
+  // A due-date change moves no money, so it has no ledger line; it is shown
+  // as a zero line (PLAN_CHANGE, source = the new plan version) so the
+  // statement tells the file's whole story. A debt reduction and a write-off
+  // appear through their own DISCOUNT / WRITE_OFF lines. §19: each of the
+  // three carries talep eden, onaylayan and gerekçe from its change request
+  // (an older adjustment with no request: its creator as the approver).
+  // Every column of the two UNION branches is cast to one type.
   const rows = await prisma.$queryRaw`
+    WITH ledger AS (
+      SELECT id, "entryDate", "entryType"::text AS "entryType", description, debit, credit, "createdAt", "fileId", "sourceType", "sourceId", "reversesId"
+      FROM "LedgerEntry"
+      WHERE "customerId" = ${customerId}::uuid
+      ${fileFilter}
+    ),
+    plan_changes AS (
+      SELECT id, "activatedAt", version, "changeReason", "changedById", "changeRequestId", "fileId"
+      FROM "InstallmentPlan"
+      WHERE "changeKind" = 'DUE_DATE_CHANGE'
+        AND "activatedAt" IS NOT NULL
+        AND "fileId" IN (SELECT id FROM "ReceivableFile" WHERE "customerId" = ${customerId}::uuid)
+      ${fileFilter}
+    ),
+    lines AS (
+      SELECT
+        l.id, l."entryDate", l."entryType", l.description, l.debit, l.credit, l."createdAt", l."fileId", l."sourceType", l."sourceId", l."reversesId",
+        CASE da.kind WHEN 'REDUCTION' THEN 'DEBT_REDUCTION' WHEN 'WRITE_OFF' THEN 'DEBT_WRITE_OFF' END AS "changeKind",
+        cr.id AS "requestId",
+        ru."fullName" AS "requestedByName",
+        COALESCE(au."fullName", cu."fullName") AS "approvedByName",
+        COALESCE(cr.reason, da.reason) AS "changeReason",
+        tp.version AS "planVersion"
+      FROM ledger l
+      LEFT JOIN "DebtAdjustment" da ON l."sourceType" = 'DebtAdjustment' AND da.id = l."sourceId"
+      LEFT JOIN "ChangeRequest" cr ON cr.id = da."changeRequestId"
+      LEFT JOIN "User" ru ON ru.id = cr."requestedById"
+      LEFT JOIN "User" au ON au.id = cr."decidedById"
+      LEFT JOIN "User" cu ON cu.id = da."createdById"
+      LEFT JOIN "InstallmentPlan" tp ON tp.id = da."toPlanId"
+      UNION ALL
+      SELECT
+        p.id,
+        p."activatedAt"::date,
+        'PLAN_CHANGE'::text,
+        ('Vade değişikliği (plan v' || p.version || ')')::text,
+        0::numeric,
+        0::numeric,
+        p."activatedAt",
+        p."fileId",
+        'InstallmentPlan'::text,
+        p.id,
+        NULL::uuid,
+        'DUE_DATE_CHANGE'::text,
+        cr.id,
+        ru."fullName",
+        COALESCE(au."fullName", cu."fullName"),
+        COALESCE(cr.reason, p."changeReason"),
+        p.version
+      FROM plan_changes p
+      LEFT JOIN "ChangeRequest" cr ON cr.id = p."changeRequestId"
+      LEFT JOIN "User" ru ON ru.id = cr."requestedById"
+      LEFT JOIN "User" au ON au.id = cr."decidedById"
+      LEFT JOIN "User" cu ON cu.id = p."changedById"
+    )
     SELECT
       id,
       "entryDate",
@@ -100,10 +174,14 @@ export const getAccountStatement = async (
       "fileId",
       "sourceType",
       "sourceId",
-      "reversesId"
-    FROM "LedgerEntry"
-    WHERE "customerId" = ${customerId}::uuid
-    ${fileFilter}
+      "reversesId",
+      "changeKind",
+      "requestId",
+      "requestedByName",
+      "approvedByName",
+      "changeReason",
+      "planVersion"
+    FROM lines
     -- A file's DEBT opens its history: on an exact timestamp tie it sorts
     -- first; id makes the order (and the running balance) deterministic.
     ORDER BY "entryDate" ASC, "createdAt" ASC, ("entryType" <> 'DEBT') ASC, id ASC
@@ -123,5 +201,17 @@ export const getAccountStatement = async (
     sourceType: row.sourceType,
     sourceId: row.sourceId,
     reversesId: row.reversesId,
+    change:
+      row.changeKind === null
+        ? null
+        : {
+            kind: row.changeKind,
+            label: CHANGE_REQUEST_KIND_LABELS[row.changeKind],
+            requestId: row.requestId,
+            requestedBy: row.requestedByName,
+            approvedBy: row.approvedByName,
+            reason: row.changeReason,
+            planVersion: row.planVersion,
+          },
   }));
 };

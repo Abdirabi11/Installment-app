@@ -22,6 +22,9 @@ const LIVE_REPORT_PATHS: Record<ReportTypeInput, string> = {
   CASH_FLOW: '/reports/cash-flow',
   STAFF_PERFORMANCE: '/reports/staff-performance',
   MONTHLY_SUMMARY: '/reports/monthly-summary',
+  DEBT_ADJUSTMENTS: '/reports/debt-adjustments',
+  BRANCH_PERFORMANCE: '/reports/branch-performance',
+  OVERDUE_CLASSES: '/reports/overdue-classes',
 };
 
 export const getReport = async (reportType: ReportTypeInput, filters: ReportFilters): Promise<ReportRow[]> => {
@@ -33,6 +36,7 @@ export const getReport = async (reportType: ReportTypeInput, filters: ReportFilt
 export const getAgingDrillThrough = async (params: {
   bucket: string;
   branchId?: string;
+  receivableType?: 'TEDAVI' | 'ORTODONTI';
   page: number;
   pageSize: number;
 }): Promise<AgingDrillThroughPage> => {

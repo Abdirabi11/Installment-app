@@ -104,7 +104,9 @@ export type CorrectionBlocker =
   | 'DOWN_PAYMENT_NOT_CANCELLABLE'
   | 'ADVANCE_FUNDED_COLLECTION_NOT_CANCELLABLE'
   | 'COLLECTION_ADVANCE_IN_USE'
-  | 'NO_ACTIVE_PLAN';
+  | 'NO_ACTIVE_PLAN'
+  // The file's debt was written off (cancelCollectionCore refuses it).
+  | 'FILE_WRITTEN_OFF';
 
 export type CollectionDetailDto = {
   id: string;
@@ -134,7 +136,7 @@ export const getCollectionDetail = async (auth: AuthContext, collectionId: strin
     where: { id: collectionId, file: fileScopeFilter(auth) },
     include: {
       allocations: { select: { installmentId: true, amount: true } },
-      file: { select: { fileNo: true, customer: { select: { fullName: true } } } },
+      file: { select: { fileNo: true, status: true, customer: { select: { fullName: true } } } },
     },
   });
   if (!collection) {
@@ -154,6 +156,10 @@ export const getCollectionDetail = async (auth: AuthContext, collectionId: strin
   if (collection.fundedByAdvanceId) blockers.push('ADVANCE_FUNDED_COLLECTION_NOT_CANCELLABLE');
   if (banked.some((a) => decimalToMinorUnits(a.usedAmount) > 0n)) blockers.push('COLLECTION_ADVANCE_IN_USE');
   if (!activePlan) blockers.push('NO_ACTIVE_PLAN');
+  // A payment allocated to a superseded plan version (a vade change, borç
+  // azaltma or borç silme came after it) can be cancelled: what it paid is
+  // owed again on a new version (COLLECTION_REVERSAL) — not a blocker.
+  if (collection.file.status === 'WRITTEN_OFF') blockers.push('FILE_WRITTEN_OFF');
 
   return {
     id: collection.id,

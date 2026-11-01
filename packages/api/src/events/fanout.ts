@@ -77,4 +77,24 @@ export const registerFanoutHandlers = (): void => {
     emitToFile(e.payload.fileId, 'file:cancelled', { fileId: e.payload.fileId });
     emitToBranch(e.payload.branchId, 'dashboard:invalidate', {});
   });
+
+  // Vade değiştirme / borç azaltma / borç silme: what the file owes, or
+  // when, changed — totals, aging and the customer's risk follow.
+  events.on('FileDebtChanged', async (e) => {
+    await invalidateDashboardCache(e.payload.branchId, e.payload.assignedUserId ?? undefined);
+    await riskQueue.add('recompute', { customerId: e.payload.customerId }, { jobId: `risk-${e.payload.customerId}`, delay: RISK_DEBOUNCE_MS });
+    emitToFile(e.payload.fileId, 'file:changed', { fileId: e.payload.fileId, kind: e.payload.kind });
+    emitToBranch(e.payload.branchId, 'dashboard:invalidate', {});
+  });
+
+  // Ödeme sözleri (§23): taken, edited or cancelled — the same realtime
+  // signal for all three: the dashboard's "Bugünkü Ödeme Sözleri" (§4) and
+  // any open file / customer screen refresh.
+  for (const type of ['PromiseGiven', 'PromiseUpdated', 'PromiseCancelled'] as const) {
+    events.on(type, async (e) => {
+      emitToBranch(e.payload.branchId, 'promise:changed', { promiseId: e.payload.promiseId, customerId: e.payload.customerId });
+      emitToBranch(e.payload.branchId, 'dashboard:invalidate', {});
+      if (e.payload.fileId) emitToFile(e.payload.fileId, 'promise:changed', { promiseId: e.payload.promiseId, customerId: e.payload.customerId });
+    });
+  }
 };

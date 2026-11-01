@@ -1,4 +1,4 @@
-import type { IntervalTypeInput, LocalDateInput, PaymentMethodInput, PlanTypeInput } from '@alacak-takip/shared';
+import type { IntervalTypeInput, LocalDateInput, PaymentMethodInput, PlanChangeKind, PlanTypeInput } from '@alacak-takip/shared';
 
 // Mirrors prisma/schema.prisma's InstallmentStatus enum — a cache column,
 // not part of any request schema in packages/shared, so it's declared here
@@ -40,7 +40,26 @@ export type Plan = {
   installmentCount: number;
   status: string;
   activatedAt: string | null;
+  // What created this version (§24): INITIAL or a change.
+  changeKind: PlanChangeKind;
   installments: PlanInstallment[];
+};
+
+// GET /files/:fileId/plans — the file history (plan.service PlanVersionDto).
+export type PlanVersion = Plan & {
+  changeReason: string | null;
+  changedBy: { id: string; fullName: string | null } | null;
+  supersedesId: string | null;
+  changeRequest: {
+    id: string;
+    kind: string;
+    status: string;
+    reason: string;
+    requestedBy: { id: string; fullName: string | null };
+    requestedAt: string;
+    decidedBy: { id: string; fullName: string | null } | null;
+    decidedAt: string | null;
+  } | null;
 };
 
 // createPlanSchema's customLines/amount are LocalDate/bigint (parsed output

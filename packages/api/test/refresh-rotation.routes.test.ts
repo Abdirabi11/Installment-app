@@ -44,7 +44,7 @@ const authed = async (token: string): Promise<number> =>
 
 // A fresh signed-in session; returns its refresh cookie and family.
 const signIn = async (): Promise<{ cookie: string; familyId: string; token: string }> => {
-  const issued = await session.createSession(userId, { ip: '127.0.0.1', userAgent: BROWSER }, null);
+  const issued = await session.createSession(userId, { ip: '127.0.0.1', userAgent: BROWSER });
   return { cookie: `refresh_token=${issued.refreshToken}`, familyId: issued.session.familyId, token: issued.refreshToken };
 };
 
@@ -207,24 +207,13 @@ describe('rotateSession grace boundaries (service, injected clock)', () => {
     expect(await liveRows(familyId)).toBe(0);
   });
 
-  it('the grace sibling keeps the session’s MFA and step-up state, and grants none it did not have', async () => {
-    const mfaAt = new Date(Date.now() - 60_000);
-    const stepUpAt = new Date(Date.now() - 30_000);
-    const issued = await session.createSession(userId, meta, mfaAt);
-    await prisma.session.update({ where: { id: issued.session.id }, data: { stepUpAt } });
+  it('the grace sibling joins the same family', async () => {
+    const issued = await session.createSession(userId, meta);
     const rotated = await session.rotateSession(issued.refreshToken, meta);
     const sibling = await session.rotateSession(issued.refreshToken, meta);
     for (const s of [rotated.session, sibling.session]) {
-      expect(s.mfaAt?.getTime()).toBe(mfaAt.getTime());
-      expect(s.stepUpAt?.getTime()).toBe(stepUpAt.getTime());
       expect(s.familyId).toBe(issued.session.familyId);
     }
-
-    const plain = await signIn(); // no MFA
-    await session.rotateSession(plain.token, meta);
-    const plainSibling = await session.rotateSession(plain.token, meta);
-    expect(plainSibling.session.mfaAt).toBeNull();
-    expect(plainSibling.session.stepUpAt).toBeNull();
   });
 
   it('marks rotation separately from revocation', async () => {

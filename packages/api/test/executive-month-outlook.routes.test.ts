@@ -73,7 +73,7 @@ beforeAll(async () => {
   fileIds.f6 = f6.fileId;
   const mistaken = await post(h, h.agent, f6.fileId, { amount: '15000' });
   expect(mistaken.status).toBe(201);
-  const cancelled = await h.call(h.manager, 'POST', `/collections/${mistaken.body['id'] as string}/cancel`, { reason: 'posted to the wrong file' });
+  const cancelled = await h.call(h.accounting, 'POST', `/collections/${mistaken.body['id'] as string}/cancel`, { reason: 'posted to the wrong file' });
   expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
 
 }, 120_000);

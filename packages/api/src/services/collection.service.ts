@@ -6,6 +6,8 @@ import {
   checkTransition,
   deriveInstallmentStatus,
   fileTransitions,
+  linesTotal,
+  reinstateLines,
   type AllocationMode,
   type InstallmentSnapshot,
   type LocalDate,
@@ -19,9 +21,11 @@ import type { TraceContext } from '../middlewares/traceContext.js';
 import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { writeAuditLog } from './audit.service.js';
+import { authorizeOperation } from './authorization.service.js';
 import { fileScopeFilter } from './file.service.js';
 import { calendarDayRange, istanbulDate, localDateToJsDate, toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
+import { lineDtos, markPendingRequestsStale, openLinesOfPlan, readActivePlan, supersedeWithVersion } from './planVersion.service.js';
 import { assertFileInScope } from './scopeGuard.js';
 import { generateReceiptNo } from './sequence.util.js';
 
@@ -461,6 +465,16 @@ export const recomputeInstallmentsAndFile = async (
       where: { id: params.fileId },
       data: { status: 'COMPLETED', closedAt: new Date() },
     });
+    // The file left ACTIVE: a pending change request can no longer be
+    // applied (client, 2026-11-01). The requester sees it on the bell.
+    await markPendingRequestsStale(tx, {
+      fileId: params.fileId,
+      why: 'Dosya tamamlandı (borç ödendi)',
+      actorUserId: null,
+      trace: undefined,
+      meta: { ip: null, userAgent: null },
+      now: params.effectiveDate,
+    });
     return;
   }
 
@@ -533,7 +547,10 @@ export const searchCollections = async (auth: AuthContext, query: SearchCollecti
   const paid = calendarDayRange(query);
   const where: Prisma.CollectionWhereInput = {
     // The branch filter narrows inside the caller's file scope (§13.1).
-    file: { AND: [fileScopeFilter(auth), ...(query.branchId ? [{ branchId: query.branchId }] : [])] },
+    // Alacak Türü (dashboard drill-down, §4) narrows the same way.
+    file: {
+      AND: [fileScopeFilter(auth), ...(query.branchId ? [{ branchId: query.branchId }] : []), ...(query.type ? [{ type: query.type }] : [])],
+    },
     ...(paid ? { paidAt: paid } : {}),
     ...(query.staffId ? { createdById: query.staffId } : {}),
     ...(query.fileId ? { fileId: query.fileId } : {}),
@@ -603,6 +620,12 @@ const postCollectionCore = async (
   if (offsetTarget === fileId) {
     throw new DomainError('OFFSET_TARGET_INVALID', 'An overpayment cannot be offset to the file it was paid on');
   }
+  // OFFSET applies the overpayment to another file as an advance — the same
+  // bookkeeping as POST /advances/apply, so the same rule: APPLY_ADVANCE
+  // (ACCOUNTING / GENERAL_MANAGER). ADVANCE and REFUND only bank it.
+  if (offsetTarget !== undefined) {
+    await authorizeOperation(auth, 'APPLY_ADVANCE', params.meta, now);
+  }
   for (const id of [fileId, ...(offsetTarget ? [offsetTarget] : [])].sort()) {
     await lockFileForFinancialMutation(tx, id);
   }
@@ -658,13 +681,17 @@ const postCollectionCore = async (
   // backdating past the window, a ceiling per collection, and no staff-made
   // refundable overpayment (domain collection/controls.ts). "Today" is the
   // İstanbul date — the day the staff member is actually living in.
+  // "Before the file existed" means before its FIRST plan was activated: a
+  // due-date change or debt reduction activates a new version today, and a
+  // payment received last week is still not from before the file.
+  const firstActivation = await tx.installmentPlan.aggregate({ where: { fileId, activatedAt: { not: null } }, _min: { activatedAt: true } });
   const controls = checkCollectionControls({
     amount: input.amount,
     remainder,
     disposition: input.remainderDisposition?.kind ?? null,
     paidAt: input.paidAt,
     today: istanbulDate(now),
-    fileOpenedOn: istanbulDate(plan.activatedAt ?? file.openedAt),
+    fileOpenedOn: istanbulDate(firstActivation._min.activatedAt ?? plan.activatedAt ?? file.openedAt),
     authority: SUPERVISOR_ROLES.has(auth.role) ? 'SUPERVISOR' : 'STAFF',
     backdateReason: input.backdateReason ?? params.correctionReason ?? null,
     limits: COLLECTION_LIMITS,
@@ -826,6 +853,9 @@ export const postCollection = async (
   now: Date,
 ): Promise<CollectionDto> => {
   assertCollectionAccess(auth);
+  // Defence in depth: the same §13.2 check as the route, so a caller that
+  // skips the route (a script, a job) cannot skip the rule.
+  await authorizeOperation(auth, 'POST_COLLECTION', meta, now);
 
   const result = await prisma.$transaction(
     async (tx) => postCollectionCore(tx, { auth, fileId, input, idempotencyKey, now, trace, meta }),
@@ -834,6 +864,105 @@ export const postCollection = async (
 
   await persistAndEmitEvent(result.pendingEvent);
   return result.dto;
+};
+
+// ══════════ Collection reversal after a plan change (COLLECTION_REVERSAL) ══════════
+// The cancelled collection's allocations on SUPERSEDED versions: their
+// installments' paid cache drops by the reversed amount (the reversal
+// allocation rows are already written — check 1 compares the cache with
+// them), then the amounts are added back as open on a new version of the
+// plan in force (domain reinstateLines), the file reopens if it had been
+// completed, and a pending change request built on the replaced version
+// becomes STALE. Audited as plan.collection_reversal with old and new lines.
+const reinstateOnNewVersion = async (
+  tx: Prisma.TransactionClient,
+  params: {
+    auth: AuthContext;
+    fileId: string;
+    receiptNo: string;
+    reason: string;
+    allocations: ReadonlyArray<{ installmentId: string; amount: Prisma.Decimal; installment: { seq: number; dueDate: Date } }>;
+    now: Date;
+    trace: TraceContext | undefined;
+    meta: { ip: string | null; userAgent: string | null };
+  },
+): Promise<{ planId: string; amount: bigint }> => {
+  const today = istanbulDate(params.now);
+  const byInstallment = new Map<string, { amount: bigint; seq: number; dueDate: Date }>();
+  for (const a of params.allocations) {
+    const prev = byInstallment.get(a.installmentId);
+    byInstallment.set(a.installmentId, { amount: (prev?.amount ?? 0n) + decimalToMinorUnits(a.amount), seq: a.installment.seq, dueDate: a.installment.dueDate });
+  }
+  for (const [installmentId, r] of byInstallment) {
+    const row = await tx.installment.findUniqueOrThrow({ where: { id: installmentId } });
+    const paid = decimalToMinorUnits(row.paidAmount) - r.amount;
+    await tx.installment.update({
+      where: { id: installmentId },
+      data: {
+        paidAmount: minorUnitsToDecimal(paid),
+        status: deriveInstallmentStatus({
+          amount: decimalToMinorUnits(row.amount),
+          paidAmount: paid,
+          dueDate: toLocalDate(row.dueDate),
+          firstAllocationDate: null,
+          today,
+          cancelled: row.status === 'CANCELLED',
+        }),
+      },
+    });
+  }
+
+  const current = await readActivePlan(tx, params.fileId);
+  if (!current) throw new DomainError('NO_ACTIVE_PLAN', 'File has no ACTIVE installment plan');
+  const before = openLinesOfPlan(current);
+  const reinstated = [...byInstallment].map(([sourceInstallmentId, r]) => ({ sourceInstallmentId, seq: r.seq, originalDueDate: toLocalDate(r.dueDate), amount: r.amount }));
+  const after = reinstateLines(before, reinstated, today);
+  const amount = reinstated.reduce((sum, r) => sum + r.amount, 0n);
+  const next = await supersedeWithVersion(
+    tx,
+    current,
+    after,
+    { changeKind: 'COLLECTION_REVERSAL', reason: `Tahsilat iptali ${params.receiptNo}: ${params.reason}`, changedById: params.auth.userId, changeRequestId: null },
+    params.now,
+  );
+
+  // Owed again: a file completed by this payment (or by a reduction to
+  // zero) is ACTIVE again — §8 COMPLETED → ACTIVE, as in
+  // recomputeInstallmentsAndFile.
+  const file = await tx.receivableFile.findUniqueOrThrow({ where: { id: params.fileId } });
+  if (file.status === 'COMPLETED') {
+    const decision = checkTransition(fileTransitions, 'COMPLETED', 'ACTIVE', { hasActivePlan: true, balance: amount, collectionsPostedCount: 1, newDebtAdded: true }, true);
+    if (decision.allowed) await tx.receivableFile.update({ where: { id: params.fileId }, data: { status: 'ACTIVE', closedAt: null } });
+  }
+  await markPendingRequestsStale(tx, {
+    fileId: params.fileId,
+    why: `Tahsilat iptali ${params.receiptNo} planı değiştirdi`,
+    actorUserId: params.auth.userId,
+    trace: params.trace,
+    meta: params.meta,
+    now: params.now,
+  });
+
+  await writeAuditLog(tx, params.trace, {
+    userId: params.auth.userId,
+    action: 'plan.collection_reversal',
+    entityType: 'ReceivableFile',
+    entityId: params.fileId,
+    oldValue: { planId: current.id, version: current.version, openBalance: linesTotal(before).toString(), lines: lineDtos(before) },
+    newValue: {
+      planId: next.id,
+      version: next.version,
+      changeKind: 'COLLECTION_REVERSAL',
+      receiptNo: params.receiptNo,
+      reinstatedAmount: amount.toString(),
+      openBalance: linesTotal(after).toString(),
+      lines: lineDtos(after),
+    },
+    ip: params.meta.ip,
+    userAgent: params.meta.userAgent,
+    note: params.reason,
+  });
+  return { planId: next.id, amount };
 };
 
 // ══════════ Cancellation core — INV-4, §9.1's cancellation note. Never
@@ -910,6 +1039,13 @@ const cancelCollectionCore = async (
     );
   }
 
+  const file = await tx.receivableFile.findUniqueOrThrow({ where: { id: collection.fileId } });
+  // A written-off file owes nothing and keeps nothing open (check 8): money
+  // the write-off already closed cannot become owed again here. An
+  // accountant handles it (§9).
+  if (file.status === 'WRITTEN_OFF') {
+    throw new DomainError('FILE_WRITTEN_OFF', 'The debt of this file has been written off; its collections cannot be cancelled or corrected');
+  }
   const plan = await tx.installmentPlan.findFirst({ where: { fileId: collection.fileId, status: 'ACTIVE' } });
   if (!plan) {
     throw new DomainError('NO_ACTIVE_PLAN', 'File has no ACTIVE installment plan');
@@ -917,7 +1053,16 @@ const cancelCollectionCore = async (
 
   const originalAllocations = await tx.collectionAllocation.findMany({
     where: { collectionId, isReversal: false },
+    include: { installment: { select: { planId: true, seq: true, dueDate: true } } },
   });
+  // A vade change, debt reduction or write-off superseded the plan this
+  // payment was allocated to (§24): the paid lines stay on that version.
+  // Cancelling it makes what it paid owed again — a new plan version
+  // (COLLECTION_REVERSAL) adds it back as open (client, 2026-11-01, domain
+  // reinstateLines). §16's cancellation fields are set exactly as for any
+  // cancellation; no approval — a consequence, not a request.
+  const onActivePlan = originalAllocations.filter((a) => a.installment.planId === plan.id);
+  const onSupersededPlans = originalAllocations.filter((a) => a.installment.planId !== plan.id);
 
   await tx.collection.update({
     where: { id: collectionId },
@@ -988,7 +1133,7 @@ const cancelCollectionCore = async (
   await recomputeInstallmentsAndFile(tx, {
     fileId: collection.fileId,
     planId: plan.id,
-    deltas: originalAllocations.map((a) => ({
+    deltas: onActivePlan.map((a) => ({
       installmentId: a.installmentId,
       delta: -decimalToMinorUnits(a.amount),
     })),
@@ -996,6 +1141,11 @@ const cancelCollectionCore = async (
     today: istanbulDate(now),
     allowFileReopen: true,
   });
+
+  const reversal =
+    onSupersededPlans.length > 0
+      ? await reinstateOnNewVersion(tx, { auth, fileId: collection.fileId, receiptNo: collection.receiptNo, reason, allocations: onSupersededPlans, now, trace: params.trace, meta: params.meta })
+      : null;
 
   await writeAuditLog(tx, params.trace, {
     userId: auth.userId,
@@ -1011,6 +1161,8 @@ const cancelCollectionCore = async (
         installmentId: a.installmentId,
         amount: decimalToMinorUnits(a.amount).toString(),
       })),
+      // Paid on a superseded version: owed again on a new version.
+      ...(reversal ? { reinstatedOnPlanId: reversal.planId, reinstatedAmount: reversal.amount.toString() } : {}),
     },
     ip: params.meta.ip,
     userAgent: params.meta.userAgent,
@@ -1037,6 +1189,8 @@ export const cancelCollection = async (
   now: Date,
 ): Promise<{ collectionId: string; cancelledAt: Date }> => {
   assertCollectionAccess(auth);
+  // CANCEL_COLLECTION + the COLLECTION_CANCEL grant, as at the route.
+  await authorizeOperation(auth, 'CANCEL_COLLECTION', meta, now);
 
   const result = await prisma.$transaction(
     async (tx) => cancelCollectionCore(tx, { auth, collectionId, reason, now, trace, meta }),
@@ -1061,6 +1215,9 @@ export const correctCollection = async (
   now: Date,
 ): Promise<CollectionDto> => {
   assertCollectionAccess(auth);
+  // A correction performs a cancellation: CANCEL_COLLECTION + the
+  // COLLECTION_CANCEL grant, as at the route.
+  await authorizeOperation(auth, 'CANCEL_COLLECTION', meta, now);
 
   const result = await prisma.$transaction(
     async (tx) => {

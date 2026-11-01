@@ -1,3 +1,4 @@
+import type { ReportTypeInput } from '@alacak-takip/shared';
 import { Queue } from 'bullmq';
 
 import { bullConnection } from './connection.js';
@@ -21,7 +22,9 @@ export type NotificationJob =
   | { kind: 'collection-receipt'; collectionId: string }
   | { kind: 'due-reminder'; installmentId: string }
   | { kind: 'overdue-notice'; installmentId: string }
-  | { kind: 'promise-reminder'; promiseId: string };
+  // date: the promised day (YYYY-MM-DD) the reminder is for — §39 "Ödeme
+  // sözü bugün" follows the promise when an edit moves it (client 2026-11-01).
+  | { kind: 'promise-reminder'; promiseId: string; date: string };
 export const notificationQueue = new Queue<NotificationJob>('notification', opts);
 
 export type PromiseReevaluateJob = { customerId: string };
@@ -62,7 +65,7 @@ export const sweepQueue = new Queue<SweepJob>('sweep', opts);
 // are plain strings (not Date/bigint) because BullMQ serialises job data as
 // JSON.
 export type ExportJobData = {
-  reportType: 'FINANCIAL_SUMMARY' | 'COLLECTION_REPORT' | 'AGING_REPORT' | 'CASH_FLOW' | 'STAFF_PERFORMANCE' | 'MONTHLY_SUMMARY';
+  reportType: ReportTypeInput;
   format: 'CSV' | 'EXCEL' | 'PDF';
   requestedById: string;
   filters: {
@@ -73,6 +76,8 @@ export type ExportJobData = {
     groupBy?: 'DAY' | 'WEEK' | 'MONTH';
     bucket?: string;
     method?: string;
+    // §4 ALACAK TÜRÜ, as on screen.
+    receivableType?: 'TEDAVI' | 'ORTODONTI';
   };
 };
 // fileName: what the browser saves it as ("Yaşlandırma Raporu 2026-09-30.pdf").

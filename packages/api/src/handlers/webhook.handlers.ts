@@ -7,7 +7,7 @@ import { UnauthorizedError } from '../security/errors.js';
 import { createWebhookSubscription, disableWebhookSubscription, listWebhookSubscriptions } from '../webhooks/webhook.service.js';
 
 // Every route in webhook.routes.ts runs rbacMiddleware first — SYSTEM_ADMIN
-// only (§19; CREATE_WEBHOOK additionally needs a fresh TOTP step-up).
+// only (§19).
 
 const requireAuth = (req: Request) => {
   if (!req.auth) {

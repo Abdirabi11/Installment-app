@@ -15,6 +15,14 @@ export type PaymentPromise = {
   keptAmount: string;
   evaluatedAt: string | null;
   note: string | null;
+  // Sorumlu Personel (§23) and the token an edit sends back (409
+  // PROMISE_CHANGED when someone changed it meanwhile).
+  ownerId: string;
+  updatedAt: string;
+  // Edited at least once — the "Düzenlendi" badge.
+  edited: boolean;
+  customerName: string;
+  branchId: string;
 };
 
 export type PromiseSearchResult = {

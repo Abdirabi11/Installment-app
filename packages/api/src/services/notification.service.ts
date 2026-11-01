@@ -39,7 +39,9 @@ export const dedupeKeyFor = (job: NotificationJob): string => {
     case 'overdue-notice':
       return `overdue-${job.installmentId}`;
     case 'promise-reminder':
-      return `promise-${job.promiseId}`;
+      // Per promise AND day: a promise moved to another day (§23 edit) is
+      // reminded again on its new day.
+      return `promise-${job.promiseId}-${job.date}`;
   }
 };
 
@@ -113,6 +115,8 @@ const loadContext = async (job: NotificationJob, today: LocalDate): Promise<Cont
       if (!p || p.status !== 'PENDING') return null;
       const promised = toLocalDate(p.promisedAt);
       if (promised.year !== today.year || promised.month !== today.month || promised.day !== today.day) return null;
+      // Queued for a day the promise no longer has (edited since): obsolete.
+      if (p.promisedAt.toISOString().slice(0, 10) !== job.date) return null;
       const file = p.fileId ? await prisma.receivableFile.findUnique({ where: { id: p.fileId }, select: { fileNo: true } }) : null;
       return {
         template: 'PROMISE_REMINDER',
@@ -261,19 +265,21 @@ export const dispatchDueNotifications = async (
   const [due, overdue, promises] = await Promise.all([
     prisma.installment.findMany({ where: { status: 'DUE_TODAY', plan: activePlan }, select: { id: true } }),
     prisma.installment.findMany({ where: { status: { in: ['OVERDUE', 'PARTIAL_OVERDUE'] }, plan: activePlan }, select: { id: true } }),
-    prisma.paymentPromise.findMany({ where: { status: 'PENDING', promisedAt: localDateToJsDate(today) }, select: { id: true } }),
+    prisma.paymentPromise.findMany({ where: { status: 'PENDING', promisedAt: localDateToJsDate(today) }, select: { id: true, promisedAt: true } }),
   ]);
   const jobs: NotificationJob[] = [
     ...due.map((i) => ({ kind: 'due-reminder' as const, installmentId: i.id })),
     ...overdue.map((i) => ({ kind: 'overdue-notice' as const, installmentId: i.id })),
-    ...promises.map((p) => ({ kind: 'promise-reminder' as const, promiseId: p.id })),
+    ...promises.map((p) => ({ kind: 'promise-reminder' as const, promiseId: p.id, date: p.promisedAt.toISOString().slice(0, 10) })),
   ];
   if (jobs.length === 0) return { enqueued: 0 };
 
   const done = new Set(
     (
       await prisma.notificationDeliveryLog.findMany({
-        where: { dedupeKey: { in: jobs.map(dedupeKeyFor) }, status: { in: ['SENT', 'SKIPPED_NO_CONSENT', 'SKIPPED_DISABLED', 'SKIPPED_NO_ADDRESS'] } },
+        // promise-<id>: the key before reminders were per day — a promise
+        // already reminded under it today is not reminded twice.
+        where: { dedupeKey: { in: [...jobs.map(dedupeKeyFor), ...promises.map((p) => `promise-${p.id}`)] }, status: { in: ['SENT', 'SKIPPED_NO_CONSENT', 'SKIPPED_DISABLED', 'SKIPPED_NO_ADDRESS'] } },
         select: { dedupeKey: true },
       })
     ).map((r) => r.dedupeKey),
@@ -281,7 +287,7 @@ export const dispatchDueNotifications = async (
   let enqueued = 0;
   for (const job of jobs) {
     const key = dedupeKeyFor(job);
-    if (done.has(key)) continue;
+    if (done.has(key) || (job.kind === 'promise-reminder' && done.has(`promise-${job.promiseId}`))) continue;
     await enqueue(job, key);
     enqueued += 1;
   }

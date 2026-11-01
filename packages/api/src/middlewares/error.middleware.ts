@@ -4,12 +4,14 @@ import { ZodError } from 'zod';
 import { loggableRoute, logWithContext } from '../observability/logger.js';
 import { writeSecurityEvent } from '../services/audit.service.js';
 import {
+  BadRequestError,
   ConflictError,
   DomainError,
   ForbiddenError,
   NotFoundError,
   PayloadTooLargeError,
   ScopeDeniedError,
+  TooManyRequestsError,
   ServiceUnavailableError,
   StorageUnavailableError,
   UnauthorizedError,
@@ -81,6 +83,12 @@ export const errorMiddleware = async (
     return;
   }
 
+  if (err instanceof BadRequestError) {
+    const body: ErrorBody = { error: { code: err.code, message: err.message } };
+    res.status(400).json(body);
+    return;
+  }
+
   if (err instanceof DomainError) {
     const body: ErrorBody = { error: { code: err.code, message: err.message } };
     res.status(422).json(body);
@@ -116,6 +124,13 @@ export const errorMiddleware = async (
         error: auditErr instanceof Error ? auditErr.message : auditErr,
       });
     }
+  }
+
+  if (err instanceof TooManyRequestsError) {
+    const body: ErrorBody = { error: { code: err.code, message: err.message } };
+    res.setHeader('Retry-After', String(err.retryAfterSeconds));
+    res.status(429).json(body);
+    return;
   }
 
   if (err instanceof ForbiddenError) {

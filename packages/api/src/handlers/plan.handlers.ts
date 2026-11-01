@@ -3,7 +3,7 @@ import type { Request, Response } from 'express';
 
 import { getTraceContext } from '../middlewares/traceContext.js';
 import { UnauthorizedError } from '../security/errors.js';
-import { activatePlan, createPlan, getActivePlan } from '../services/plan.service.js';
+import { activatePlan, createPlan, getActivePlan, listPlanVersions } from '../services/plan.service.js';
 
 const requireAuth = (req: Request) => {
   if (!req.auth) {
@@ -30,6 +30,13 @@ export const getActivePlanHandler = async (req: Request, res: Response): Promise
   const { fileId } = req.params as unknown as FileIdParamInput;
   const plan = await getActivePlan(auth, fileId);
   res.status(200).json(plan);
+};
+
+// The file history: every plan version that was in force, newest first.
+export const listPlanVersionsHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const { fileId } = req.params as unknown as FileIdParamInput;
+  res.status(200).json({ items: await listPlanVersions(auth, fileId) });
 };
 
 export const activatePlanHandler = async (req: Request, res: Response): Promise<void> => {

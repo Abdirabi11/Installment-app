@@ -141,9 +141,15 @@ export const useRealtimeFile = (fileId: string | undefined): void => {
       sock.emit('join:file', fileId);
     };
 
+    // §23: a promise taken, edited or cancelled on this file.
+    const invalidatePromises = (): void => {
+      void queryClient.invalidateQueries({ queryKey: ['promises'] });
+    };
+
     sock.on('connect', join);
     sock.on('collection:posted', invalidate);
     sock.on('collection:cancelled', invalidate);
+    sock.on('promise:changed', invalidatePromises);
     if (sock.connected) {
       join();
     }
@@ -152,6 +158,7 @@ export const useRealtimeFile = (fileId: string | undefined): void => {
       sock.off('connect', join);
       sock.off('collection:posted', invalidate);
       sock.off('collection:cancelled', invalidate);
+      sock.off('promise:changed', invalidatePromises);
       sock.emit('leave:file', fileId);
     };
   }, [accessToken, fileId, queryClient]);

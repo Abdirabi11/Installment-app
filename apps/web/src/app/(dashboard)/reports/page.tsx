@@ -4,13 +4,17 @@ import {
   istanbulIsoDay,
   PAYMENT_METHOD_LABELS,
   paymentMethodSchema,
+  RECEIVABLE_TYPE_LABELS,
+  receivableTypeSchema,
   REPORT_TYPE_LABELS,
   reportTypeSchema,
   type ExportFormatInput,
   type PaymentMethodInput,
+  type ReceivableTypeInput,
   type ReportTypeInput,
 } from '@alacak-takip/shared';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { useRouter } from 'next/navigation';
 import { useCallback, useState } from 'react';
 
 import { AgingDrillThrough, type AgingCell } from './_components/aging-drill-through';
@@ -18,6 +22,7 @@ import { ReportTable, type ReportRowAction } from './_components/report-table';
 import { BranchSelect, StaffSelect } from '../_components/filters/lookup-selects';
 import type { ToastItem } from '../_components/toast';
 import { ToastStack } from '../_components/toast';
+import { agingCustomersHref } from '@/lib/drilldown';
 import { getApiErrorMessage } from '@/lib/errors';
 import { useKeyedIdempotency } from '@/lib/idempotency';
 import { getExportStatus, getReport, requestExport } from '@/lib/report-api';
@@ -28,7 +33,7 @@ import { useAuthStore } from '@/store/auth.store';
 // reports.repository.ts's own query comments: aging/cash-flow are
 // point-in-time snapshots and never take a date range; the other three do
 // (export.service.ts's requestExport rejects them without one).
-const REPORTS_NEEDING_DATE_RANGE: ReadonlySet<ReportTypeInput> = new Set(['FINANCIAL_SUMMARY', 'COLLECTION_REPORT', 'STAFF_PERFORMANCE', 'MONTHLY_SUMMARY']);
+const REPORTS_NEEDING_DATE_RANGE: ReadonlySet<ReportTypeInput> = new Set(['FINANCIAL_SUMMARY', 'COLLECTION_REPORT', 'STAFF_PERFORMANCE', 'MONTHLY_SUMMARY', 'DEBT_ADJUSTMENTS', 'BRANCH_PERFORMANCE']);
 // Reports that can be narrowed to one person (an agent is always narrowed
 // to themselves server-side).
 const REPORTS_WITH_STAFF_FILTER: ReadonlySet<ReportTypeInput> = new Set(['COLLECTION_REPORT', 'MONTHLY_SUMMARY']);
@@ -50,6 +55,7 @@ const monthsBackInputValue = (n: number): string => {
 };
 
 export default function ReportsPage() {
+  const router = useRouter();
   const role = useAuthStore((s) => s.user?.role);
   const canFilterByBranch = role === 'ACCOUNTING' || role === 'GENERAL_MANAGER';
   const canFilterByStaff = canFilterByBranch || role === 'BRANCH_MANAGER';
@@ -62,6 +68,7 @@ export default function ReportsPage() {
   const [branchId, setBranchId] = useState('');
   const [staffId, setStaffId] = useState('');
   const [method, setMethod] = useState<PaymentMethodInput | ''>('');
+  const [receivableType, setReceivableType] = useState<ReceivableTypeInput | ''>('');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [agingCell, setAgingCell] = useState<AgingCell | null>(null);
 
@@ -81,6 +88,7 @@ export default function ReportsPage() {
     ...(branchId ? { branchId } : {}),
     ...(hasStaffFilter && staffId ? { staffId } : {}),
     ...(reportType === 'COLLECTION_REPORT' && method ? { method } : {}),
+    ...(receivableType ? { receivableType } : {}),
   };
 
   const reportQuery = useQuery({
@@ -89,11 +97,18 @@ export default function ReportsPage() {
     enabled: !needsDateRange || range !== null,
   });
 
-  // Aging rows with a bucket (not the branch subtotals) open their
-  // installments below the table.
+  // §30 "Her satır tıklanabilir olmalı ve ilgili müşteri listesine
+  // açılmalıdır": Müşterileri Gör opens /customers filtered to that row
+  // (bucket, branch, Alacak Türü). Overdue rows also open their
+  // installments below the table (Vadesi Gelmemiş has none overdue).
+  const customersRowAction: ReportRowAction = {
+    label: 'Müşterileri Gör',
+    enabled: (row: ReportRow) => typeof row['bucket'] === 'string',
+    onSelect: (row: ReportRow) => router.push(agingCustomersHref(row, receivableType || undefined)),
+  };
   const agingRowAction: ReportRowAction = {
     label: 'Taksitleri Gör',
-    enabled: (row: ReportRow) => typeof row['bucket'] === 'string',
+    enabled: (row: ReportRow) => typeof row['bucket'] === 'string' && row['bucket'] !== 'NOT_DUE',
     onSelect: (row: ReportRow) => {
       const branch = row['branchId'];
       setAgingCell({ bucket: row['bucket'] as string, branchId: typeof branch === 'string' ? branch : null });
@@ -254,6 +269,22 @@ export default function ReportsPage() {
           </label>
         )}
 
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="text-slate-600">Alacak Türü</span>
+          <select
+            value={receivableType}
+            onChange={(e) => setReceivableType(e.target.value as ReceivableTypeInput | '')}
+            className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+          >
+            <option value="">Tedavi ve Ortodonti</option>
+            {receivableTypeSchema.options.map((t) => (
+              <option key={t} value={t}>
+                {RECEIVABLE_TYPE_LABELS[t]}
+              </option>
+            ))}
+          </select>
+        </label>
+
         {reportType === 'COLLECTION_REPORT' && (
           <label className="flex flex-col gap-1 text-sm">
             <span className="text-slate-600">Ödeme Yöntemi</span>
@@ -326,10 +357,10 @@ export default function ReportsPage() {
         <ReportTable
           reportType={reportType}
           rows={reportQuery.data}
-          {...(reportType === 'AGING_REPORT' ? { rowAction: agingRowAction } : {})}
+          {...(reportType === 'AGING_REPORT' ? { rowActions: [customersRowAction, agingRowAction] } : {})}
         />
       )}
-      {reportType === 'AGING_REPORT' && agingCell && <AgingDrillThrough cell={agingCell} onClose={() => setAgingCell(null)} />}
+      {reportType === 'AGING_REPORT' && agingCell && <AgingDrillThrough cell={{ ...agingCell, receivableType: receivableType || null }} onClose={() => setAgingCell(null)} />}
     </div>
   );
 }

@@ -56,9 +56,9 @@ beforeAll(async () => {
       data: { email: `${h.tag.toLowerCase()}-${name}@example.com`, passwordHash: 'x', fullName: `${h.tag} ${name}`, role },
     });
     const session = await h.prisma.session.create({
-      data: { userId: user.id, refreshTokenHash: `${h.tag}-${name}-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000), mfaAt: new Date() },
+      data: { userId: user.id, refreshTokenHash: `${h.tag}-${name}-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000) },
     });
-    return { id: user.id, sessionId: session.id, token: await signAccessToken({ sub: user.id, role, branchId: null, sessionId: session.id, mfa: true }) };
+    return { id: user.id, sessionId: session.id, token: await signAccessToken({ sub: user.id, role, branchId: null, sessionId: session.id }) };
   };
   gm = await make('GENERAL_MANAGER', 'gm');
   admin = await make('SYSTEM_ADMIN', 'admin');
@@ -103,7 +103,7 @@ beforeAll(async () => {
   // A payment later cancelled (reversed): never counted as collected.
   const mistaken = await post(h, h.agent, b.fileId, { amount: '10000' });
   expect(mistaken.status, JSON.stringify(mistaken.body)).toBe(201);
-  const cancelled = await h.call(h.manager, 'POST', `/collections/${mistaken.body['id'] as string}/cancel`, { reason: 'posted to the wrong file' });
+  const cancelled = await h.call(h.accounting, 'POST', `/collections/${mistaken.body['id'] as string}/cancel`, { reason: 'posted to the wrong file' });
   expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
 
   // File C: 100,00 due 2 days ago, paid in full → COMPLETED. Out of the
@@ -279,7 +279,7 @@ describe('GET /dashboard/executive — monthly trend figures', () => {
     expect(afterPay.paid - before.paid).toBe(4000n);
     expect(afterPay.due - before.due).toBe(10000n);
 
-    const cancelled = await h.call(h.manager, 'POST', `/collections/${paid.body['id'] as string}/cancel`, { reason: 'monthly trend test reversal' });
+    const cancelled = await h.call(h.accounting, 'POST', `/collections/${paid.body['id'] as string}/cancel`, { reason: 'monthly trend test reversal' });
     expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
     const afterCancel = current(await fresh());
     expect(afterCancel.amount).toBe(before.amount);
@@ -300,12 +300,12 @@ describe('GET /dashboard/executive — branch manager scope', () => {
       data: { email: `${h.tag.toLowerCase()}-orphan-bm@example.com`, passwordHash: 'x', fullName: `${h.tag} orphan bm`, role: 'BRANCH_MANAGER' },
     });
     const session = await h.prisma.session.create({
-      data: { userId: user.id, refreshTokenHash: `${h.tag}-orphan-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000), mfaAt: new Date() },
+      data: { userId: user.id, refreshTokenHash: `${h.tag}-orphan-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000) },
     });
     orphanManager = {
       id: user.id,
       sessionId: session.id,
-      token: await signAccessToken({ sub: user.id, role: 'BRANCH_MANAGER', branchId: null, sessionId: session.id, mfa: true }),
+      token: await signAccessToken({ sub: user.id, role: 'BRANCH_MANAGER', branchId: null, sessionId: session.id }),
     };
   }, 120_000);
 

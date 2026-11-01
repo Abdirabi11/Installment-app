@@ -1,15 +1,23 @@
 import { ratioBps } from '@alacak-takip/domain';
+import { RECEIVABLE_TYPE_LABELS, type ReceivableTypeInput } from '@alacak-takip/shared';
 import Link from 'next/link';
 import type { MouseEvent } from 'react';
 
-import { formatBps, formatMinorUnitsWhole } from '@/lib/money-format';
+import { formatBps, formatCount, formatMinorUnitsWhole } from '@/lib/money-format';
+import { RECEIVABLE_TYPE_COLORS, RECEIVABLE_TYPES, TOTAL_SERIES } from '@/lib/receivable-type-colors';
 
 // Chart primitives for the executive summary — plain Tailwind/CSS, no
 // chart library. Every width is an exact bigint share (ratioBps), so a bar
 // never disagrees with the amount printed next to it.
 
-// href: where clicking this segment goes (the list of what it counts).
-export type Segment = { key: string; label: string; amount: string; colorClass: string; href?: string };
+// href: where clicking this segment goes (the list of what it counts);
+// count: how many files / items it covers, for the tooltip.
+export type Segment = { key: string; label: string; amount: string; colorClass: string; href?: string; count?: number };
+
+// The hover text of a chart part: amount, share of the whole, and the count
+// when the figure has one.
+export const tipText = (label: string, amount: string, whole: bigint, count?: number): string =>
+  `${label}: ${tl(amount)} · ${formatBps(shareBps(amount, whole))} / toplam${count !== undefined ? ` · ${formatCount(count)} dosya` : ''}`;
 
 // Shared look for every clickable chart part: pointer, a hover cue and a
 // visible keyboard focus ring.
@@ -35,10 +43,11 @@ export function StackedBar({ segments, height = 'h-4', label }: { segments: Segm
           const bps = shareBps(s.amount, total);
           if (!bps || bps <= 0) return null;
           const cls = `${s.colorClass} h-full transition-[width] duration-700 first:rounded-l-full last:rounded-r-full`;
+          const tip = tipText(s.label, s.amount, total, s.count);
           return s.href ? (
-            <Link key={s.key} href={s.href} title={`${s.label}: ${tl(s.amount)} — listeyi aç`} aria-label={`${s.label}: ${tl(s.amount)}, listeyi aç`} className={`${cls} ${CLICKABLE}`} style={{ width: pct(bps) }} />
+            <Link key={s.key} href={s.href} title={`${tip} — listeyi aç`} aria-label={`${tip}, listeyi aç`} className={`${cls} ${CLICKABLE}`} style={{ width: pct(bps) }} />
           ) : (
-            <div key={s.key} className={cls} style={{ width: pct(bps) }} />
+            <div key={s.key} title={tip} className={cls} style={{ width: pct(bps) }} />
           );
         })}
     </div>
@@ -174,5 +183,109 @@ export function Card({
       </header>
       {children}
     </section>
+  );
+}
+
+// ══════════ Karşılaştır (§4: Tedavi and Ortodonti side by side) ══════════
+
+// Always visible in a comparison: which colour is which type (and the
+// Toplam line when it is drawn).
+export function TypeLegend({ withTotal = false, tone = 'light' }: { withTotal?: boolean; tone?: 'light' | 'dark' }) {
+  const text = tone === 'dark' ? 'text-slate-200' : 'text-slate-600';
+  return (
+    <ul aria-label="Gösterim" className={`flex flex-wrap items-center gap-x-4 gap-y-1 text-xs ${text}`}>
+      {RECEIVABLE_TYPES.map((t) => (
+        <li key={t} className="flex items-center gap-1.5">
+          <span aria-hidden className={`size-2.5 rounded-sm ${RECEIVABLE_TYPE_COLORS[t].bar}`} />
+          {RECEIVABLE_TYPE_LABELS[t]}
+        </li>
+      ))}
+      {withTotal && (
+        <li className="flex items-center gap-1.5">
+          <span aria-hidden className={`h-0.5 w-4 ${tone === 'dark' ? 'bg-white' : TOTAL_SERIES.dot}`} />
+          {TOTAL_SERIES.label}
+        </li>
+      )}
+    </ul>
+  );
+}
+
+export type TypeValue = { amount: string; href?: string | undefined; count?: number | undefined };
+export type Group = {
+  key: string;
+  label: string;
+  // Tedavi and Ortodonti for this group.
+  values: Record<ReceivableTypeInput, TypeValue>;
+  // Highlighted group (e.g. the current month).
+  active?: boolean;
+};
+
+// One cluster of bars per group, one bar per type, on a common scale; an
+// optional Toplam line through the groups' totals. Each bar is a link to
+// the list it counts (type pre-applied) and carries its tooltip: amount,
+// share of the group's total, count. Fits a phone: bars shrink, never
+// scroll.
+export function GroupedBars({
+  groups,
+  showTotal = false,
+  height = 'h-44',
+  label,
+}: {
+  groups: Group[];
+  showTotal?: boolean;
+  height?: string;
+  label: string;
+}) {
+  const totals = groups.map((g) => RECEIVABLE_TYPES.reduce((s, t) => s + BigInt(g.values[t].amount), 0n));
+  const max = groups.reduce((m, g, i) => {
+    const groupMax = RECEIVABLE_TYPES.reduce((x, t) => (BigInt(g.values[t].amount) > x ? BigInt(g.values[t].amount) : x), 0n);
+    const withTotal = showTotal && (totals[i] ?? 0n) > groupMax ? (totals[i] ?? 0n) : groupMax;
+    return withTotal > m ? withTotal : m;
+  }, 0n);
+  const heightOf = (amount: bigint): number => (max > 0n ? (shareBps(amount.toString(), max) ?? 0) / 100 : 0);
+  const description = groups
+    .map((g, i) => `${g.label}: ${RECEIVABLE_TYPES.map((t) => `${RECEIVABLE_TYPE_LABELS[t]} ${tl(g.values[t].amount)}`).join(', ')}, toplam ${tl((totals[i] ?? 0n).toString())}`)
+    .join('; ');
+  const n = groups.length;
+  return (
+    <div role="group" aria-label={`${label} — ${description}`} className="relative">
+      <div className={`flex items-end gap-1.5 sm:gap-3 ${height}`}>
+        {groups.map((g, gi) => {
+          const total = totals[gi] ?? 0n;
+          return (
+            <div key={g.key} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
+              <div className="flex h-full w-full items-end justify-center gap-0.5 sm:gap-1">
+                {RECEIVABLE_TYPES.map((t) => {
+                  const v = g.values[t];
+                  const amount = BigInt(v.amount);
+                  const tip = tipText(`${RECEIVABLE_TYPE_LABELS[t]} · ${g.label}`, v.amount, total, v.count);
+                  const style = { height: `${Math.max(heightOf(amount), amount > 0n ? 2 : 0)}%` };
+                  const cls = `w-full max-w-8 rounded-t-md ${RECEIVABLE_TYPE_COLORS[t].bar} transition-[height] duration-700 ${g.active === false ? 'opacity-60' : ''}`;
+                  return v.href ? (
+                    <Link key={t} href={v.href} title={`${tip} — listeyi aç`} aria-label={`${tip}, listeyi aç`} className={`${cls} ${CLICKABLE}`} style={style} />
+                  ) : (
+                    <div key={t} title={tip} className={cls} style={style} />
+                  );
+                })}
+              </div>
+              <span className={`w-full truncate text-center text-[11px] sm:text-xs ${g.active ? 'font-semibold text-slate-900' : 'text-slate-500'}`}>{g.label}</span>
+            </div>
+          );
+        })}
+      </div>
+      {showTotal && max > 0n && (
+        // The Toplam line over the bar area (labels excluded: bottom 1.25rem).
+        <svg aria-hidden className="pointer-events-none absolute inset-x-0 top-0" style={{ height: 'calc(100% - 1.25rem)', width: '100%' }} viewBox="0 0 100 100" preserveAspectRatio="none">
+          <polyline
+            fill="none"
+            stroke={TOTAL_SERIES.hex}
+            strokeWidth="2"
+            strokeDasharray="4 3"
+            vectorEffect="non-scaling-stroke"
+            points={totals.map((t, i) => `${((i + 0.5) / n) * 100},${100 - heightOf(t)}`).join(' ')}
+          />
+        </svg>
+      )}
+    </div>
   );
 }

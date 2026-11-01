@@ -4,8 +4,7 @@ import type { ReactNode } from 'react';
 
 type DialogShellProps = { title: string; subtitle?: ReactNode; wide?: boolean; children: ReactNode };
 
-// The overlay + panel every file-screen dialog uses. z-40: the TOTP
-// step-up prompt (z-50) must open above it.
+// The overlay + panel every file-screen dialog uses.
 export function DialogShell({ title, subtitle, wide = false, children }: DialogShellProps) {
   return (
     <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:items-center">

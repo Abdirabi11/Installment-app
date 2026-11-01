@@ -22,11 +22,11 @@ import {
   createUser,
   deactivateUser,
   getUser,
+  grantMissingPermissions,
   grantPermission,
   listActiveSessions,
   listUsers,
   reactivateUser,
-  resetTotp,
   revokePermission,
   terminateSessions,
   updateUser,
@@ -92,6 +92,15 @@ export const grantPermissionHandler = async (req: Request, res: Response): Promi
   res.status(200).json(user);
 };
 
+// "Eksik yetkileri ver": every special permission the role is eligible for
+// that the user lacks, in one audited transaction.
+export const grantMissingPermissionsHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const { userId } = req.params as unknown as UserIdParamInput;
+  const { reason } = req.body as AdminReasonInput;
+  res.status(200).json(await grantMissingPermissions(auth, userId, reason, new Date(), getTraceContext(), requestMeta(req)));
+};
+
 export const revokePermissionHandler = async (req: Request, res: Response): Promise<void> => {
   const auth = requireAuth(req);
   const { userId, permission } = req.params as unknown as UserPermissionParamInput;
@@ -117,13 +126,6 @@ export const terminateSessionHandler = async (req: Request, res: Response): Prom
   const { userId, sessionId } = req.params as unknown as UserSessionParamInput;
   const { reason } = req.body as AdminReasonInput;
   res.status(200).json(await terminateSessions(auth, userId, sessionId, reason, new Date(), getTraceContext(), requestMeta(req)));
-};
-
-export const resetTotpHandler = async (req: Request, res: Response): Promise<void> => {
-  const auth = requireAuth(req);
-  const { userId } = req.params as unknown as UserIdParamInput;
-  const { reason } = req.body as AdminReasonInput;
-  res.status(200).json(await resetTotp(auth, userId, reason, new Date(), getTraceContext(), requestMeta(req)));
 };
 
 export const listBranchesWithCountsHandler = async (_req: Request, res: Response): Promise<void> => {

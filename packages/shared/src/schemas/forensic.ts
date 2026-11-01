@@ -36,11 +36,16 @@ export const RECONCILIATION_CHECK_NAMES = [
   'ADVANCE_USED_AMOUNT',
   'ACTIVE_PLAN_COUNT',
   'INSTALLMENT_STATUS',
+  'WRITTEN_OFF_BALANCE',
+  // Plan versions and change requests (client, 2026-11-01).
+  'SUPERSEDED_PLAN_SUCCESSOR',
+  'APPROVED_REQUEST_RESULT',
+  'SINGLE_PENDING_REQUEST',
 ] as const;
 export const reconciliationCheckNameSchema = z.enum(RECONCILIATION_CHECK_NAMES);
 export type ReconciliationCheckName = z.infer<typeof reconciliationCheckNameSchema>;
 
-export const FORENSIC_FINDING_ENTITY_TYPES = ['Installment', 'Collection', 'ReceivableFile', 'InstallmentPlan', 'CustomerAdvance'] as const;
+export const FORENSIC_FINDING_ENTITY_TYPES = ['Installment', 'Collection', 'ReceivableFile', 'InstallmentPlan', 'CustomerAdvance', 'ChangeRequest'] as const;
 export const forensicFindingEntityTypeSchema = z.enum(FORENSIC_FINDING_ENTITY_TYPES);
 export type ForensicFindingEntityType = z.infer<typeof forensicFindingEntityTypeSchema>;
 

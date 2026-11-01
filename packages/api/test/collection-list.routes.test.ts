@@ -16,7 +16,7 @@ beforeAll(async () => {
   fileId = file.fileId;
   liveId = (await post(h, h.agent, fileId, { amount: '10000' })).body['id'] as string;
   cancelledId = (await post(h, h.agent, fileId, { amount: '5000' })).body['id'] as string;
-  const undo = await h.call(h.manager, 'POST', `/collections/${cancelledId}/cancel`, { reason: 'Yanlış tutar' });
+  const undo = await h.call(h.accounting, 'POST', `/collections/${cancelledId}/cancel`, { reason: 'Yanlış tutar' });
   expect(undo.status, JSON.stringify(undo.body)).toBe(200);
 }, 60_000);
 

@@ -5,38 +5,46 @@ import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { DialogShell } from '../../../../_components/dialog-shell';
+import { isConfirmationCancelled, useConfirmationStep } from '../../../../_components/confirm-action-dialog';
 import { ADMIN_ERROR_MESSAGES } from '../../../_components/labels';
 import { OneTimeSecret } from '../../../_components/one-time-secret';
 import { resetPassword } from '@/lib/admin-api';
 import type { AdminUser, ResetPasswordResult } from '@/lib/admin-types';
 import { describeApiError } from '@/lib/errors';
 import { useIdempotencyKey } from '@/lib/idempotency';
-import { withStepUp } from '@/lib/step-up';
 
 type Props = {
   user: AdminUser;
   disabled: boolean;
   disabledReason?: string;
-  requestStepUp: () => Promise<void>;
   onDone: (result: ResetPasswordResult) => void;
 };
 
-// "Şifreyi Sıfırla": for a staff member locked out of their account. Behind
-// a fresh 2FA step-up (MANAGE_USER_SECURITY). The server issues a new
+// "Şifreyi Sıfırla": for a staff member locked out of their account
+// (MANAGE_USER_SECURITY). The server issues a new
 // temporary password, ends every session and clears the login lock; the
 // password is shown here once (OneTimeSecret) for the administrator to
 // hand over in person, and dropped with the mutation when the dialog closes.
-export function ResetPasswordAction({ user, disabled, disabledReason, requestStepUp, onDone }: Props) {
+export function ResetPasswordAction({ user, disabled, disabledReason, onDone }: Props) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [touched, setTouched] = useState(false);
   const { key, renew } = useIdempotencyKey();
+  // High-risk admin action: the last step asks for the admin's own password.
+  const { confirm, dialog: confirmationDialog } = useConfirmationStep();
 
   const parsed = adminReasonSchema.safeParse({ reason });
   const reasonError = touched && !parsed.success ? 'Gerekçe en az 3 karakter olmalıdır.' : null;
 
   const mutation = useMutation({
-    mutationFn: (stated: string) => withStepUp(() => resetPassword(user.id, stated, key), requestStepUp),
+    mutationFn: (stated: string) =>
+      confirm({
+        title: 'Şifre sıfırlamayı onayla',
+        summary: `${user.fullName} için yeni geçici şifre üretilecek ve tüm oturumları kapatılacak.`,
+        tone: 'danger',
+        requirePassword: true,
+        run: (confirmPassword) => resetPassword(user.id, stated, key, confirmPassword),
+      }),
     onSuccess: () => renew(),
   });
 
@@ -86,8 +94,6 @@ export function ResetPasswordAction({ user, disabled, disabledReason, requestSte
             >
               <div className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
                 <p>Yeni bir geçici şifre oluşturulur ve yalnızca bir kez gösterilir. Kullanıcının tüm oturumları kapatılır ve giriş kilidi kaldırılır.</p>
-                <p className="mt-1">İki adımlı doğrulama değişmez; telefonunu kaybettiyse ayrıca &quot;2FA&apos;yı Sıfırla&quot; kullanın.</p>
-                <p className="mt-1 font-medium">Kimlik doğrulama kodunuz istenecektir.</p>
               </div>
               <label className="flex flex-col gap-1 text-sm" htmlFor="reset-password-reason">
                 <span className="text-slate-700">Gerekçe (denetim kaydına yazılır)</span>
@@ -108,7 +114,7 @@ export function ResetPasswordAction({ user, disabled, disabledReason, requestSte
                 {reasonError && <span className="text-xs text-red-600">{reasonError}</span>}
               </label>
 
-              {mutation.isError && (
+              {mutation.isError && !isConfirmationCancelled(mutation.error) && (
                 <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
                   {describeApiError(mutation.error, { ...ADMIN_ERROR_MESSAGES, NOT_FOUND: 'Kullanıcı bulunamadı.' })}
                 </p>
@@ -133,6 +139,7 @@ export function ResetPasswordAction({ user, disabled, disabledReason, requestSte
               </div>
             </form>
           )}
+          {confirmationDialog}
         </DialogShell>
       )}
     </>

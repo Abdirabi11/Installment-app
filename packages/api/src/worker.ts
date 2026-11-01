@@ -34,7 +34,8 @@ import { istanbulDate } from './services/localDate.util.js';
 import { evaluatePromises } from './services/promise.service.js';
 import { enqueueForensicForOpenFindings, runForensicForFinding } from './services/forensic.service.js';
 import { runNightlyReconciliation } from './services/reconciliation.service.js';
-import { runDailyDueReminder } from './services/staffNotification.service.js';
+import { notifyLegalThreshold, runDailyDueReminder, runOverdueDigest, runPromiseDueToday, runTaskOverdueDigest } from './services/staffNotification.service.js';
+import { readAgingClasses } from './services/settings.service.js';
 import { createWebhookProcessor } from './webhooks/webhook.service.js';
 
 // Separate entrypoint: BullMQ processors register here, never in server.ts —
@@ -92,14 +93,15 @@ const webhookWorker = new Worker<WebhookJob, unknown, WebhookJobName>(
   { connection: bullConnection, concurrency: 5 },
 );
 
-// Real logic (Step 4): a fresh payment can settle a customer's pending
-// promise immediately rather than waiting for the 00:20 nightly sweep — the
-// same evaluatePromises() the sweep uses, just scoped to this one customer.
+// A fresh payment can settle a customer's pending promise immediately rather
+// than waiting for the 00:20 nightly sweep — the same evaluatePromises(),
+// scoped to this one customer. A promise due today is settled only as KEPT
+// (§23: the customer has the whole promised day).
 const promiseWorker = new Worker<PromiseReevaluateJob>(
   'promise',
   async (job: Job<PromiseReevaluateJob>) => {
     const now = new Date();
-    const result = await evaluatePromises(istanbulDate(now), now, job.data.customerId);
+    const result = await evaluatePromises(istanbulDate(now), now, { trigger: 'COLLECTION', customerId: job.data.customerId });
     logWithContext('info', 'promise reevaluate (per-customer)', { jobId: job.id, ...result });
   },
   { connection: bullConnection },
@@ -137,12 +139,17 @@ const sweepWorker = new Worker<SweepJob>(
         return;
       }
       case 'aging-task-generator': {
-        const result = await agingTaskGenerator(today, now);
-        logWithContext('info', 'aging task generator complete', { jobId: job.id, ...result });
+        // §20 gecikme sınıfları from Sistem Ayarları drive the §21 tasks and
+        // the §39 "Hukuki takip eşiği aşıldı" notice (the last class).
+        const classes = await readAgingClasses();
+        const result = await agingTaskGenerator(today, now, classes);
+        const legalNotices = await notifyLegalThreshold(today, classes.at(-1)?.minDays ?? 91);
+        logWithContext('info', 'aging task generator complete', { jobId: job.id, ...result, legalNotices });
         return;
       }
       case 'promise-evaluator': {
-        const result = await evaluatePromises(today, now);
+        // Promises whose Söz Tarihi ended yesterday or earlier (§23).
+        const result = await evaluatePromises(today, now, { trigger: 'SWEEP' });
         logWithContext('info', 'promise evaluator (nightly) complete', { jobId: job.id, ...result });
         return;
       }
@@ -183,7 +190,11 @@ const sweepWorker = new Worker<SweepJob>(
         // what falls due today (effective due date, §8.1), pushed over
         // Socket.IO. One row per (day, user): a retry notifies nobody twice.
         const result = await runDailyDueReminder(today);
-        logWithContext('info', 'daily due reminder complete', { jobId: job.id, ...result });
+        // §39: Vade geçti, Ödeme sözü bugün, Görev gecikti — the same 10:00 pass.
+        const overdue = await runOverdueDigest(today);
+        const promisesToday = await runPromiseDueToday(today);
+        const tasksLate = await runTaskOverdueDigest(today);
+        logWithContext('info', 'daily due reminder complete', { jobId: job.id, ...result, overdue, promisesToday, tasksLate });
         return;
       }
       case 'idempotency-gc': {

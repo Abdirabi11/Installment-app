@@ -1,12 +1,13 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { createUserSchema, isBranchScopedRole, roleSchema, type CreateUserInput } from '@alacak-takip/shared';
+import { createUserSchema, defaultPermissionsForRole, isBranchScopedRole, roleSchema, type CreateUserInput } from '@alacak-takip/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 
-import { ADMIN_ERROR_MESSAGES, ROLE_LABELS } from '../../_components/labels';
+import { ADMIN_ERROR_MESSAGES, PERMISSION_LABELS, ROLE_LABELS } from '../../_components/labels';
+import { RoleDefaultsCheckbox } from '../../_components/missing-permissions';
 import { OneTimeSecret } from '../../_components/one-time-secret';
 
 import { adminUserKeys, createUser } from '@/lib/admin-api';
@@ -40,11 +41,15 @@ export function CreateUserDialog({ branches, onClose }: CreateUserDialogProps) {
     formState: { errors },
   } = useForm<CreateUserInput>({
     resolver: zodResolver(createUserSchema),
-    defaultValues: { email: '', fullName: '' },
+    // Client decision (2026-10): accounting and the owner get their role's
+    // special permissions by default — the box starts ticked.
+    defaultValues: { email: '', fullName: '', grantRoleDefaults: true },
   });
 
   const role = watch('role');
   const branchScoped = role !== undefined && isBranchScopedRole(role);
+  const rolePermissions = role !== undefined ? defaultPermissionsForRole(role) : [];
+  const grantRoleDefaults = watch('grantRoleDefaults') ?? false;
 
   const mutation = useMutation({
     mutationFn: (values: CreateUserInput) => createUser(values, key),
@@ -98,8 +103,13 @@ export function CreateUserDialog({ branches, onClose }: CreateUserDialogProps) {
             >
               <p>
                 Şifreyi <strong>{mutation.data.user.email}</strong> kullanıcısına güvenli bir kanaldan (yüz yüze veya telefonla — e-posta
-                veya mesajla değil) iletin. Kullanıcı ilk girişte şifresini değiştirmek ve iki adımlı doğrulamayı kurmak zorundadır.
+                veya mesajla değil) iletin. Kullanıcı ilk girişte şifresini değiştirmek zorundadır.
               </p>
+              {mutation.data.permissionsGranted.length > 0 && (
+                <p className="mt-2">
+                  Verilen özel yetkiler: {mutation.data.permissionsGranted.map((p) => PERMISSION_LABELS[p].label).join(', ')}.
+                </p>
+              )}
             </OneTimeSecret>
           </div>
         ) : (
@@ -173,6 +183,13 @@ export function CreateUserDialog({ branches, onClose }: CreateUserDialogProps) {
                 </div>
               )}
             </div>
+
+            <RoleDefaultsCheckbox
+              id="grantRoleDefaults"
+              permissions={rolePermissions}
+              checked={grantRoleDefaults}
+              onChange={(checked) => setValue('grantRoleDefaults', checked)}
+            />
 
             <p className="text-xs text-slate-500">
               Geçici şifre sunucuda üretilir ve yalnızca bir kez gösterilir. Kullanıcı ilk girişte şifresini değiştirir.

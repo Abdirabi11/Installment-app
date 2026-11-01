@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 
 import { buildRows, previewAllocation, useServerToday } from './collection-form/allocation-model';
 import { AllocationPreview } from './collection-form/allocation-preview';
+import { isConfirmationCancelled, useConfirmationStep } from '../../../_components/confirm-action-dialog';
 import { DialogShell } from '../../../_components/dialog-shell';
 
 import { applyAdvance, customerAdvancesKey, getCustomerAdvances } from '@/lib/advance-api';
@@ -75,9 +76,16 @@ export function ApplyAdvanceDialog({ customerId, currency, fixedFile, preselecte
   const preview = amountError === null && rows.length > 0 ? previewAllocation(amount, rows, { kind: 'AUTO' }, today) : null;
   const money = (v: bigint | string): string => formatMinorUnits(v.toString(), currency);
 
+  // Applying an advance moves money between debts: confirmed with the password.
+  const { confirm, dialog: confirmationDialog } = useConfirmationStep();
   const mutation = useMutation({
     mutationFn: (input: { advanceId: string; fileId: string; amount: bigint }) =>
-      applyAdvance({ advanceId: input.advanceId, fileId: input.fileId, amount: input.amount.toString() }, key),
+      confirm({
+        title: 'Avans uygulamasını onayla',
+        summary: `${money(input.amount)} avans seçilen dosyanın açık taksitlerine uygulanacak.`,
+        requirePassword: true,
+        run: (confirmPassword) => applyAdvance({ advanceId: input.advanceId, fileId: input.fileId, amount: input.amount.toString() }, key, confirmPassword),
+      }),
     onSuccess: (result) => {
       renew();
       void invalidateAfterCollectionChange(queryClient, result.fileId);
@@ -207,7 +215,7 @@ export function ApplyAdvanceDialog({ customerId, currency, fixedFile, preselecte
           <p className="text-sm text-slate-600">{money(preview.value.remainder)} dosyanın açık borcunu aşıyor; avansta kalacak.</p>
         )}
 
-        {mutation.isError && (
+        {mutation.isError && !isConfirmationCancelled(mutation.error) && (
           <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
             {describeApiError(mutation.error, COLLECTION_ERROR_MESSAGES)}
           </p>
@@ -231,6 +239,7 @@ export function ApplyAdvanceDialog({ customerId, currency, fixedFile, preselecte
           </button>
         </div>
       </form>
+      {confirmationDialog}
     </DialogShell>
   );
 }

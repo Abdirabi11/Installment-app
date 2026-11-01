@@ -110,5 +110,12 @@ export const presentFinancialAuditRow = (input: FinancialAuditRowInput): Financi
       };
     case 'ledger.debt_backfill':
       return { amount: parseLiraDecimal(field(v, 'debit')), reason, details: {} };
+    // A due-date change moves no money: no amount, the new version's line count.
+    case 'file.due_date_change':
+      return { amount: null, reason, details: details({ installmentCount: count(v, 'lines') }) };
+    case 'debt.reduce':
+      return { amount: parseMinorUnits(field(v, 'amount')), reason, details: details({ installmentCount: count(v, 'lines'), mode: text(v, 'mode') }) };
+    case 'debt.write_off':
+      return { amount: parseMinorUnits(field(v, 'amount')), reason, details: {} };
   }
 };

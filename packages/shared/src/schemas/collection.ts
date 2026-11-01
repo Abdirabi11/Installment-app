@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { DATE_RANGE_ERROR, dateRangeIsOrdered, listFilterFields, paginationSchema, queryBooleanSchema } from './common.js';
-import { minorUnitsSchema } from './file.js';
+import { minorUnitsSchema, receivableTypeSchema } from './file.js';
 import { localDateSchema, paymentMethodSchema } from './plan.js';
 
 export const allocationModeSchema = z.discriminatedUnion('kind', [
@@ -64,6 +64,8 @@ export const searchCollectionSchema = paginationSchema
     fileId: z.string().uuid().optional(),
     customerId: z.string().uuid().optional(),
     cancelled: queryBooleanSchema.optional(),
+    // Alacak Türü of the collection's file (dashboard drill-down, §4).
+    type: receivableTypeSchema.optional(),
     ...listFilterFields,
   })
   .refine(dateRangeIsOrdered, DATE_RANGE_ERROR);

@@ -65,8 +65,8 @@ export type IdempotencyOptions = {
 //   3. On a 2xx the response is stored (COMPLETED) *before* it is sent, so no
 //      retry can slip into a gap between "responded" and "recorded". On any
 //      other outcome the claim is released: a failed request did nothing, and
-//      the client must be able to retry it with the same key (e.g. after a
-//      step-up, or once a validation problem is fixed).
+//      the client must be able to retry it with the same key (e.g. once a
+//      validation problem is fixed).
 // Residual gap, stated plainly: the business transaction and step 3 are not
 // atomic. If the process dies after the commit but before the record is
 // stored, the claim lapses after CLAIM_LEASE_MS and a retry would run again.

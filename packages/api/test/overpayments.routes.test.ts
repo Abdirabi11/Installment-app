@@ -228,7 +228,7 @@ describe('overpayment (INV-7)', () => {
     const source = await standardFile();
     const target = await createActiveFile(h, '50000', { planType: 'EQUAL', count: 1, intervalType: 'MONTHLY', firstDueDate: day(30) });
 
-    const res = await post(h, h.agent, source.fileId, {
+    const res = await post(h, h.accounting, source.fileId, {
       amount: '110000',
       remainderDisposition: { kind: 'OFFSET', targetFileId: target.fileId },
     });
@@ -247,7 +247,7 @@ describe('overpayment (INV-7)', () => {
     const draftId = (
       await h.call(h.agent, 'POST', '/files', { customerId: h.customer.id, branchId: h.branch.id, type: 'TEDAVI', currency: 'TRY', totalAmount: '50000' })
     ).body['id'] as string;
-    const res = await post(h, h.agent, source.fileId, { amount: '110000', remainderDisposition: { kind: 'OFFSET', targetFileId: draftId } });
+    const res = await post(h, h.accounting, source.fileId, { amount: '110000', remainderDisposition: { kind: 'OFFSET', targetFileId: draftId } });
     expect(res.status).toBe(422);
     expect(res.body.error?.code).toBe('OFFSET_TARGET_INVALID');
     await nothingWritten(source.fileId);
@@ -332,7 +332,7 @@ describe('applying an advance to another file', () => {
     const advance = await seedAdvance('100.00');
     const target = await createActiveFile(h, '50000', { planType: 'EQUAL', count: 1, intervalType: 'MONTHLY', firstDueDate: day(30) });
 
-    const res = await h.call(h.agent, 'POST', '/advances/apply', { advanceId: advance.id, fileId: target.fileId, amount: '10000' }, `${h.tag}-${randomUUID()}`);
+    const res = await h.call(h.accounting, 'POST', '/advances/apply', { advanceId: advance.id, fileId: target.fileId, amount: '10000' }, `${h.tag}-${randomUUID()}`);
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(res.body['appliedAmount']).toBe('10000');
 
@@ -368,7 +368,7 @@ describe('ledger model (D1–D6 regression tests)', () => {
       (await readLedger(h, { customerId: h.customer.id })).reduce((s, e) => s + BigInt(e.credit) - BigInt(e.debit), 0n);
 
     const before = await netCredits();
-    const applied = await h.call(h.agent, 'POST', '/advances/apply', { advanceId: advance?.id, fileId: target.fileId, amount: '10000' });
+    const applied = await h.call(h.accounting, 'POST', '/advances/apply', { advanceId: advance?.id, fileId: target.fileId, amount: '10000' });
     expect(applied.status).toBe(201);
     expect(await netCredits()).toBe(before);
   });
@@ -394,7 +394,7 @@ describe('ledger model (D1–D6 regression tests)', () => {
     const file = await standardFile();
     const posted = await post(h, h.agent, file.fileId, { amount: '110000', remainderDisposition: { kind: 'ADVANCE' } });
     const collectionId = posted.body['id'] as string;
-    expect((await h.call(h.manager, 'POST', `/collections/${collectionId}/cancel`, { reason: 'bounced transfer' })).status).toBe(200);
+    expect((await h.call(h.accounting, 'POST', `/collections/${collectionId}/cancel`, { reason: 'bounced transfer' })).status).toBe(200);
 
     // The payment never happened: no advance from it may remain spendable.
     const fromIt = (await readAdvances(h)).filter((a) => a.sourceCollectionId === collectionId);
@@ -434,7 +434,7 @@ describe('ledger model (D1–D6 regression tests)', () => {
     expect(refund.status).toBe(201);
     const ledgerBefore = await readLedger(h, { customerId: h.customer.id });
 
-    const res = await h.call(h.manager, 'POST', `/collections/${collectionId}/cancel`, { reason: 'too late' });
+    const res = await h.call(h.accounting, 'POST', `/collections/${collectionId}/cancel`, { reason: 'too late' });
     expect(res.status).toBe(422);
     expect(res.body.error?.code).toBe('COLLECTION_ADVANCE_IN_USE');
     expect((await h.prisma.collection.findUniqueOrThrow({ where: { id: collectionId } })).cancelledAt).toBeNull();
@@ -446,10 +446,10 @@ describe('ledger model (D1–D6 regression tests)', () => {
   it('a collection funded by an advance cannot be cancelled', async () => {
     const advance = await seedAdvance('100.00');
     const target = await createActiveFile(h, '50000', { planType: 'EQUAL', count: 1, intervalType: 'MONTHLY', firstDueDate: day(30) });
-    const applied = await h.call(h.agent, 'POST', '/advances/apply', { advanceId: advance.id, fileId: target.fileId, amount: '10000' });
+    const applied = await h.call(h.accounting, 'POST', '/advances/apply', { advanceId: advance.id, fileId: target.fileId, amount: '10000' });
     const funded = applied.body['collectionId'] as string;
 
-    const res = await h.call(h.manager, 'POST', `/collections/${funded}/cancel`, { reason: 'undo' });
+    const res = await h.call(h.accounting, 'POST', `/collections/${funded}/cancel`, { reason: 'undo' });
     expect(res.status).toBe(422);
     expect(res.body.error?.code).toBe('ADVANCE_FUNDED_COLLECTION_NOT_CANCELLABLE');
     expect((await h.prisma.collection.findUniqueOrThrow({ where: { id: funded } })).cancelledAt).toBeNull();
@@ -459,7 +459,7 @@ describe('ledger model (D1–D6 regression tests)', () => {
   it('OFFSET larger than the target owes: the target is settled, the rest stays in the advance', async () => {
     const source = await standardFile();
     const target = await createActiveFile(h, '5000', { planType: 'EQUAL', count: 1, intervalType: 'MONTHLY', firstDueDate: day(30) });
-    const res = await post(h, h.agent, source.fileId, {
+    const res = await post(h, h.accounting, source.fileId, {
       amount: '110000',
       remainderDisposition: { kind: 'OFFSET', targetFileId: target.fileId },
     });
@@ -481,8 +481,8 @@ describe('ledger model (D1–D6 regression tests)', () => {
       const a = await createActiveFile(h, '30000', plan);
       const b = await createActiveFile(h, '30000', plan);
       const results = await Promise.all([
-        post(h, h.agent, a.fileId, { amount: '30100', remainderDisposition: { kind: 'OFFSET', targetFileId: b.fileId } }),
-        post(h, h.agent, b.fileId, { amount: '30100', remainderDisposition: { kind: 'OFFSET', targetFileId: a.fileId } }),
+        post(h, h.accounting, a.fileId, { amount: '30100', remainderDisposition: { kind: 'OFFSET', targetFileId: b.fileId } }),
+        post(h, h.accounting, b.fileId, { amount: '30100', remainderDisposition: { kind: 'OFFSET', targetFileId: a.fileId } }),
       ]);
       for (const r of results) {
         expect([201, 422], JSON.stringify(r.body)).toContain(r.status);

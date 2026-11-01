@@ -65,9 +65,9 @@ describe('customer lookup by identity number', () => {
       data: { email: `${h.tag.toLowerCase()}-bm2@example.com`, passwordHash: 'x', fullName: 'Other BM', role: 'BRANCH_MANAGER', branchId: other.id },
     });
     const session = await h.prisma.session.create({
-      data: { userId: user.id, refreshTokenHash: `${h.tag}-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000), mfaAt: new Date() },
+      data: { userId: user.id, refreshTokenHash: `${h.tag}-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(Date.now() + 3_600_000) },
     });
-    const token = await signAccessToken({ sub: user.id, role: 'BRANCH_MANAGER', branchId: other.id, sessionId: session.id, mfa: true });
+    const token = await signAccessToken({ sub: user.id, role: 'BRANCH_MANAGER', branchId: other.id, sessionId: session.id });
     const res = await h.call({ id: user.id, sessionId: session.id, token }, 'POST', '/customers/search', { nationalId: TCKN }, null);
     expect(res.status).toBe(200);
     expect(res.body['items']).toEqual([]);

@@ -2,8 +2,6 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express';
 
 import { ForbiddenError, UnauthorizedError } from '../security/errors.js';
 import { verifyAccessToken } from '../security/jwt.js';
-import { assertMfaSatisfied } from '../security/mfaPolicy.js';
-import { writeSecurityEvent } from '../services/audit.service.js';
 import { assertSessionAlive } from '../services/session.service.js';
 import { getTraceContext } from './traceContext.js';
 
@@ -30,25 +28,9 @@ const createAuthMiddleware = (options: AuthOptions): RequestHandler =>
 
     try {
       const payload = await verifyAccessToken(token);
-      // Terminated sessions (logout, admin, reuse detection, 2FA reset) and
+      // Terminated sessions (logout, admin, reuse detection) and
       // deactivated users stop here — not 15 minutes later when the JWT expires.
       const { mustChangePassword } = await assertSessionAlive(payload.sessionId, payload.sub, new Date());
-      // §6.1 — mandatory-MFA roles act only through MFA-verified sessions,
-      // on every request, not just at login.
-      try {
-        assertMfaSatisfied(payload);
-      } catch (mfaErr) {
-        await writeSecurityEvent({
-          eventType: 'PERMISSION_DENIED',
-          userId: payload.sub,
-          entityType: 'Session',
-          entityId: payload.sessionId,
-          ip: req.ip ?? null,
-          userAgent: req.header('user-agent') ?? null,
-          note: 'mfa_required',
-        });
-        throw mfaErr;
-      }
       // An account created by an administrator starts on a temporary password
       // the administrator has seen. Until the user replaces it, nothing done
       // under that account can be attributed to the user alone.

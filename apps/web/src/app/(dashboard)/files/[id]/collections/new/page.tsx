@@ -9,6 +9,7 @@ import { useMemo, useState } from 'react';
 import { buildRows, useServerToday, type InstallmentRow } from '../../_components/collection-form/allocation-model';
 import { CollectionForm } from '../../_components/collection-form/collection-form';
 import { CollectionReceipt } from '../../_components/collection-form/collection-receipt';
+import { useConfirmationStep } from '../../../../_components/confirm-action-dialog';
 
 import { invalidateAfterCollectionChange, postCollection } from '@/lib/collection-api';
 import { COLLECTION_ERROR_MESSAGES } from '@/lib/collection-errors';
@@ -31,6 +32,9 @@ export default function NewCollectionPage() {
   const { id: fileId } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
   const { key: idempotencyKey, renew } = useIdempotencyKey();
+  // An OFFSET remainder applies the overpayment to another file as an
+  // advance: a high-risk action, confirmed with the user's password.
+  const { confirm, dialog: confirmationDialog } = useConfirmationStep();
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [formInstance, setFormInstance] = useState(0);
 
@@ -133,7 +137,15 @@ export default function NewCollectionPage() {
           today={today}
           onRefreshRows={() => void planQuery.refetch()}
           submit={async (request, rowsAtSubmit) => {
-            const collection = await postCollection(fileId, request, idempotencyKey);
+            const collection =
+              request.remainderDisposition?.kind === 'OFFSET'
+                ? await confirm({
+                    title: 'Fazlayı başka dosyaya aktar',
+                    summary: `Tahsilatın fazlası müşterinin başka bir dosyasına avans olarak uygulanacak (${money(BigInt(request.amount))} tahsilat).`,
+                    requirePassword: true,
+                    run: (confirmPassword) => postCollection(fileId, request, idempotencyKey, confirmPassword),
+                  })
+                : await postCollection(fileId, request, idempotencyKey);
             renew();
             setReceipt({ collection, rows: rowsAtSubmit, disposition: request.remainderDisposition?.kind ?? null });
             void invalidateAfterCollectionChange(queryClient, fileId);
@@ -146,6 +158,7 @@ export default function NewCollectionPage() {
           }
         />
       </div>
+      {confirmationDialog}
     </div>
   );
 }

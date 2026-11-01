@@ -37,7 +37,8 @@ export function CancelFileButton({ file }: { file: ReceivableFileItem }) {
           <>Taslak dosya iptal edilir; henüz hiçbir borç kaydı oluşmadığı için başka bir etkisi yoktur.</>
         )
       }
-      run={(reason, key) => cancelFile(file.id, reason, key)}
+      requirePassword
+      run={(reason, key, confirmPassword) => cancelFile(file.id, reason, key, confirmPassword)}
       errorMessages={MESSAGES}
       onSuccess={() => {
         void queryClient.invalidateQueries({ queryKey: ['file', file.id] });

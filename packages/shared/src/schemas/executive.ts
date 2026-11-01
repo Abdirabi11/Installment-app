@@ -2,6 +2,10 @@ import { z } from 'zod';
 
 import type { ReceivableTypeInput } from './file.js';
 
+// Not receivableTypeSchema from file.ts: file.ts imports this module (the
+// aging buckets), so a value import back would be circular. Same values.
+const receivableTypeSchema = z.enum(['TEDAVI', 'ORTODONTI']) satisfies z.ZodType<ReceivableTypeInput>;
+
 // GET /dashboard/executive — the owner / general-manager summary. Optional
 // window for the period figures (collected, due-in-period); defaults to
 // month-to-date server-side, like the dashboard.
@@ -9,6 +13,8 @@ export const executiveSummaryQuerySchema = z
   .object({
     dateFrom: z.coerce.date().optional(),
     dateTo: z.coerce.date().optional(),
+    // §4 ALACAK TÜRÜ: every figure, chart and list of the summary for one type.
+    receivableType: receivableTypeSchema.optional(),
   })
   .refine((q) => !q.dateFrom || !q.dateTo || q.dateFrom <= q.dateTo, {
     message: 'dateFrom must not be after dateTo',
@@ -73,6 +79,19 @@ export type ExecutiveSummary = {
   // first), over the same scope and snapshot as `total`: the slices add up
   // to total.activeFileCount, total.totalDebt and notYetDue + overdue.
   receivableTypeSplit: ExecutiveTypeSlice[];
+  // The type filter applied (null: both types).
+  receivableType: ReceivableTypeInput | null;
+  // The dashboard's "Karşılaştır" view: the same figures per type, from
+  // the same query (GROUPING SETS on the file type). Money adds up to
+  // `total`, `upcoming`, each month and the month outlook exactly.
+  byType: Record<ReceivableTypeInput, ExecutiveTypeFigures>;
+};
+
+export type ExecutiveTypeFigures = {
+  total: ExecutiveFigures;
+  upcoming: { due0To30: string; due31To60: string; due61To90: string; due90Plus: string };
+  monthlyCollections: ExecutiveMonth[];
+  monthOutlook: Pick<ExecutiveMonthOutlook, 'collectedThisMonth' | 'missedThisMonth' | 'expectedNextMonth'>;
 };
 
 export type ExecutiveTypeSlice = {

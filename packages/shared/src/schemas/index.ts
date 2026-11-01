@@ -18,3 +18,6 @@ export * from './interaction.js';
 export * from './executive.js';
 export * from './staff-notification.js';
 export * from './forensic.js';
+export * from './change-request.js';
+export * from './aging-classes.js';
+export * from './lists.js';

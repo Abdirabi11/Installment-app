@@ -97,6 +97,15 @@ export const CRM_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   TASK_OWNER_INVALID: 'Görev sorumlusu bu dosyada çalışabilecek aktif bir personel olmalıdır.',
   TASK_ALREADY_CLOSED: 'Bu görev zaten kapatılmış.',
   PROMISE_NOT_PENDING: 'Yalnızca bekleyen bir söz iptal edilebilir; bu söz değerlendirilmiş veya iptal edilmiş.',
+  // §23 düzenleme
+  PROMISE_NOT_EDITABLE: 'Sonuçlanmış söz düzenlenemez, yeni söz oluşturun.',
+  PROMISE_CHANGED: 'Söz siz düzenlerken başka biri tarafından değiştirildi. Liste yenilendi; tekrar deneyin.',
+  PROMISE_DATE_IN_PAST: 'Söz Tarihi bugünden önce olamaz.',
+  INTERVIEW_DATE_IN_FUTURE: 'Görüşme Tarihi bugünden sonra olamaz.',
+  INTERVIEW_DATE_MOVED_LATER: 'Görüşme Tarihi ileri alınamaz; ancak daha erken bir tarihe düzeltilebilir.',
+  PROMISE_AMOUNT_EXCEEDS_BALANCE: 'Söz Verilen Tutar dosyanın kalan borcundan büyük olamaz.',
+  OWNER_NOT_ELIGIBLE: 'Sorumlu Personel bu müşteriye erişimi olan aktif bir personel olmalıdır.',
+  NOTHING_TO_CHANGE: 'Hiçbir alan değişmedi.',
   INTERACTION_IN_FUTURE: 'Görüşme zamanı ileri bir tarih olamaz.',
   NOT_FOUND: 'Kayıt bulunamadı veya yetki alanınızın dışında.',
 };
@@ -140,4 +149,4 @@ export const OUTCOME_GROUPS: ReadonlyArray<{ label: string; outcomes: readonly I
 // collection is posted for that customer.
 export const PROMISE_AUTO_STATUS_TITLE = 'Söz durumları otomatik belirlenir';
 export const PROMISE_AUTO_STATUS_TEXT =
-  'Tutuldu, Kısmen Tutuldu ve Bozuldu durumları elle seçilmez. Söz tarihi geldiğinde sistem her gece (00:20) müşterinin görüşme günü ile söz günü arasındaki gerçek tahsilat kayıtlarını toplar ve durumu buna göre günceller; bu müşteriye tahsilat girildiğinde değerlendirme hemen yenilenir. Yanlış kaydedilmiş veya geri alınmış bir sözü yalnızca iptal edebilirsiniz.';
+  'Tutuldu, Kısmen Tutuldu ve Bozuldu durumları elle seçilmez. Müşterinin ödemek için söz gününün tamamı vardır: söz günü bittikten sonraki gece (00:20) sistem görüşme günü ile söz günü arasındaki gerçek tahsilat kayıtlarını toplar ve durumu buna göre günceller. Söz günü dolmadan tutarın tamamı tahsil edilirse söz hemen Tutuldu olur; eksik ödeme veya ödeme yoksa sonuç ancak gün bitince verilir. Yanlış kaydedilmiş veya geri alınmış bir sözü yalnızca iptal edebilirsiniz.';

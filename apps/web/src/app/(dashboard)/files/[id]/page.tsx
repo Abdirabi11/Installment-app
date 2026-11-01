@@ -5,22 +5,27 @@ import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { useState } from 'react';
 
 import { BackButton } from '../../_components/back-button';
+import { LegalFollowUpBanner } from '../../_components/change-request/legal-banner';
 import { ReceivableTypeBadge } from '../../_components/receivable-type-badge';
 import { ApplyAdvanceButton } from './_components/apply-advance-button';
 import { CancelFileButton } from './_components/cancel-file-button';
+import { ChangeRequestMenu } from './_components/change-request/change-request-menu';
+import { PendingRequestBanner } from './_components/change-request/pending-request-banner';
+import { FileHistory } from './_components/file-history';
 import { InstallmentPlanTable } from './_components/installment-plan-table';
 import { RefundButton } from './_components/refund-dialog';
 import { StatementTable } from './_components/statement-table';
-import { useStepUp } from '../../_components/step-up-dialog';
+import { listFileChangeRequests } from '@/lib/change-request-api';
 import { getApiErrorMessage } from '@/lib/errors';
 import { getFile } from '@/lib/file-api';
 import { formatMinorUnits } from '@/lib/money-format';
-import { getActivePlan } from '@/lib/plan-api';
+import { getActivePlan, listPlanVersions } from '@/lib/plan-api';
 import { useRealtimeFile } from '@/lib/socket';
 import { getStatement } from '@/lib/statement-api';
-import { canSeeCancelFile, canSeeIssueRefund } from '@/lib/permissions';
+import { canApplyAdvance, canSeeCancelFile, canSeeIssueRefund } from '@/lib/permissions';
 import { useAuthStore } from '@/store/auth.store';
 
 const STATUS_LABELS: Record<FileStatusInput, string> = {
@@ -42,7 +47,6 @@ const LEGAL_STATUS_LABELS: Record<LegalStatusInput, string> = {
 export default function FileDetailPage() {
   const params = useParams<{ id: string }>();
   const fileId = params.id;
-  const { requestStepUp, dialog } = useStepUp();
   const role = useAuthStore((st) => st.user?.role);
 
   useRealtimeFile(fileId);
@@ -54,6 +58,12 @@ export default function FileDetailPage() {
     queryFn: () => getActivePlan(fileId),
     retry: false,
   });
+
+  // Change requests and plan versions (§24, §25): the pending banner, the
+  // İşlemler menu and the Dosya Geçmişi section.
+  const requestsQuery = useQuery({ queryKey: ['file-change-requests', fileId], queryFn: () => listFileChangeRequests(fileId) });
+  const historyQuery = useQuery({ queryKey: ['file-history', fileId], queryFn: () => listPlanVersions(fileId) });
+  const [notice, setNotice] = useState<string | null>(null);
 
   const customerId = fileQuery.data?.customerId;
   const statementQuery = useQuery({
@@ -91,10 +101,11 @@ export default function FileDetailPage() {
     ? planQuery.data.installments.reduce((sum, i) => sum + (BigInt(i.amount) - BigInt(i.paidAmount)), 0n).toString()
     : file.totalAmount;
   const planNotFound = planQuery.isError && isAxiosError(planQuery.error) && planQuery.error.response?.status === 404;
+  const pending = requestsQuery.data?.find((r) => r.status === 'PENDING');
+  const inLegalFollowUp = file.legalStatus === 'TRANSFERRED' || file.legalStatus === 'IN_PROCEEDINGS';
 
   return (
     <div className="flex flex-col gap-6">
-      {dialog}
       <BackButton fallbackHref="/files" />
 
       <div className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
@@ -115,9 +126,19 @@ export default function FileDetailPage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <ChangeRequestMenu
+              file={file}
+              plan={planQuery.data}
+              hasPending={pending !== undefined}
+              onDone={(message) => {
+                setNotice(message);
+                void requestsQuery.refetch();
+                void historyQuery.refetch();
+              }}
+            />
             {canSeeCancelFile(role, file.status) && <CancelFileButton file={file} />}
-            {canSeeIssueRefund(role) && <RefundButton file={file} requestStepUp={requestStepUp} />}
-            <ApplyAdvanceButton file={file} />
+            {canSeeIssueRefund(role) && <RefundButton file={file} />}
+            {canApplyAdvance(role) && <ApplyAdvanceButton file={file} />}
             {file.status === 'ACTIVE' && (
               <Link
                 href={`/files/${fileId}/collections/new`}
@@ -149,6 +170,17 @@ export default function FileDetailPage() {
         </dl>
       </div>
 
+      {inLegalFollowUp && <LegalFollowUpBanner />}
+      {notice && (
+        <p role="status" className="flex items-center justify-between rounded-md bg-emerald-50 px-4 py-2 text-sm text-emerald-800">
+          {notice}
+          <button type="button" onClick={() => setNotice(null)} className="text-xs font-medium underline-offset-2 hover:underline">
+            Kapat
+          </button>
+        </p>
+      )}
+      {pending && <PendingRequestBanner request={pending} currency={file.currency} />}
+
       <div className="flex flex-col gap-3">
         <h2 className="text-lg font-semibold text-slate-900">Taksit Planı</h2>
         {planQuery.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
@@ -170,8 +202,19 @@ export default function FileDetailPage() {
           </p>
         )}
         {statementQuery.isSuccess && (
-          <StatementTable lines={statementQuery.data.lines} file={file} requestStepUp={requestStepUp} />
+          <StatementTable lines={statementQuery.data.lines} file={file} />
         )}
+      </div>
+
+      <div className="flex flex-col gap-3">
+        <h2 className="text-lg font-semibold text-slate-900">Dosya Geçmişi</h2>
+        {(historyQuery.isPending || requestsQuery.isPending) && <p className="text-sm text-slate-500">Yükleniyor…</p>}
+        {(historyQuery.isError || requestsQuery.isError) && (
+          <p role="alert" className="text-sm text-red-600">
+            {getApiErrorMessage(historyQuery.error ?? requestsQuery.error, 'Dosya geçmişi yüklenemedi.')}
+          </p>
+        )}
+        {historyQuery.isSuccess && requestsQuery.isSuccess && <FileHistory versions={historyQuery.data} requests={requestsQuery.data} currency={file.currency} />}
       </div>
     </div>
   );

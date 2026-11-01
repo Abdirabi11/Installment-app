@@ -39,6 +39,10 @@ export const findFindingCustomerId = async (entityType: string, entityId: string
     }
     case 'CustomerAdvance':
       return (await prisma.customerAdvance.findUnique({ where: { id: entityId }, select: { customerId: true } }))?.customerId ?? null;
+    case 'ChangeRequest': {
+      const row = await prisma.changeRequest.findUnique({ where: { id: entityId }, select: { file: { select: { customerId: true } } } });
+      return row?.file.customerId ?? null;
+    }
     default:
       return null;
   }

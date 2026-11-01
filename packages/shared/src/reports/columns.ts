@@ -1,5 +1,5 @@
 import { formatCount, formatDateTr, formatMinorUnits, formatMonthTr, formatRatio } from '../format/turkish.js';
-import type { ReportTypeInput } from '../schemas/report.js';
+import type { RenderableReportType } from '../schemas/report.js';
 
 // Per-report columns — Turkish headers, names instead of ids — for every
 // place a report is shown: the web table and the CSV / Excel / PDF files
@@ -46,13 +46,23 @@ export type ReportColumn = {
 // are shown emphasised.
 export type RowEmphasis = 'none' | 'subtotal' | 'total';
 
-export const REPORT_TYPE_LABELS: Readonly<Record<ReportTypeInput, string>> = {
+export const REPORT_TYPE_LABELS: Readonly<Record<RenderableReportType, string>> = {
   FINANCIAL_SUMMARY: 'Finansal Özet',
   COLLECTION_REPORT: 'Tahsilat Raporu',
   AGING_REPORT: 'Yaşlandırma Raporu',
   CASH_FLOW: '30/60/90 Nakit Akışı',
   STAFF_PERFORMANCE: 'Personel Performansı',
   MONTHLY_SUMMARY: 'Vadeye Göre Aylık Özet',
+  BRANCH_PERFORMANCE: 'Şube Performansı',
+  OVERDUE_CLASSES: 'Gecikmiş Alacaklar (Gecikme Sınıfları)',
+  DEBT_ADJUSTMENTS: 'Borç Azaltma / Silme Raporu',
+  ACCOUNT_STATEMENT: 'Müşteri Hesap Ekstresi',
+};
+
+// Borç Azaltma / Silme Raporu: DebtAdjustment.kind.
+export const DEBT_ADJUSTMENT_KIND_LABELS: Readonly<Record<string, string>> = {
+  REDUCTION: 'Borç Azaltma',
+  WRITE_OFF: 'Borç Silme',
 };
 
 export const PAYMENT_METHOD_LABELS: Readonly<Record<string, string>> = {
@@ -65,13 +75,26 @@ export const PAYMENT_METHOD_LABELS: Readonly<Record<string, string>> = {
   OTHER: 'Diğer',
 };
 
-// AGING_BUCKET_CASE_SQL in reports.repository.ts.
+// §30 Gecikme Yaşlandırma Raporu — its rows exactly as the spec writes
+// them (agingBucketCaseSql in reports.repository.ts).
 export const AGING_BUCKET_LABELS: Readonly<Record<string, string>> = {
-  EARLY: 'Erken (1–7 gün)',
-  FOLLOW_UP: 'Takip (8–30 gün)',
-  SERIOUS: 'Ciddi (31–60 gün)',
-  CRITICAL: 'Kritik (61–90 gün)',
-  LEGAL_CANDIDATE: 'Hukuki Takip Adayı (91+ gün)',
+  NOT_DUE: 'Vadesi Gelmemiş',
+  EARLY: '1–7 Gün',
+  FOLLOW_UP: '8–30 Gün',
+  SERIOUS: '31–60 Gün',
+  CRITICAL: '61–90 Gün',
+  LEGAL_CANDIDATE: '90+ Gün',
+};
+
+// §20 gecikme sınıfları by code (aging-classes.ts), for the OVERDUE_CLASSES report.
+const AGING_CLASS_NAMES: Readonly<Record<string, string>> = {
+  NEW_OVERDUE: 'Yeni Gecikme',
+  FIRST_FOLLOW_UP: '1. Takip',
+  SECOND_FOLLOW_UP: '2. Takip',
+  CRITICAL_30: 'Kritik',
+  HIGH_RISK: 'Yüksek Risk',
+  VERY_HIGH_RISK: 'Çok Yüksek Risk',
+  LEGAL_CANDIDATE: 'Hukuki Takip Adayı',
 };
 
 const COLLECTION_DIMENSION_LABELS: Readonly<Record<string, string>> = {
@@ -143,7 +166,7 @@ const onlyFor =
   (row: ReportRow, lookups: ReportLookups): ReportCell =>
     row['dimension'] === dimension ? cell(row, lookups) : text(EMPTY_CELL_TEXT);
 
-const COLUMNS: Readonly<Record<ReportTypeInput, readonly ReportColumn[]>> = {
+const COLUMNS: Readonly<Record<RenderableReportType, readonly ReportColumn[]>> = {
   FINANCIAL_SUMMARY: [
     {
       key: 'branchName',
@@ -221,9 +244,9 @@ const COLUMNS: Readonly<Record<ReportTypeInput, readonly ReportColumn[]>> = {
         return text(b === null ? 'Şube Toplamı' : (AGING_BUCKET_LABELS[b] ?? 'Diğer'));
       },
     },
-    count('fileCount', 'Dosya'),
+    count('fileCount', 'Dosya Sayısı'),
     count('installmentCount', 'Taksit'),
-    money('totalOverdueAmount', 'Gecikmiş Tutar'),
+    money('totalOverdueAmount', 'Tutar'),
   ],
   CASH_FLOW: [
     branchColumn('Şube', 'Genel Toplam'),
@@ -236,9 +259,44 @@ const COLUMNS: Readonly<Record<ReportTypeInput, readonly ReportColumn[]>> = {
   STAFF_PERFORMANCE: [
     { key: 'staffName', header: 'Personel', align: 'left', width: 1.4, cell: (row) => text(str(row, 'staffName') ?? STAFF_UNKNOWN) },
     branchColumn('Şube', EMPTY_CELL_TEXT),
-    money('dueAmount', 'Beklenen Tahsilat'),
+    // §33 Personel Performansı, in the spec's order; main KPI: Tahsil
+    // Edilen / Vadesi Gelen Alacak (Tahsilat Oranı).
+    count('assignedFileCount', 'Atanan Dosya'),
+    money('dueAmount', 'Vadesi Gelen Alacak'),
     money('collectedAmount', 'Tahsil Edilen'),
-    { key: 'kpi', header: 'Başarı Oranı', align: 'right', width: 0.9, cell: (row) => ({ kind: 'ratio', value: num(row, 'kpi') }) },
+    { key: 'kpi', header: 'Tahsilat Oranı', align: 'right', width: 0.9, cell: (row) => ({ kind: 'ratio', value: num(row, 'kpi') }) },
+    count('interactionCount', 'Yapılan Görüşme'),
+    count('promisesTaken', 'Alınan Ödeme Sözü'),
+    count('promisesKept', 'Tutulan Ödeme Sözü'),
+    count('promisesBroken', 'Tutulmayan Ödeme Sözü'),
+    count('recoveredFileCount', 'Gecikmeden Kurtarılan Dosya'),
+  ],
+  // §32 Şube Performansı — one row per branch, then the total (branchId null).
+  BRANCH_PERFORMANCE: [
+    branchColumn('Şube', 'Genel Toplam'),
+    money('dueAmount', 'Vadesi Gelen'),
+    money('collectedAmount', 'Tahsil Edilen'),
+    { key: 'collectionRate', header: 'Tahsilat Oranı', align: 'right', width: 0.9, cell: (row) => ({ kind: 'ratio', value: num(row, 'collectionRate') }) },
+    money('overdueAmount', 'Gecikmiş Alacak'),
+    money('overdue30PlusAmount', '30+ Gün Gecikmiş'),
+    money('legalAmount', 'Hukuki Takip'),
+    money('restructuredAmount', 'Yapılandırılmış Borç'),
+  ],
+  // §20 classes (Sistem Ayarları), then the total (code null).
+  OVERDUE_CLASSES: [
+    {
+      key: 'code',
+      header: 'Gecikme Sınıfı',
+      align: 'left',
+      width: 1.6,
+      cell: (row) => {
+        const c = str(row, 'code');
+        return text(c === null ? 'Toplam' : `${AGING_CLASS_NAMES[c] ?? c} (${str(row, 'rangeLabel') ?? ''})`);
+      },
+    },
+    count('fileCount', 'Dosya Sayısı'),
+    count('installmentCount', 'Taksit'),
+    money('amount', 'Tutar'),
   ],
   // getMonthlySummary: one row per month ("2026-10"), month null = total.
   // The client's five columns, in their order and wording.
@@ -259,11 +317,41 @@ const COLUMNS: Readonly<Record<ReportTypeInput, readonly ReportColumn[]>> = {
     money('uncollectedAmount', 'Alınamayan'),
     count('activeFileCount', 'Aktif Dosya'),
   ],
+  // getDebtAdjustmentReport: one row per approved reduction / write-off,
+  // then a total row (kind null).
+  DEBT_ADJUSTMENTS: [
+    { key: 'decidedAt', header: 'Onay Tarihi', align: 'left', width: 0.9, cell: (row) => ({ kind: 'date', date: toDate(row['decidedAt']) }) },
+    { key: 'fileNo', header: 'Dosya No', align: 'left', width: 1, cell: (row) => text(str(row, 'fileNo') ?? (row['kind'] === null ? 'Toplam' : EMPTY_CELL_TEXT)) },
+    branchColumn('Şube', EMPTY_CELL_TEXT),
+    {
+      key: 'kind',
+      header: 'İşlem',
+      align: 'left',
+      width: 0.9,
+      cell: (row) => {
+        const k = str(row, 'kind');
+        return text(k === null ? EMPTY_CELL_TEXT : (DEBT_ADJUSTMENT_KIND_LABELS[k] ?? k));
+      },
+    },
+    money('amount', 'Tutar'),
+    { key: 'requestedByName', header: 'Talep Eden', align: 'left', width: 1.2, cell: (row) => text(str(row, 'requestedByName') ?? EMPTY_CELL_TEXT) },
+    { key: 'approvedByName', header: 'Onaylayan', align: 'left', width: 1.2, cell: (row) => text(str(row, 'approvedByName') ?? EMPTY_CELL_TEXT) },
+    { key: 'reason', header: 'Gerekçe', align: 'left', width: 2.2, cell: (row) => text(str(row, 'reason') ?? EMPTY_CELL_TEXT) },
+  ],
+  // GET /statements/export: the statement's own lines, in order.
+  ACCOUNT_STATEMENT: [
+    { key: 'entryDate', header: 'Tarih', align: 'left', width: 0.8, cell: (row) => ({ kind: 'date', date: toDate(row['entryDate']) }) },
+    { key: 'label', header: 'İşlem', align: 'left', width: 1.1, cell: (row) => text(str(row, 'label') ?? EMPTY_CELL_TEXT) },
+    { key: 'description', header: 'Açıklama', align: 'left', width: 2.6, cell: (row) => text(str(row, 'description') ?? EMPTY_CELL_TEXT) },
+    money('debit', 'Borç'),
+    money('credit', 'Alacak'),
+    money('runningBalance', 'Bakiye'),
+  ],
 };
 
-export const reportColumns = (reportType: ReportTypeInput): readonly ReportColumn[] => COLUMNS[reportType];
+export const reportColumns = (reportType: RenderableReportType): readonly ReportColumn[] => COLUMNS[reportType];
 
-export const rowEmphasis = (reportType: ReportTypeInput, row: ReportRow): RowEmphasis => {
+export const rowEmphasis = (reportType: RenderableReportType, row: ReportRow): RowEmphasis => {
   switch (reportType) {
     case 'FINANCIAL_SUMMARY':
     case 'CASH_FLOW':
@@ -274,8 +362,16 @@ export const rowEmphasis = (reportType: ReportTypeInput, row: ReportRow): RowEmp
       return row['dimension'] === 'TOTAL' ? 'total' : 'none';
     case 'STAFF_PERFORMANCE':
       return 'none';
+    case 'BRANCH_PERFORMANCE':
+      return row['branchId'] === null ? 'total' : 'none';
+    case 'OVERDUE_CLASSES':
+      return row['code'] === null ? 'total' : 'none';
     case 'MONTHLY_SUMMARY':
       return row['month'] === null ? 'total' : 'none';
+    case 'DEBT_ADJUSTMENTS':
+      return row['kind'] === null ? 'total' : 'none';
+    case 'ACCOUNT_STATEMENT':
+      return 'none';
   }
 };
 
@@ -288,7 +384,7 @@ export const rowEmphasis = (reportType: ReportTypeInput, row: ReportRow): RowEmp
 // aging groups from youngest to oldest with each branch's subtotal after
 // them; the all-branches total at the end.
 const DIMENSION_RANK: Readonly<Record<string, number>> = { BRANCH: 0, STAFF: 1, METHOD: 2, ACCOUNT: 3, TOTAL: 4 };
-const BUCKET_RANK: Readonly<Record<string, number>> = { EARLY: 0, FOLLOW_UP: 1, SERIOUS: 2, CRITICAL: 3, LEGAL_CANDIDATE: 4 };
+const BUCKET_RANK: Readonly<Record<string, number>> = { NOT_DUE: -1, EARLY: 0, FOLLOW_UP: 1, SERIOUS: 2, CRITICAL: 3, LEGAL_CANDIDATE: 4 };
 const byTurkish = (a: string, b: string): number => a.localeCompare(b, 'tr');
 const nullsLast = (a: unknown, b: unknown): number => (a === null && b !== null ? 1 : b === null && a !== null ? -1 : 0);
 
@@ -312,7 +408,7 @@ const collectionLabel = (row: ReportRow, lookups: ReportLookups): string => {
 
 const time = (v: unknown): number => toDate(v)?.getTime() ?? 0;
 
-export const orderReportRows = (reportType: ReportTypeInput, rows: readonly ReportRow[], lookups: ReportLookups): ReportRow[] => {
+export const orderReportRows = (reportType: RenderableReportType, rows: readonly ReportRow[], lookups: ReportLookups): ReportRow[] => {
   const sorted = [...rows];
   switch (reportType) {
     case 'COLLECTION_REPORT':
@@ -335,9 +431,20 @@ export const orderReportRows = (reportType: ReportTypeInput, rows: readonly Repo
       return sorted.sort((a, b) => nullsLast(a['branchId'], b['branchId']) || byTurkish(branchLabel(a, lookups), branchLabel(b, lookups)));
     case 'STAFF_PERFORMANCE':
       return sorted.sort((a, b) => byTurkish(str(a, 'staffName') ?? '', str(b, 'staffName') ?? ''));
+    case 'BRANCH_PERFORMANCE':
+      return sorted.sort((a, b) => nullsLast(a['branchId'], b['branchId']) || byTurkish(branchLabel(a, lookups), branchLabel(b, lookups)));
+    case 'OVERDUE_CLASSES':
+      // Already in class order (mildest first); the total last.
+      return sorted.sort((a, b) => nullsLast(a['code'], b['code']));
     case 'MONTHLY_SUMMARY':
       // "YYYY-MM" sorts chronologically as text; the total row last.
       return sorted.sort((a, b) => nullsLast(a['month'], b['month']) || (str(a, 'month') ?? '').localeCompare(str(b, 'month') ?? ''));
+    case 'DEBT_ADJUSTMENTS':
+      // Oldest first, the total row last.
+      return sorted.sort((a, b) => nullsLast(a['kind'], b['kind']) || time(a['decidedAt']) - time(b['decidedAt']));
+    case 'ACCOUNT_STATEMENT':
+      // Already in ledger order (the running balance depends on it).
+      return sorted;
   }
 };
 

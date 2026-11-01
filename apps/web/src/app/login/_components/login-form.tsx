@@ -5,14 +5,12 @@ import { loginSchema, type LoginInput } from '@alacak-takip/shared';
 import { useMutation } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 
+import { PasswordInput } from '@/app/_components/password-input';
 import { login } from '@/lib/auth-api';
-import { isEnrollmentRequired, isMfaRequired } from '@/lib/auth-types';
 import { describeApiError } from '@/lib/errors';
 import { useAuthStore } from '@/store/auth.store';
 
 type LoginFormProps = {
-  onMfaRequired: (mfaToken: string) => void;
-  onEnrollmentRequired: (enrollmentToken: string) => void;
   onLoginSuccess: () => void;
 };
 
@@ -20,7 +18,7 @@ type LoginFormProps = {
 // packages/api/src/handlers/auth.handlers.ts validates the request body
 // against, so client and server can never disagree about what a valid
 // login payload looks like.
-export function LoginForm({ onMfaRequired, onEnrollmentRequired, onLoginSuccess }: LoginFormProps) {
+export function LoginForm({ onLoginSuccess }: LoginFormProps) {
   const setSession = useAuthStore((s) => s.setSession);
 
   const {
@@ -32,14 +30,6 @@ export function LoginForm({ onMfaRequired, onEnrollmentRequired, onLoginSuccess 
   const mutation = useMutation({
     mutationFn: login,
     onSuccess: (data) => {
-      if (isMfaRequired(data)) {
-        onMfaRequired(data.mfaToken);
-        return;
-      }
-      if (isEnrollmentRequired(data)) {
-        onEnrollmentRequired(data.enrollmentToken);
-        return;
-      }
       setSession(data.user, data.accessToken);
       onLoginSuccess();
     },
@@ -74,9 +64,8 @@ export function LoginForm({ onMfaRequired, onEnrollmentRequired, onLoginSuccess 
         <label htmlFor="password" className="block text-sm font-medium text-slate-700">
           Şifre
         </label>
-        <input
+        <PasswordInput
           id="password"
-          type="password"
           autoComplete="current-password"
           aria-invalid={errors.password ? 'true' : 'false'}
           className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"

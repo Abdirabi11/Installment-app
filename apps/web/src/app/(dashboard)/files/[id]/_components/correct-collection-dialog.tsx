@@ -6,6 +6,7 @@ import { useMemo, useState } from 'react';
 import { buildRows, useServerToday, withAllocationsReversed, type InstallmentRow } from './collection-form/allocation-model';
 import { CollectionForm, PAYMENT_METHOD_LABELS } from './collection-form/collection-form';
 import { CollectionReceipt } from './collection-form/collection-receipt';
+import { useConfirmationStep } from '../../../_components/confirm-action-dialog';
 import { DialogShell } from '../../../_components/dialog-shell';
 
 import { correctCollection, getCollectionDetail, invalidateAfterCollectionChange } from '@/lib/collection-api';
@@ -17,12 +18,10 @@ import { useIdempotencyKey } from '@/lib/idempotency';
 import { formatMinorUnits } from '@/lib/money-format';
 import { minorUnitsToInputValue } from '@/lib/money-input';
 import { getActivePlan } from '@/lib/plan-api';
-import { withStepUp } from '@/lib/step-up';
 
 type CorrectCollectionDialogProps = {
   collectionId: string;
   file: ReceivableFileItem;
-  requestStepUp: () => Promise<void>;
   onClose: () => void;
 };
 
@@ -30,17 +29,17 @@ type Receipt = { collection: CollectionDto; rows: InstallmentRow[]; disposition:
 
 // §17 correction: the original is cancelled (a reversal — it is never
 // edited or deleted) and the replacement is posted, in one transaction.
-// CANCEL_COLLECTION — PERM+2FA: withStepUp opens the TOTP prompt on a
-// STEP_UP_REQUIRED refusal and resends the same request with the same
-// Idempotency-Key (the refusal came before anything ran).
+// CANCEL_COLLECTION — PERM.
 //
 // Rendered by the statement table, not inside the row's button: a
 // successful correction cancels the original, the refetched statement no
 // longer offers "Düzelt" on that row, and a dialog owned by the row would
 // unmount — taking the receipt with it.
-export function CorrectCollectionDialog({ collectionId, file, requestStepUp, onClose }: CorrectCollectionDialogProps) {
+export function CorrectCollectionDialog({ collectionId, file, onClose }: CorrectCollectionDialogProps) {
   const queryClient = useQueryClient();
   const { key, renew } = useIdempotencyKey();
+  // A correction cancels a collection: confirmed with the user's password.
+  const { confirm, dialog: confirmationDialog } = useConfirmationStep();
   const today = useServerToday();
   const [reason, setReason] = useState('');
   const [reasonTouched, setReasonTouched] = useState(false);
@@ -147,7 +146,12 @@ export function CorrectCollectionDialog({ collectionId, file, requestStepUp, onC
           description: original.description ?? '',
         }}
         submit={async (request, rowsAtSubmit) => {
-          const collection = await withStepUp(() => correctCollection(file.id, collectionId, { ...request, reason: reason.trim() }, key), requestStepUp);
+          const collection = await confirm({
+            title: 'Düzeltmeyi onayla',
+            summary: 'Eski tahsilat ters kayıtla iptal edilecek ve yerine bu tahsilat kaydedilecek.',
+            requirePassword: true,
+            run: (confirmPassword) => correctCollection(file.id, collectionId, { ...request, reason: reason.trim() }, key, confirmPassword),
+          });
           renew();
           setReceipt({ collection, rows: rowsAtSubmit, disposition: request.remainderDisposition?.kind ?? null });
           void invalidateAfterCollectionChange(queryClient, file.id);
@@ -178,6 +182,7 @@ export function CorrectCollectionDialog({ collectionId, file, requestStepUp, onC
           </button>
         }
       />
+      {confirmationDialog}
     </DialogShell>
   );
 }

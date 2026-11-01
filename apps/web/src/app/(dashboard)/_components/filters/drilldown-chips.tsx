@@ -22,7 +22,7 @@ export function DrilldownChips({ drilldown, onClear }: { drilldown: Drilldown; o
     const name = staff.data?.find((s) => s.id === drilldown.staffId)?.fullName;
     chips.push({ key: 'staffId', label: `Personel: ${name ?? '…'}` });
   }
-  if (drilldown.type) chips.push({ key: 'type', label: `Tür: ${RECEIVABLE_TYPE_LABELS[drilldown.type]}` });
+  if (drilldown.type) chips.push({ key: 'type', label: `Alacak Türü: ${RECEIVABLE_TYPE_LABELS[drilldown.type]}` });
   if (drilldown.dueDateFrom && drilldown.dueDateTo) {
     chips.push({ key: 'dueDateFrom', label: `Vadesi ${dayLabel(drilldown.dueDateFrom)} – ${dayLabel(drilldown.dueDateTo)}, ödenmemiş` });
   }

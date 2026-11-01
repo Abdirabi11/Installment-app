@@ -3,7 +3,7 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:
 import { env } from '../config/env.js';
 
 // AES-256-GCM, key from environment (KMS in production) — §6.2.
-// Used for totpSecret and, from Sprint 2, nationalIdEnc/passportEnc/taxNoEnc.
+// Used for nationalIdEnc/passportEnc/taxNoEnc and webhook signing secrets.
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12;
 const AUTH_TAG_LENGTH = 16;

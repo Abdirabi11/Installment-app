@@ -20,15 +20,51 @@ export const createPromiseSchema = z.object({
 });
 export type CreatePromiseInput = z.infer<typeof createPromiseSchema>;
 
-// §8's promise lifecycle: PENDING -> KEPT | PARTIALLY_KEPT | BROKEN happens
-// only via the nightly evaluator (promise.service.ts's evaluatePromises).
-// The only manual transition is PENDING -> CANCELLED, so that's the only
-// thing this endpoint accepts — it is not a general-purpose promise editor.
-export const updatePromiseSchema = z.object({
-  status: z.literal('CANCELLED'),
-  note: z.string().max(1000).optional(),
-});
+// §23 / §8 promise lifecycle: PENDING -> KEPT | PARTIALLY_KEPT | BROKEN only
+// via the system evaluation ("Sistem söz tarihinde tahsilat olup olmadığını
+// otomatik kontrol etmelidir"); the only manual status change is İptal.
+// PATCH /promises/:id takes one of two bodies:
+//   - cancel: { status: 'CANCELLED', note? } (note = İptal nedeni, audited);
+//   - edit (client, 2026-11-01): the §23 fields that may change, the
+//     updatedAt the client saw (optimistic concurrency) and a required
+//     editReason (§36 "Açıklama"). Müşteri never changes; neither does the
+//     status.
+export const cancelPromiseSchema = z
+  .object({
+    status: z.literal('CANCELLED'),
+    note: z.string().max(1000).optional(),
+  })
+  .strict();
+export type CancelPromiseInput = z.infer<typeof cancelPromiseSchema>;
+
+export const PROMISE_EDIT_REASON_MIN = 5;
+export const editPromiseSchema = z
+  .object({
+    updatedAt: z.string().datetime({ offset: true }),
+    editReason: z.string().trim().min(PROMISE_EDIT_REASON_MIN, `editReason must be at least ${PROMISE_EDIT_REASON_MIN} characters`).max(500),
+    promisedAt: localDateSchema.optional(),
+    amount: minorUnitsSchema.refine((v) => v > 0n, 'amount must be greater than zero').optional(),
+    interviewAt: localDateSchema.optional(),
+    channel: channelSchema.optional(),
+    ownerId: z.string().uuid().optional(),
+    // null clears the Açıklama.
+    note: z.string().trim().max(1000).nullable().optional(),
+  })
+  .strict();
+export type EditPromiseInput = z.infer<typeof editPromiseSchema>;
+
+export const updatePromiseSchema = z.union([cancelPromiseSchema, editPromiseSchema]);
 export type UpdatePromiseInput = z.infer<typeof updatePromiseSchema>;
+
+// GET /promises/:id/history — §36 rows for the promise: who, when, what
+// changed (old → new), why.
+export type PromiseHistoryEntry = {
+  action: 'promise.edit' | 'promise.cancel';
+  occurredAt: string;
+  user: { id: string | null; fullName: string | null };
+  changes: Array<{ field: string; old: string | null; new: string | null }>;
+  reason: string | null;
+};
 
 export const promiseStatusSchema = z.enum(['PENDING', 'KEPT', 'PARTIALLY_KEPT', 'BROKEN', 'CANCELLED']);
 export type PromiseStatusInput = z.infer<typeof promiseStatusSchema>;

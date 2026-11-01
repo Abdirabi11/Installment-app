@@ -5,17 +5,22 @@ import { Permission, Role, type Prisma } from '@prisma/client';
 import { prisma } from '../db.js';
 import { events, type DomainEvent } from '../events/events.js';
 import type { TraceContext } from '../middlewares/traceContext.js';
+import { emitToUser } from '../realtime/emitter.js';
 import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { evaluateRbac } from '../security/rbac.js';
 import { writeAuditLog, writeSecurityEvent } from './audit.service.js';
+import { authorizeOperation } from './authorization.service.js';
 import { lockFileForFinancialMutation } from './collection.service.js';
+import { markPendingRequestsStale } from './planVersion.service.js';
 import { assertFileInScope } from './scopeGuard.js';
+import { toStaffNotificationDto } from './staffNotification.service.js';
 
 // ══════════ Cancelling a file opened by mistake — §8 fileTransitions ══════════
-// DRAFT → CANCELLED: nothing is booked before activation, so anyone who can
-// work the file may cancel it.
-// ACTIVE → CANCELLED: CLOSE_FILE (branch manager / GM holding FILE_CLOSE),
+// Only ACCOUNTING / GENERAL_MANAGER cancel files, in any status (CANCEL_FILE
+// at the route, and again here so no other caller can skip it).
+// DRAFT → CANCELLED: nothing is booked before activation, no grant needed.
+// ACTIVE → CANCELLED: CLOSE_FILE (ACCOUNTING / GM holding FILE_CLOSE),
 // and only while no live collection exists — money received is never made
 // to disappear this way (a down payment counts). The file's DEBT line is
 // reversed by an appended REVERSAL, never deleted (INV-4); its plan and
@@ -30,7 +35,7 @@ const canCloseActiveFile = async (auth: AuthContext, now: Date): Promise<boolean
     where: { userId_permission: { userId: auth.userId, permission: Permission.FILE_CLOSE } },
   });
   const hasPermission = grant !== null && (grant.expiresAt === null || grant.expiresAt > now);
-  return evaluateRbac('CLOSE_FILE', { role: auth.role, hasPermission, stepUpAt: null }, now).allowed;
+  return evaluateRbac('CLOSE_FILE', { role: auth.role, hasPermission }).allowed;
 };
 
 export const cancelFile = async (
@@ -44,9 +49,10 @@ export const cancelFile = async (
   if (auth.role === Role.SYSTEM_ADMIN) {
     throw new ForbiddenError('SYSTEM_ADMIN has no financial/customer data access');
   }
+  await authorizeOperation(auth, 'CANCEL_FILE', meta, now);
   const mayCloseActive = await canCloseActiveFile(auth, now);
 
-  const { result, event } = await prisma.$transaction(async (tx) => {
+  const { result, event, staleNotifications } = await prisma.$transaction(async (tx) => {
     // Same lock order as every financial mutation of this file, so a
     // collection cannot be posted between the check below and the cancel.
     await lockFileForFinancialMutation(tx, fileId);
@@ -79,7 +85,7 @@ export const cancelFile = async (
           userAgent: meta.userAgent,
           note: 'ACTIVE file cancel without FILE_CLOSE',
         });
-        throw new ForbiddenError('Cancelling an active file needs a branch manager or general manager with the FILE_CLOSE permission', 'PERMISSION_MISSING');
+        throw new ForbiddenError('Cancelling an active file needs ACCOUNTING or GENERAL_MANAGER with the FILE_CLOSE permission', 'PERMISSION_MISSING');
       }
       if (decision.reason === 'GUARD_FAILED') {
         throw new DomainError('FILE_HAS_COLLECTIONS', 'A file with live collections cannot be cancelled; cancel the collections first');
@@ -125,6 +131,16 @@ export const cancelFile = async (
     if (flipped.count !== 1) {
       throw new DomainError('FILE_NOT_CANCELLABLE', 'The file changed while it was being cancelled; reload and try again');
     }
+    // A pending change request (vade / borç azaltma / borç silme) can no
+    // longer be applied to a cancelled file: STALE, and its requester told.
+    const staleNotifications = await markPendingRequestsStale(tx, {
+      fileId,
+      why: 'Dosya iptal edildi',
+      actorUserId: auth.userId,
+      trace,
+      meta,
+      now,
+    });
 
     await writeAuditLog(tx, trace, {
       userId: auth.userId,
@@ -151,6 +167,7 @@ export const cancelFile = async (
     return {
       result: { fileId, status: 'CANCELLED' as const, fromStatus, closedAt: now },
       event: domainEvent,
+      staleNotifications,
     };
   });
 
@@ -163,5 +180,6 @@ export const cancelFile = async (
     },
   });
   events.emit(event);
+  for (const n of staleNotifications) emitToUser(n.userId, 'notification:new', toStaffNotificationDto(n));
   return result;
 };

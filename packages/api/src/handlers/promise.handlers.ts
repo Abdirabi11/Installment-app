@@ -3,7 +3,7 @@ import type { Request, Response } from 'express';
 
 import { getTraceContext } from '../middlewares/traceContext.js';
 import { UnauthorizedError } from '../security/errors.js';
-import { cancelPromise, createPromise, searchPromises } from '../services/promise.service.js';
+import { cancelPromise, createPromise, editPromise, getPromiseHistory, searchPromises } from '../services/promise.service.js';
 
 const requireAuth = (req: Request) => {
   if (!req.auth) {
@@ -23,7 +23,12 @@ export const updatePromiseHandler = async (req: Request, res: Response): Promise
   const auth = requireAuth(req);
   const { id } = req.params as unknown as IdParamInput;
   const input = req.body as UpdatePromiseInput;
-  const promise = await cancelPromise(auth, id, input, new Date());
+  const meta = { ip: req.ip ?? null, userAgent: req.header('user-agent') ?? null };
+  // Two bodies (shared updatePromiseSchema): the manual İptal, or an edit (§23).
+  const promise =
+    'status' in input
+      ? await cancelPromise(auth, id, input, getTraceContext(), meta, new Date())
+      : await editPromise(auth, id, input, getTraceContext(), meta, new Date());
   res.status(200).json(promise);
 };
 
@@ -32,4 +37,10 @@ export const searchPromisesHandler = async (req: Request, res: Response): Promis
   const query = req.query as unknown as SearchPromiseInput;
   const result = await searchPromises(auth, query);
   res.status(200).json(result);
+};
+
+export const promiseHistoryHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  const { id } = req.params as unknown as IdParamInput;
+  res.status(200).json({ items: await getPromiseHistory(auth, id) });
 };

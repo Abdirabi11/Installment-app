@@ -13,7 +13,9 @@ import { decimalToMinorUnits } from './money.util.js';
 // immutable source data and compares against every cache. Any mismatch: do
 // not auto-repair. Write a ReconciliationFinding ... and alert immediately."
 //
-// All seven §12.3 checks. ("Cancelled collections net to zero" is covered by
+// The seven §12.3 checks, check 8 (a written-off file owes nothing) and
+// checks 9–11 for plan versions and change requests (client, 2026-11-01).
+// ("Cancelled collections net to zero" is covered by
 // check 1: an installment's cache is compared against the sum of *all* its
 // allocation rows, originals and reversals alike.)
 const decimalLikeSchema = z
@@ -188,8 +190,19 @@ export const checkFileLedgerBalance = async (): Promise<number> => {
   return rows.length;
 };
 
-// ══════════ Check 4 (INV-1): every ACTIVE plan — downPayment + Σ
-// installments === file.totalAmount, exact integer equality. ══════════
+// ══════════ Check 4 (INV-1, generalised for plan versions): for every
+// ACTIVE plan, exact integer equality of
+//   downPayment + Σ paid on the file's SUPERSEDED versions
+//     + Σ active installment amounts + Σ debt reductions + Σ write-offs
+//     = totalAmount.
+// A vade change, a reduction or a write-off supersedes the plan in force
+// and starts a version holding only the open remainders (INV-6, §24): what
+// was paid stays on the old version, what was reduced or written off is
+// recorded in DebtAdjustment. A collection reversal (cancelling a payment
+// that reached a superseded version) moves the amount from "paid on a
+// superseded version" back to the active one. With a single plan the extra
+// terms are zero and this is the original INV-1. Every term is read from
+// source rows; totalAmount itself never changes. ══════════
 const planRowSchema = z.object({
   planId: z.string().uuid(),
   fileId: z.string().uuid(),
@@ -200,18 +213,37 @@ const planRowSchema = z.object({
 
 export const checkPlanInv1 = async (): Promise<number> => {
   const rows = z.array(planRowSchema).parse(await prisma.$queryRaw`
+    WITH active AS (
+      SELECT p.id AS "planId", p."fileId", COALESCE(SUM(i.amount), 0) AS amount
+      FROM "InstallmentPlan" p
+      LEFT JOIN "Installment" i ON i."planId" = p.id
+      WHERE p.status = 'ACTIVE'
+      GROUP BY p.id, p."fileId"
+    ),
+    superseded AS (
+      SELECT p."fileId", COALESCE(SUM(i."paidAmount"), 0) AS paid
+      FROM "InstallmentPlan" p
+      JOIN "Installment" i ON i."planId" = p.id
+      WHERE p.status = 'SUPERSEDED'
+      GROUP BY p."fileId"
+    ),
+    reductions AS (
+      SELECT "fileId", SUM(amount) AS amount
+      FROM "DebtAdjustment"
+      WHERE kind IN ('REDUCTION', 'WRITE_OFF')
+      GROUP BY "fileId"
+    )
     SELECT
-      p.id AS "planId",
+      a."planId",
       f.id AS "fileId",
       f."totalAmount",
       f."downPayment",
-      COALESCE(SUM(i.amount), 0) AS "installmentSum"
-    FROM "InstallmentPlan" p
-    JOIN "ReceivableFile" f ON f.id = p."fileId"
-    LEFT JOIN "Installment" i ON i."planId" = p.id
-    WHERE p.status = 'ACTIVE'
-    GROUP BY p.id, f.id, f."totalAmount", f."downPayment"
-    HAVING f."downPayment" + COALESCE(SUM(i.amount), 0) <> f."totalAmount"
+      a.amount + COALESCE(s.paid, 0) + COALESCE(r.amount, 0) AS "installmentSum"
+    FROM active a
+    JOIN "ReceivableFile" f ON f.id = a."fileId"
+    LEFT JOIN superseded s ON s."fileId" = f.id
+    LEFT JOIN reductions r ON r."fileId" = f.id
+    WHERE f."downPayment" + a.amount + COALESCE(s.paid, 0) + COALESCE(r.amount, 0) <> f."totalAmount"
   `);
 
   for (const row of rows) {
@@ -223,6 +255,123 @@ export const checkPlanInv1 = async (): Promise<number> => {
       minor(row.downPayment) + minor(row.installmentSum),
       `fileId=${row.fileId}`,
     );
+  }
+  return rows.length;
+};
+
+// ══════════ Check 8: a WRITTEN_OFF file has open balance 0 — on both
+// sides. The write-off credits the whole open balance (WRITE_OFF, sourced
+// from a DebtAdjustment) and creates an empty plan version in the
+// transaction that flips the file, so afterwards
+//   - the ledger: ΣDEBT − (credits − reversals of credits) = 0 (same §5
+//     conventions as check 3, which only covers ACTIVE files), and
+//   - the installments: Σ (amount − paid) on the ACTIVE plan = 0.
+// actual reads "ledger=… installments=…". ══════════
+const writtenOffRowSchema = z.object({ fileId: z.string().uuid(), ledgerBalance: decimalLikeSchema, openBalance: decimalLikeSchema });
+
+export const checkWrittenOffBalance = async (): Promise<number> => {
+  const rows = z.array(writtenOffRowSchema).parse(await prisma.$queryRaw`
+    WITH ledger_movement AS (
+      SELECT le."fileId" AS "fileId",
+        SUM(le.debit) FILTER (WHERE le."entryType" = 'DEBT') AS debt,
+        SUM(le.credit) FILTER (WHERE le."entryType" IN (${CREDIT_ENTRY_TYPES})) AS credit,
+        SUM(le.debit) FILTER (
+          WHERE le."entryType" = 'REVERSAL' AND reversed."entryType" IN (${CREDIT_ENTRY_TYPES})
+        ) AS debit
+      FROM "LedgerEntry" le
+      LEFT JOIN "LedgerEntry" reversed ON reversed.id = le."reversesId"
+      WHERE le."fileId" IS NOT NULL
+      GROUP BY le."fileId"
+    ),
+    open_balance AS (
+      SELECT p."fileId", SUM(i.amount - i."paidAmount") AS balance
+      FROM "InstallmentPlan" p
+      JOIN "Installment" i ON i."planId" = p.id AND i.status <> 'CANCELLED'
+      WHERE p.status = 'ACTIVE'
+      GROUP BY p."fileId"
+    )
+    SELECT f.id AS "fileId",
+      COALESCE(lm.debt, 0) - (COALESCE(lm.credit, 0) - COALESCE(lm.debit, 0)) AS "ledgerBalance",
+      COALESCE(ob.balance, 0) AS "openBalance"
+    FROM "ReceivableFile" f
+    LEFT JOIN ledger_movement lm ON lm."fileId" = f.id
+    LEFT JOIN open_balance ob ON ob."fileId" = f.id
+    WHERE f.status = 'WRITTEN_OFF'
+      AND (COALESCE(lm.debt, 0) - (COALESCE(lm.credit, 0) - COALESCE(lm.debit, 0)) <> 0 OR COALESCE(ob.balance, 0) <> 0)
+  `);
+
+  for (const row of rows) {
+    await recordFinding('WRITTEN_OFF_BALANCE', 'ReceivableFile', row.fileId, 0n, `ledger=${minor(row.ledgerBalance)} installments=${minor(row.openBalance)}`);
+  }
+  return rows.length;
+};
+
+// ══════════ Check 9 (INV-6): every SUPERSEDED plan has exactly one
+// successor — the version that names it in supersedesId. supersedesId is
+// unique, so "more than one" cannot happen; a superseded plan with none is
+// a broken chain (history the file can no longer explain). ══════════
+const planIdRowSchema = z.object({ planId: z.string().uuid(), fileId: z.string().uuid(), successors: z.number().int() });
+
+export const checkSupersededPlanSuccessor = async (): Promise<number> => {
+  const rows = z.array(planIdRowSchema).parse(await prisma.$queryRaw`
+    SELECT p.id AS "planId", p."fileId", (COUNT(n.id))::int AS successors
+    FROM "InstallmentPlan" p
+    LEFT JOIN "InstallmentPlan" n ON n."supersedesId" = p.id
+    WHERE p.status = 'SUPERSEDED'
+    GROUP BY p.id, p."fileId"
+    HAVING COUNT(n.id) <> 1
+  `);
+  for (const row of rows) {
+    await recordFinding('SUPERSEDED_PLAN_SUCCESSOR', 'InstallmentPlan', row.planId, 1n, BigInt(row.successors), `fileId=${row.fileId}`);
+  }
+  return rows.length;
+};
+
+// ══════════ Check 10: every APPROVED change request has its result — a
+// resultPlanId naming a plan version of the same file that was created by
+// this request (changeRequestId) with the matching changeKind. ══════════
+const requestRowSchema = z.object({ requestId: z.string().uuid(), kind: z.string(), resultPlanId: z.string().uuid().nullable(), problem: z.string() });
+
+export const checkApprovedRequestResult = async (): Promise<number> => {
+  const rows = z.array(requestRowSchema).parse(await prisma.$queryRaw`
+    SELECT r.id AS "requestId", r.kind::text AS kind, r."resultPlanId",
+      CASE
+        WHEN r."resultPlanId" IS NULL THEN 'no resultPlanId'
+        WHEN p.id IS NULL THEN 'result plan missing'
+        WHEN p."fileId" <> r."fileId" THEN 'result plan belongs to another file'
+        WHEN p."changeRequestId" IS DISTINCT FROM r.id THEN 'result plan does not name this request'
+        ELSE 'changeKind ' || p."changeKind"::text
+      END AS problem
+    FROM "ChangeRequest" r
+    LEFT JOIN "InstallmentPlan" p ON p.id = r."resultPlanId"
+    WHERE r.status = 'APPROVED'
+      AND (
+        r."resultPlanId" IS NULL OR p.id IS NULL OR p."fileId" <> r."fileId"
+        OR p."changeRequestId" IS DISTINCT FROM r.id
+        OR p."changeKind"::text <> r.kind::text
+      )
+  `);
+  for (const row of rows) {
+    await recordFinding('APPROVED_REQUEST_RESULT', 'ChangeRequest', row.requestId, `plan version (${row.kind})`, row.resultPlanId ?? 'none', row.problem);
+  }
+  return rows.length;
+};
+
+// ══════════ Check 11: no file has more than one PENDING change request
+// (the partial unique index ChangeRequest_one_pending_per_file enforces it;
+// this catches the index ever being dropped). ══════════
+const pendingRowSchema = z.object({ fileId: z.string().uuid(), pending: z.number().int() });
+
+export const checkSinglePendingRequest = async (): Promise<number> => {
+  const rows = z.array(pendingRowSchema).parse(await prisma.$queryRaw`
+    SELECT "fileId", (COUNT(*))::int AS pending
+    FROM "ChangeRequest"
+    WHERE status = 'PENDING'
+    GROUP BY "fileId"
+    HAVING COUNT(*) > 1
+  `);
+  for (const row of rows) {
+    await recordFinding('SINGLE_PENDING_REQUEST', 'ReceivableFile', row.fileId, 1n, BigInt(row.pending));
   }
   return rows.length;
 };
@@ -414,6 +563,10 @@ export const runNightlyReconciliation = async (now: Date): Promise<NightlyReconc
     ADVANCE_USED_AMOUNT: await checkAdvanceUsedAmount(),
     ACTIVE_PLAN_COUNT: await checkActivePlanCount(),
     INSTALLMENT_STATUS: await checkInstallmentStatus(istanbulDate(now)),
+    WRITTEN_OFF_BALANCE: await checkWrittenOffBalance(),
+    SUPERSEDED_PLAN_SUCCESSOR: await checkSupersededPlanSuccessor(),
+    APPROVED_REQUEST_RESULT: await checkApprovedRequestResult(),
+    SINGLE_PENDING_REQUEST: await checkSinglePendingRequest(),
   };
   const totalMismatches = Object.values(byCheck).reduce((sum, n) => sum + n, 0);
 

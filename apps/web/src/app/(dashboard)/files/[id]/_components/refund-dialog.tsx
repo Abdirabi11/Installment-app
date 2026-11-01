@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { PAYMENT_METHOD_LABELS } from './collection-form/collection-form';
+import { isConfirmationCancelled, useConfirmationStep } from '../../../_components/confirm-action-dialog';
 import { DialogShell } from '../../../_components/dialog-shell';
 
 import { customerAdvancesKey, getCustomerAdvances } from '@/lib/advance-api';
@@ -17,15 +18,14 @@ import type { ReceivableFileItem } from '@/lib/file-types';
 import { useIdempotencyKey } from '@/lib/idempotency';
 import { formatMinorUnits } from '@/lib/money-format';
 import { minorUnitsToInputValue, parseMajorAmountToMinorUnits } from '@/lib/money-input';
-import { withStepUp } from '@/lib/step-up';
 
-type RefundButtonProps = { file: ReceivableFileItem; requestStepUp: () => Promise<void> };
+type RefundButtonProps = { file: ReceivableFileItem };
 
-// §13.2 Issue refund — PERM+2FA (REFUND_ISSUE): paying back money the
+// §13.2 Issue refund — PERM (REFUND_ISSUE): paying back money the
 // customer holds as an advance (an overpayment). The ceiling is the real
 // available balance from GET /customers/:id/advances, not a guess; the
 // engine re-checks it under its lock.
-export function RefundButton({ file, requestStepUp }: RefundButtonProps) {
+export function RefundButton({ file }: RefundButtonProps) {
   const [open, setOpen] = useState(false);
   const advances = useQuery({ queryKey: customerAdvancesKey(file.customerId), queryFn: () => getCustomerAdvances(file.customerId) });
   const available = availableIn(advances.data, file.currency);
@@ -41,14 +41,14 @@ export function RefundButton({ file, requestStepUp }: RefundButtonProps) {
       >
         İade Yap
       </button>
-      {open && <RefundDialog file={file} available={available} requestStepUp={requestStepUp} onClose={() => setOpen(false)} />}
+      {open && <RefundDialog file={file} available={available} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
 type RefundDialogProps = RefundButtonProps & { available: bigint; onClose: () => void };
 
-function RefundDialog({ file, available, requestStepUp, onClose }: RefundDialogProps) {
+function RefundDialog({ file, available, onClose }: RefundDialogProps) {
   const queryClient = useQueryClient();
   const { key, renew } = useIdempotencyKey();
   const [amount, setAmount] = useState(minorUnitsToInputValue(available));
@@ -62,18 +62,21 @@ function RefundDialog({ file, available, requestStepUp, onClose }: RefundDialogP
     minor === null ? 'Geçerli bir tutar girin.' : minor <= 0n ? 'Tutar sıfırdan büyük olmalıdır.' : minor > available ? `En fazla ${money(available)} iade edilebilir.` : null;
   const reasonError = reason.trim().length === 0 ? 'İade nedenini yazın.' : null;
 
+  // A refund is a high-risk action: the last step asks for the user's password.
+  const { confirm, dialog: confirmationDialog } = useConfirmationStep();
   const mutation = useMutation({
     mutationFn: (request: { amount: bigint }) =>
-      // REFUND_ISSUE is PERM+2FA: a STEP_UP_REQUIRED refusal opens the TOTP
-      // prompt, then the same request (same key) is sent once more.
-      withStepUp(
-        () =>
+      confirm({
+        title: 'İadeyi onayla',
+        summary: `${money(request.amount)} müşteriye iade edilecek.`,
+        requirePassword: true,
+        run: (confirmPassword) =>
           issueRefund(
             { customerId: file.customerId, fileId: file.id, amount: request.amount.toString(), currency: file.currency, reason: reason.trim(), method },
             key,
+            confirmPassword,
           ),
-        requestStepUp,
-      ),
+      }),
     onSuccess: () => {
       renew();
       void invalidateAfterCollectionChange(queryClient, file.id);
@@ -142,7 +145,7 @@ function RefundDialog({ file, available, requestStepUp, onClose }: RefundDialogP
           {tried && reasonError && <span className="text-xs text-red-600">{reasonError}</span>}
         </label>
 
-        {mutation.isError && (
+        {mutation.isError && !isConfirmationCancelled(mutation.error) && (
           <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
             {describeApiError(mutation.error, COLLECTION_ERROR_MESSAGES)}
           </p>
@@ -166,6 +169,7 @@ function RefundDialog({ file, available, requestStepUp, onClose }: RefundDialogP
           </button>
         </div>
       </form>
+      {confirmationDialog}
     </DialogShell>
   );
 }

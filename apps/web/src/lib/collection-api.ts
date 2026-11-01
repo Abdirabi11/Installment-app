@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 
 import { apiClient } from './api-client';
+import { withConfirmPassword } from './password-confirmation';
 import type {
   CancelCollectionResult,
   CollectionDetail,
@@ -18,8 +19,14 @@ export const searchCollections = async (params: CollectionSearchParams): Promise
 // Idempotency-Key (INV-13) is a request header, not a body field —
 // idempotencyKeyHeaderSchema (packages/shared) validates it as
 // 'idempotency-key' before the body schema even runs.
-export const postCollection = async (fileId: string, input: PostCollectionRequest, idempotencyKey: string): Promise<CollectionDto> => {
-  const response = await apiClient.post<CollectionDto>(`/files/${fileId}/collections`, input, {
+// confirmPassword: only for an OFFSET remainder (an advance application).
+export const postCollection = async (
+  fileId: string,
+  input: PostCollectionRequest,
+  idempotencyKey: string,
+  confirmPassword?: string,
+): Promise<CollectionDto> => {
+  const response = await apiClient.post<CollectionDto>(`/files/${fileId}/collections`, withConfirmPassword(input, confirmPassword), {
     headers: { 'Idempotency-Key': idempotencyKey },
   });
   return response.data;
@@ -29,10 +36,11 @@ export const cancelCollection = async (
   collectionId: string,
   reason: string,
   idempotencyKey: string,
+  confirmPassword?: string,
 ): Promise<CancelCollectionResult> => {
   const response = await apiClient.post<CancelCollectionResult>(
     `/collections/${collectionId}/cancel`,
-    { reason },
+    withConfirmPassword({ reason }, confirmPassword),
     { headers: { 'Idempotency-Key': idempotencyKey } },
   );
   return response.data;
@@ -63,16 +71,17 @@ export const getCollectionDetail = async (collectionId: string): Promise<Collect
   (await apiClient.get<CollectionDetail>(`/collections/${collectionId}`)).data;
 
 // §17 correction: cancels the original and posts the replacement in one
-// transaction (CANCEL_COLLECTION — PERM+2FA; callers wrap it in withStepUp).
+// transaction (CANCEL_COLLECTION — PERM).
 // The Idempotency-Key also becomes the replacement's own idempotency key.
 export const correctCollection = async (
   fileId: string,
   collectionId: string,
   input: PostCollectionRequest & { reason: string },
   idempotencyKey: string,
+  confirmPassword?: string,
 ): Promise<CollectionDto> =>
   (
-    await apiClient.post<CollectionDto>(`/files/${fileId}/collections/${collectionId}/correct`, input, {
+    await apiClient.post<CollectionDto>(`/files/${fileId}/collections/${collectionId}/correct`, withConfirmPassword(input, confirmPassword), {
       headers: { 'Idempotency-Key': idempotencyKey },
     })
   ).data;

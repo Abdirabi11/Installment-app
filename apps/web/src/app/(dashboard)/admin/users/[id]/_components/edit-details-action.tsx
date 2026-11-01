@@ -15,7 +15,7 @@ type Props = { user: AdminUser; onSuccess: (updated: AdminUser) => void };
 
 // "Bilgileri Düzenle": the administrator corrects a user's name and/or
 // sign-in email, with a stated reason that becomes the audit row's note.
-// Only changed fields are sent. Role and branch are a separate, 2FA-guarded
+// Only changed fields are sent. Role and branch are a separate, MANAGE_USER_SECURITY
 // action (ChangeAccessAction). Same Idempotency-Key handling as
 // ReasonAction: one key per intended change, kept across a failed attempt
 // or a double-click, renewed after success.
@@ -109,7 +109,7 @@ export function EditDetailsAction({ user, onSuccess }: Props) {
               />
               {emailError && <span className="text-xs text-red-600">{emailError}</span>}
               {emailChanged && !emailError && (
-                <span className="text-xs text-slate-500">Kullanıcı bundan sonra bu adresle giriş yapar; şifresi ve 2FA&apos;sı değişmez.</span>
+                <span className="text-xs text-slate-500">Kullanıcı bundan sonra bu adresle giriş yapar; şifresi değişmez.</span>
               )}
             </label>
             <label className="flex flex-col gap-1 text-sm" htmlFor="edit-user-reason">

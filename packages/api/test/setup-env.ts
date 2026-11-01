@@ -26,3 +26,8 @@ process.env['S3_BUCKET'] ??= 'test-bucket';
 process.env['S3_ACCESS_KEY'] ??= 'test-access-key';
 process.env['S3_SECRET_KEY'] ??= 'test-secret-key';
 process.env['S3_FORCE_PATH_STYLE'] ??= 'true';
+// The production default is true (config/env.ts). The suite runs with it off
+// so the hundreds of route tests exercise the business rules, not the
+// confirmation step; password-confirmation.routes.test.ts switches it on
+// (before importing the app) and covers every sensitive route with it.
+process.env['CONFIRM_PASSWORD_FOR_SENSITIVE_ACTIONS'] ??= 'false';

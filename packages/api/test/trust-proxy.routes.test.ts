@@ -35,7 +35,7 @@ const refreshVia = async (forwardedFor: string, cookie: string) =>
   fetch(`${baseUrl}/auth/refresh`, { method: 'POST', headers: { 'user-agent': UA, 'x-forwarded-for': forwardedFor, cookie } });
 
 const freshCookie = async (): Promise<string> =>
-  `refresh_token=${(await createSession(userId, { ip: null, userAgent: UA }, null)).refreshToken}`;
+  `refresh_token=${(await createSession(userId, { ip: null, userAgent: UA })).refreshToken}`;
 
 beforeAll(async () => {
   ({ prisma } = await import('../src/db.js'));

@@ -6,6 +6,10 @@ import { BranchSelect, StaffSelect } from './filters/lookup-selects';
 
 import type { Role } from '@/lib/auth-types';
 import type { DashboardFilters } from '@/lib/dashboard-types';
+import { DASHBOARD_VIEWS, type DashboardView } from '@/lib/dashboard-view';
+
+// §4 filter "Alacak Türü": Tümü / Tedavi / Ortodonti (+ Karşılaştır).
+const TYPE_OPTION_LABELS: Readonly<Record<DashboardView, string>> = { ALL: 'Tümü', TEDAVI: 'Tedavi', ORTODONTI: 'Ortodonti', COMPARE: 'Karşılaştır (Tedavi / Ortodonti)' };
 
 const FILE_STATUS_LABELS: Record<FileStatusInput, string> = {
   DRAFT: 'Taslak',
@@ -30,18 +34,21 @@ type DashboardFiltersBarProps = {
   // search params in a single update (two separate updates in one tick
   // would each start from the same stale URL, and the second would win).
   onChange: (patch: Partial<Record<keyof DashboardFilters, string>>) => void;
+  // §4 "Alacak Türü": the same ?type= view the view switch sets, so both
+  // controls always show the same choice; every dashboard and executive
+  // endpoint receives it.
+  view: DashboardView;
+  onViewChange: (view: DashboardView) => void;
 };
 
-// §16's "6 filters": branchId/staffId/dateFrom/dateTo/riskLevel/fileStatus
-// (dashboardFilterSchema, packages/shared) — there is no seventh
-// "receivable type" filter on this endpoint, so none is offered here.
+// §4 / §16 filters: dates, branch, staff, Alacak Türü, borç durumu, risk.
 // Branch and Staff are shown only for the roles resolveBranchStaffScope
 // (packages/api/src/security/scope.ts) actually honors them for — an
 // agent's branch/staff are forced to their own regardless of what's sent,
 // and a branch manager's branch is forced too, so a control that couldn't
 // change anything isn't shown. Both are dropdowns of names from
 // /lookups/branches and /lookups/staff (value = the id).
-export function DashboardFiltersBar({ role, filters, onChange }: DashboardFiltersBarProps) {
+export function DashboardFiltersBar({ role, filters, onChange, view, onViewChange }: DashboardFiltersBarProps) {
   const canFilterByBranch = role === 'ACCOUNTING' || role === 'GENERAL_MANAGER';
   const canFilterByStaff = canFilterByBranch || role === 'BRANCH_MANAGER';
 
@@ -84,6 +91,17 @@ export function DashboardFiltersBar({ role, filters, onChange }: DashboardFilter
           <StaffSelect value={filters.staffId ?? ''} onChange={(id) => onChange({ staffId: id })} branchId={filters.branchId} />
         </label>
       )}
+
+      <label className="flex flex-col gap-1 text-sm">
+        <span className="text-slate-600">Alacak Türü</span>
+        <select value={view} onChange={(e) => onViewChange(e.target.value as DashboardView)} className="rounded-md border border-slate-300 px-2 py-1.5 text-sm">
+          {DASHBOARD_VIEWS.map((v) => (
+            <option key={v} value={v}>
+              {TYPE_OPTION_LABELS[v]}
+            </option>
+          ))}
+        </select>
+      </label>
 
       <label className="flex flex-col gap-1 text-sm">
         <span className="text-slate-600">Borç Durumu</span>

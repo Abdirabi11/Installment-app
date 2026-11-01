@@ -1,10 +1,11 @@
 'use client';
 
 import type { RiskLevelInput } from '@alacak-takip/shared';
-import { riskLevelSchema } from '@alacak-takip/shared';
+import { AGING_BUCKET_LABELS, RECEIVABLE_TYPE_LABELS, riskLevelSchema } from '@alacak-takip/shared';
 import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 
 import { DateRangeError, ListFilterFields } from '../_components/filters/list-filter-fields';
@@ -30,7 +31,7 @@ const RISK_LEVEL_LABELS: Record<RiskLevelInput, string> = {
 type SearchMode = 'q' | 'nationalId' | 'passportNo' | 'taxNo';
 
 const SEARCH_MODE_CONFIG: Record<SearchMode, { label: string; placeholder: string; maxLength: number; inputMode: 'text' | 'numeric' }> = {
-  q: { label: 'Ad / Telefon / Müşteri No', placeholder: 'Ara…', maxLength: 255, inputMode: 'text' },
+  q: { label: 'Ad / Telefon / Hasta No / Dosya No', placeholder: 'Ara…', maxLength: 255, inputMode: 'text' },
   nationalId: { label: 'T.C. Kimlik No', placeholder: '11 haneli TCKN', maxLength: 11, inputMode: 'numeric' },
   passportNo: { label: 'Pasaport No', placeholder: 'Pasaport numarası', maxLength: 20, inputMode: 'text' },
   taxNo: { label: 'Vergi No', placeholder: '10 veya 11 haneli VKN', maxLength: 11, inputMode: 'numeric' },
@@ -44,11 +45,26 @@ export default function CustomersPage() {
   const [page, setPage] = useState(1);
   const pageSize = 20;
   const { filters, setFilters, rangeInvalid } = useListFilters(() => setPage(1));
+  // §30: the aging report's "Müşterileri Gör" lands here with ?agingBucket=…&type=…
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const agingBucket = searchParams.get('agingBucket') ?? '';
+  const typeParam = searchParams.get('type');
+  const type = typeParam === 'TEDAVI' || typeParam === 'ORTODONTI' ? typeParam : undefined;
+  const clearDrilldown = (): void => {
+    const next = new URLSearchParams(searchParams.toString());
+    next.delete('agingBucket');
+    next.delete('type');
+    router.replace(next.size > 0 ? `?${next.toString()}` : '?', { scroll: false });
+    setPage(1);
+  };
 
   const params: CustomerSearchParams = {
     ...filters,
     ...(submittedValue ? { [searchMode]: submittedValue } : {}),
     ...(riskLevel ? { riskLevel } : {}),
+    ...(agingBucket ? { agingBucket } : {}),
+    ...(type ? { type } : {}),
     page,
     pageSize,
   };
@@ -72,7 +88,16 @@ export default function CustomersPage() {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold text-slate-900">Müşteriler</h1>
+        <h1 className="text-xl font-semibold text-slate-900">Müşteriler / Borçlular</h1>
+        {(agingBucket || type) && (
+          <p className="mt-2 inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1 text-xs text-blue-900">
+            {agingBucket && <>Yaşlandırma: {AGING_BUCKET_LABELS[agingBucket] ?? agingBucket}</>}
+            {type && <> · {RECEIVABLE_TYPE_LABELS[type]}</>}
+            <button type="button" onClick={clearDrilldown} aria-label="Filtreyi kaldır" className="font-semibold hover:text-blue-700">
+              ×
+            </button>
+          </p>
+        )}
         <Link
           href="/customers/new"
           className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"

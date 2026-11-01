@@ -142,11 +142,10 @@ least 12 characters); without one a random temporary password is generated.
 Either way it is Argon2id-hashed and the account has `mustChangePassword`,
 so each person signs in with it and must then choose their own. The
 `--apply` run prints the credentials once as a Markdown table. Placeholder
-email domains (`example.com`, `*.test`) are accepted and flagged in the output. ACCOUNTING, GENERAL_MANAGER and SYSTEM_ADMIN enrol 2FA at
-first login. Rerunnable: existing branches and users are left untouched, and
+email domains (`example.com`, `*.test`) are accepted and flagged in the output. Rerunnable: existing branches and users are left untouched, and
 a config that disagrees with an existing account (role, branch) is refused.
 Sensitive permissions (cancel collection, refund, …) are granted afterwards
-by the SYSTEM_ADMIN in the app, behind the usual 2FA step-up. Locally:
+by the SYSTEM_ADMIN in the app. Locally:
 `pnpm --filter @alacak-takip/api seed:production --config ../../production-seed.json [--apply]`.
 
 ## Backups

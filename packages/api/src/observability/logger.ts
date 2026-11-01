@@ -11,10 +11,14 @@ export const logger = pino({
       'req.headers.cookie',
       'password',
       'passwordHash',
+      // Never logged in the first place (the middleware strips it from the
+      // body before anything else sees it); redacted here as a backstop.
+      'confirmPassword',
+      '*.confirmPassword',
+      'req.body.confirmPassword',
       'nationalIdEnc',
       'passportEnc',
       'taxNoEnc',
-      'totpSecret',
     ],
     remove: true,
   },

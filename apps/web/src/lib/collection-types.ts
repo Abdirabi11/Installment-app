@@ -70,6 +70,7 @@ export type CollectionSearchParams = ListFilterParams & {
   fileId?: string;
   customerId?: string;
   cancelled?: boolean;
+  type?: 'TEDAVI' | 'ORTODONTI';
   page?: number;
   pageSize?: number;
 };
@@ -79,7 +80,8 @@ export type CorrectionBlocker =
   | 'DOWN_PAYMENT_NOT_CANCELLABLE'
   | 'ADVANCE_FUNDED_COLLECTION_NOT_CANCELLABLE'
   | 'COLLECTION_ADVANCE_IN_USE'
-  | 'NO_ACTIVE_PLAN';
+  | 'NO_ACTIVE_PLAN'
+  | 'FILE_WRITTEN_OFF';
 
 // Mirrors packages/api/src/services/financialReads.service.ts's CollectionDetailDto.
 export type CollectionDetail = CollectionListItem & {

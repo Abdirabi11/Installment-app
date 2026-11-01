@@ -58,6 +58,8 @@ export const getValidationIssues = (error: unknown): FieldIssue[] => {
 // codes fall back to the server's own message, so nothing is swallowed.
 export const describeApiError = (error: unknown, messages: Readonly<Record<string, string>> = {}, fallback?: string): string => {
   if (isAxiosError(error) && error.response?.status === 429) {
+    // A locked password confirmation is its own message, not "too many requests".
+    if (getApiErrorCode(error) === 'PASSWORD_CONFIRMATION_RATE_LIMITED') return COMMON_ERROR_MESSAGES['PASSWORD_CONFIRMATION_RATE_LIMITED'] ?? '';
     return 'Çok fazla istek gönderildi. Lütfen biraz sonra tekrar deneyin.';
   }
   if (isAxiosError(error) && !error.response) {
@@ -76,9 +78,13 @@ const COMMON_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   ASSIGNEE_NOT_IN_BRANCH: 'Sorumlu personel, kaydın şubesinde çalışan aktif bir tahsilat personeli veya şube müdürü olmalıdır.',
   ROLE_NOT_ELIGIBLE: 'Bu işlem için rolünüz yetkili değil.',
   PERMISSION_MISSING: 'Bu işlem için gerekli yetkiye sahip değilsiniz.',
-  STEP_UP_REQUIRED: 'Bu işlem için kimlik doğrulama kodunuzu yeniden girmeniz gerekiyor.',
   IDEMPOTENCY_REQUEST_IN_PROGRESS: 'Bu işlem zaten işleniyor; birkaç saniye sonra sonucu kontrol edin.',
   IDEMPOTENCY_KEY_REUSED: 'Bu form daha önce farklı bilgilerle gönderildi. Sayfayı yenileyip tekrar deneyin.',
+  // Password confirmation for high-risk actions (ConfirmActionDialog shows
+  // these next to the password field; elsewhere they are the fallback).
+  PASSWORD_CONFIRMATION_REQUIRED: 'Bu işlem için mevcut şifrenizle onay gerekiyor.',
+  PASSWORD_CONFIRMATION_FAILED: 'Şifre hatalı.',
+  PASSWORD_CONFIRMATION_RATE_LIMITED: 'Çok fazla hatalı şifre denemesi. Lütfen 15 dakika sonra tekrar deneyin.',
   NOT_FOUND: 'Kayıt bulunamadı.',
   CUSTOMER_REQUIRED_FIELDS_MISSING: 'Telefon, adres ve kimlik numarası (bireysel müşteri için TCKN, kurumsal müşteri için Vergi No) zorunludur.',
   // §13.1 customer identity & single-branch rule.

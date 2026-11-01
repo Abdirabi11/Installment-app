@@ -1,7 +1,7 @@
 import { activatePlanSchema, createPlanSchema, fileIdParamSchema, filePlanIdParamSchema } from '@alacak-takip/shared';
 import { Router, type Router as RouterType } from 'express';
 
-import { activatePlanHandler, createPlanHandler, getActivePlanHandler } from '../handlers/plan.handlers.js';
+import { activatePlanHandler, createPlanHandler, getActivePlanHandler, listPlanVersionsHandler } from '../handlers/plan.handlers.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
 import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
@@ -20,6 +20,15 @@ planRouter.get(
   getActivePlanHandler,
 );
 
+// The file history (plan versions, §24) — viewing tier too.
+planRouter.get(
+  '/files/:fileId/plans',
+  authMiddleware,
+  globalApiRateLimiter,
+  rbacMiddleware('VIEW_FILE'),
+  validate({ params: fileIdParamSchema }),
+  listPlanVersionsHandler,
+);
 planRouter.post(
   '/files/:fileId/plans',
   authMiddleware,

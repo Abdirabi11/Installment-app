@@ -127,7 +127,7 @@ describe('Devreden Bakiye — underpayment carries forward', () => {
     const second = await post(h, h.agent, file.fileId, { amount: '2200000' });
     expect(second.status).toBe(201);
 
-    const cancelled = await h.call(h.manager, 'POST', `/collections/${second.body['id'] as string}/cancel`, { reason: 'yanlış müşteriye girildi' });
+    const cancelled = await h.call(h.accounting, 'POST', `/collections/${second.body['id'] as string}/cancel`, { reason: 'yanlış müşteriye girildi' });
     expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
 
     const [i1] = file.installments;

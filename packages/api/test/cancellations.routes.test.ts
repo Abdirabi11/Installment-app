@@ -17,7 +17,8 @@ import {
 
 // Sprint 5 — cancellation (§9.1 "never deletes") and correction (§17),
 // through the real routes. Cancelling needs BRANCH_MANAGER / ACCOUNTING / GM
-// with COLLECTION_CANCEL and a fresh step-up — the harness's `manager`.
+// with COLLECTION_CANCEL — the harness's `accounting` (CANCEL_COLLECTION is
+// ACCOUNTING / GENERAL_MANAGER only).
 
 let h: Harness;
 
@@ -49,7 +50,7 @@ const threeInstallments = (): Promise<ActiveFile> =>
   });
 
 const cancel = (collectionId: string, reason = 'entered against the wrong customer', key?: string) =>
-  h.call(h.manager, 'POST', `/collections/${collectionId}/cancel`, { reason }, key);
+  h.call(h.accounting, 'POST', `/collections/${collectionId}/cancel`, { reason }, key);
 
 describe('cancelling a collection', () => {
   it('reverses allocations, writes a REVERSAL ledger entry linked to the original, recomputes statuses; audited; books balance', async () => {
@@ -69,7 +70,7 @@ describe('cancelling a collection', () => {
 
     const collection = await h.prisma.collection.findUniqueOrThrow({ where: { id: collectionId } });
     expect(collection.cancelledAt).not.toBeNull();
-    expect(collection.cancelledById).toBe(h.manager.id);
+    expect(collection.cancelledById).toBe(h.accounting.id);
     expect(collection.cancellationNote).toBe('entered against the wrong customer');
 
     // Append-only: originals kept, negated mirrors added.
@@ -165,7 +166,7 @@ describe('correcting a collection (§17: cancel + post-new, one transaction)', (
     const file = await threeInstallments();
     const wrongId = (await post(h, h.agent, file.fileId, { amount: '30000' })).body['id'] as string;
 
-    const res = await h.call(h.manager, 'POST', `/files/${file.fileId}/collections/${wrongId}/correct`, {
+    const res = await h.call(h.accounting, 'POST', `/files/${file.fileId}/collections/${wrongId}/correct`, {
       amount: '20000',
       paidAt: day(0),
       method: 'CASH',
@@ -200,7 +201,7 @@ describe('correcting a collection (§17: cancel + post-new, one transaction)', (
     const originalId = (await post(h, h.agent, file.fileId, { amount: '30000' })).body['id'] as string;
     const ledgerBefore = await readLedger(h, { fileId: file.fileId });
 
-    const res = await h.call(h.manager, 'POST', `/files/${file.fileId}/collections/${originalId}/correct`, {
+    const res = await h.call(h.accounting, 'POST', `/files/${file.fileId}/collections/${originalId}/correct`, {
       amount: '10000',
       paidAt: day(0),
       method: 'CASH',
@@ -222,7 +223,7 @@ describe('correcting a collection (§17: cancel + post-new, one transaction)', (
     const other = await threeInstallments();
     const collectionId = (await post(h, h.agent, file.fileId, { amount: '30000' })).body['id'] as string;
 
-    const res = await h.call(h.manager, 'POST', `/files/${other.fileId}/collections/${collectionId}/correct`, {
+    const res = await h.call(h.accounting, 'POST', `/files/${other.fileId}/collections/${collectionId}/correct`, {
       amount: '30000',
       paidAt: day(0),
       method: 'CASH',

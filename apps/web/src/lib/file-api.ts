@@ -2,6 +2,7 @@ import type { CreateFileInput } from '@alacak-takip/shared';
 
 import { apiClient } from './api-client';
 import { idempotencyHeaders } from './idempotency';
+import { withConfirmPassword } from './password-confirmation';
 import type { FileSearchParams, FileSearchResult, ReceivableFileItem } from './file-types';
 
 export const searchFiles = async (params: FileSearchParams): Promise<FileSearchResult> => {
@@ -41,7 +42,7 @@ export const createFile = async (input: CreateFileRequest, idempotencyKey: strin
 // POST /files/:id/cancel — a file opened by mistake (DRAFT: anyone who
 // works files; ACTIVE: FILE_CLOSE, and only with no live collections).
 export type CancelFileResult = { fileId: string; status: 'CANCELLED'; fromStatus: 'DRAFT' | 'ACTIVE'; closedAt: string };
-export const cancelFile = async (id: string, reason: string, idempotencyKey: string): Promise<CancelFileResult> => {
-  const response = await apiClient.post<CancelFileResult>(`/files/${id}/cancel`, { reason }, idempotencyHeaders(idempotencyKey));
+export const cancelFile = async (id: string, reason: string, idempotencyKey: string, confirmPassword?: string): Promise<CancelFileResult> => {
+  const response = await apiClient.post<CancelFileResult>(`/files/${id}/cancel`, withConfirmPassword({ reason }, confirmPassword), idempotencyHeaders(idempotencyKey));
   return response.data;
 };

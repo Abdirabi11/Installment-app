@@ -296,29 +296,29 @@ describe('reports.repository — getStaffPerformance', () => {
 
 describe('reports.repository — getDashboardKpis', () => {
   it('scopes every indicator to branch A only', async () => {
-    const kpis = await reports.getDashboardKpis(asOf, dateFrom, dateTo, { branchId: branchA.id });
+    const { combined: kpis } = await reports.getDashboardKpis(asOf, dateFrom, dateTo, { branchId: branchA.id });
     expect(kpis.totalFileCount).toBe(1);
     expect(kpis.activeFileCount).toBe(1);
     expect(kpis.overdueFileCount).toBe(1);
-    expect(kpis.totalOutstandingBalance).toBe('120000'); // (1000-1000)+(300-0)+(700-200)+(400-0) = 1200.00 TRY
-    expect(kpis.totalOverdueAmount).toBe('80000');
-    expect(kpis.totalCollectedInPeriod).toBe('40000');
-    expect(kpis.totalCollectedToday).toBe('0'); // fixture collections are backdated, never "today"
+    expect(kpis.totalOutstandingBalance).toBe(120000n); // (1000-1000)+(300-0)+(700-200)+(400-0) = 1200.00 TRY
+    expect(kpis.totalOverdueAmount).toBe(80000n);
+    expect(kpis.totalCollectedInPeriod).toBe(40000n);
+    expect(kpis.totalCollectedToday).toBe(0n); // fixture collections are backdated, never "today"
   });
 
   it('scopes every indicator to branch B independently', async () => {
-    const kpis = await reports.getDashboardKpis(asOf, dateFrom, dateTo, { branchId: branchB.id });
+    const { combined: kpis } = await reports.getDashboardKpis(asOf, dateFrom, dateTo, { branchId: branchB.id });
     expect(kpis.totalFileCount).toBe(1);
     expect(kpis.overdueFileCount).toBe(1);
-    expect(kpis.totalOutstandingBalance).toBe('80000'); // (200-0)+(600-0) = 800.00 TRY
-    expect(kpis.totalOverdueAmount).toBe('20000');
-    expect(kpis.totalCollectedInPeriod).toBe('50000');
+    expect(kpis.totalOutstandingBalance).toBe(80000n); // (200-0)+(600-0) = 800.00 TRY
+    expect(kpis.totalOverdueAmount).toBe(20000n);
+    expect(kpis.totalCollectedInPeriod).toBe(50000n);
   });
 
   it('filters by staffId down to that one file', async () => {
-    const kpis = await reports.getDashboardKpis(asOf, dateFrom, dateTo, { branchId: branchA.id, staffId: userA.id });
+    const { combined: kpis } = await reports.getDashboardKpis(asOf, dateFrom, dateTo, { branchId: branchA.id, staffId: userA.id });
     expect(kpis.totalFileCount).toBe(1);
-    const noneForOtherStaff = await reports.getDashboardKpis(asOf, dateFrom, dateTo, { branchId: branchA.id, staffId: userB.id });
+    const { combined: noneForOtherStaff } = await reports.getDashboardKpis(asOf, dateFrom, dateTo, { branchId: branchA.id, staffId: userB.id });
     expect(noneForOtherStaff.totalFileCount).toBe(0);
   });
 });

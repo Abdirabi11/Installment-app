@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { CLICKABLE, Card, Donut, tl } from './visuals';
 import { filesByTypeHref } from '@/lib/drilldown';
 import { formatBps, formatCount } from '@/lib/money-format';
+import { RECEIVABLE_TYPE_COLORS } from '@/lib/receivable-type-colors';
 
 // The active portfolio by Alacak Türü: how the open balance splits between
 // Tedavi and Ortodonti. Same colours as ReceivableTypeBadge — sky for
@@ -16,12 +17,10 @@ import { formatBps, formatCount } from '@/lib/money-format';
 // Each slice opens /files?status=ACTIVE&type=… — exactly the active files
 // it counts; the ring and the rows beside it (keyboard) carry the same links.
 
-// Tailwind sky-500 / violet-500: the ring is a conic-gradient, so it needs
-// the colour values; the legend dots use the classes.
-const COLORS: Record<ReceivableTypeInput, { hex: string; dot: string; text: string }> = {
-  TEDAVI: { hex: '#0ea5e9', dot: 'bg-sky-500', text: 'text-sky-700' },
-  ORTODONTI: { hex: '#8b5cf6', dot: 'bg-violet-500', text: 'text-violet-700' },
-};
+// The one palette of every type chart (lib/receivable-type-colors): the
+// ring is a conic-gradient, so it needs the hex values; legend dots use the
+// classes.
+const COLORS: Record<ReceivableTypeInput, { hex: string; dot: string; text: string }> = RECEIVABLE_TYPE_COLORS;
 
 export function ReceivableTypeChart({ s }: { s: ExecutiveSummary }) {
   const router = useRouter();
@@ -57,6 +56,7 @@ export function ReceivableTypeChart({ s }: { s: ExecutiveSummary }) {
                 <li key={t.type}>
                   <Link
                     href={filesByTypeHref(t.type)}
+                    title={`${RECEIVABLE_TYPE_LABELS[t.type]}: ${tl(t.outstanding)} · ${formatBps(t.outstandingShareBps)} / toplam · ${formatCount(t.activeFileCount)} dosya`}
                     aria-label={`${RECEIVABLE_TYPE_LABELS[t.type]}: ${tl(t.outstanding)} açık bakiye, ${formatCount(t.activeFileCount)} aktif dosya — dosyaları aç`}
                     className={`-m-2 block rounded-xl p-2 hover:bg-slate-50 ${CLICKABLE}`}
                   >

@@ -25,13 +25,21 @@ export type DomainEvent =
   | { type: 'CollectionCancelled'; payload: { collectionId: string; fileId: string; customerId: string; reason: string } }
   | { type: 'PlanActivated'; payload: { planId: string; fileId: string; installmentCount: number } }
   | { type: 'InstallmentOverdue'; payload: { installmentId: string; fileId: string; customerId: string; daysOverdue: number; bucket: string } }
-  | { type: 'PromiseGiven'; payload: { promiseId: string; customerId: string; promisedAt: string; amount: string } }
+  | { type: 'PromiseGiven'; payload: { promiseId: string; customerId: string; branchId: string; fileId: string | null; promisedAt: string; amount: string } }
+  // §23 edit / cancel of a payment promise.
+  | { type: 'PromiseUpdated'; payload: { promiseId: string; customerId: string; branchId: string; fileId: string | null } }
+  | { type: 'PromiseCancelled'; payload: { promiseId: string; customerId: string; branchId: string; fileId: string | null } }
   | { type: 'PromiseBroken'; payload: { promiseId: string; customerId: string } }
   | { type: 'RestructureRequested'; payload: { requestId: string; fileId: string; requestedById: string } }
   | { type: 'RestructureApproved'; payload: { requestId: string; fileId: string; newPlanId: string } }
   | { type: 'LegalCandidateFlagged'; payload: { fileId: string; customerId: string; overdueDays: number } }
   | { type: 'FileCompleted'; payload: { fileId: string; customerId: string } }
   | { type: 'FileCancelled'; payload: { fileId: string; customerId: string; branchId: string; assignedUserId: string | null; fromStatus: string } }
+  // A due-date change, debt reduction or write-off (planChange.service).
+  | {
+      type: 'FileDebtChanged';
+      payload: { fileId: string; customerId: string; branchId: string; assignedUserId: string | null; kind: 'DUE_DATE_CHANGE' | 'DEBT_REDUCTION' | 'WRITE_OFF' };
+    }
   | { type: 'RiskLevelChanged'; payload: { customerId: string; from: string; to: string; score: number } }
   | { type: 'RefundIssued'; payload: { refundId: string; fileId: string; amount: string } };
 

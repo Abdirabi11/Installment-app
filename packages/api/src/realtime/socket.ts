@@ -10,7 +10,6 @@ import { prisma } from '../db.js';
 import { logWithContext } from '../observability/logger.js';
 import type { AuthContext } from '../security/authContext.js';
 import { TokenInvalidError, verifyAccessToken } from '../security/jwt.js';
-import { assertMfaSatisfied } from '../security/mfaPolicy.js';
 import { assertSessionAlive } from '../services/session.service.js';
 import { fileScopeFilter } from '../services/file.service.js';
 import { createJoinRateLimiter } from './joinRateLimit.js';
@@ -35,10 +34,8 @@ const authenticateSocket = async (socket: Socket): Promise<{ auth: AuthContext; 
     throw new TokenInvalidError('Missing token');
   }
   const payload = await verifyAccessToken(token);
-  // Same rules as authMiddleware: a live session, and for a mandatory-MFA
-  // role, one that passed 2FA.
+  // Same rules as authMiddleware: a live session and no pending password change.
   const { familyId, mustChangePassword } = await assertSessionAlive(payload.sessionId, payload.sub, new Date());
-  assertMfaSatisfied(payload);
   if (mustChangePassword) {
     throw new TokenInvalidError('Password change required');
   }

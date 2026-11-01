@@ -93,7 +93,7 @@ describe('create', () => {
 });
 
 describe('update', () => {
-  it('an older customer missing address and TCKN cannot be saved until the edit supplies them', async () => {
+  it('an older customer missing address and TCKN cannot be saved until the edit supplies them — the TCKN by accounting', async () => {
     await h.freshCustomer(); // inserted directly, like a record from before the rule: no address, no TCKN
     const legacy = h.customer;
     const newPhone = uniqueTestPhone();
@@ -105,7 +105,12 @@ describe('update', () => {
     // Nothing was written.
     expect((await h.prisma.customer.findUniqueOrThrow({ where: { id: legacy.id } })).phone).not.toBe(newPhone);
 
-    const fixed = await h.call(h.manager, 'PATCH', `/customers/${legacy.id}`, { phone: newPhone, address: ADDRESS, nationalId: uniqueTestTckn() });
+    // Supplying the missing TCKN is an identity change: branch staff are
+    // refused (EDIT_CUSTOMER_IDENTITY), accounting may.
+    const byManager = await h.call(h.manager, 'PATCH', `/customers/${legacy.id}`, { phone: newPhone, address: ADDRESS, nationalId: uniqueTestTckn() });
+    expect(byManager.status).toBe(403);
+    expect(byManager.body.error?.code).toBe('ROLE_NOT_ELIGIBLE');
+    const fixed = await h.call(h.accounting, 'PATCH', `/customers/${legacy.id}`, { phone: newPhone, address: ADDRESS, nationalId: uniqueTestTckn() });
     expect(fixed.status, JSON.stringify(fixed.body)).toBe(200);
 
     // Once complete, an unrelated edit goes through on its own.
@@ -113,13 +118,14 @@ describe('update', () => {
     expect(later.status, JSON.stringify(later.body)).toBe(200);
   });
 
-  it('switching an individual to a company requires a Vergi No', async () => {
+  it('switching an individual to a company requires a Vergi No (and is accounting’s change to make)', async () => {
     const created = await h.call(h.manager, 'POST', '/customers', individual());
     const id = created.body['id'] as string;
-    const noVkn = await h.call(h.manager, 'PATCH', `/customers/${id}`, { type: 'COMPANY' });
+    expect((await h.call(h.manager, 'PATCH', `/customers/${id}`, { type: 'COMPANY', taxNo: uniqueTestVkn() })).body.error?.code).toBe('ROLE_NOT_ELIGIBLE');
+    const noVkn = await h.call(h.accounting, 'PATCH', `/customers/${id}`, { type: 'COMPANY' });
     expect(noVkn.status).toBe(422);
     expect(noVkn.body.error?.code).toBe('CUSTOMER_REQUIRED_FIELDS_MISSING');
-    expect((await h.call(h.manager, 'PATCH', `/customers/${id}`, { type: 'COMPANY', taxNo: uniqueTestVkn() })).status).toBe(200);
+    expect((await h.call(h.accounting, 'PATCH', `/customers/${id}`, { type: 'COMPANY', taxNo: uniqueTestVkn() })).status).toBe(200);
   });
 
   it('a blank name, address or phone cannot be patched in', async () => {

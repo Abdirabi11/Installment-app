@@ -17,6 +17,9 @@ import { computeBlindIndex, decrypt, encrypt } from '../security/encryption.js';
 import { ConflictError, DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { assertAssignableInBranch } from './assignee.util.js';
 import { writeAuditLog, writeSecurityEvent } from './audit.service.js';
+// Function-level use only (file.service imports this module's scope filter too).
+import { fileAgingRowFilter, fileScopeFilter } from './file.service.js';
+import { authorizeOperation } from './authorization.service.js';
 import { instantDayRange } from './localDate.util.js';
 import { lockBranchForReference } from './branch.service.js';
 
@@ -322,6 +325,23 @@ export const createCustomer = async (
   return toDetailDto(customer);
 };
 
+// Client decision (2026-10-29): identity fields change only by ACCOUNTING /
+// GENERAL_MANAGER (EDIT_CUSTOMER_IDENTITY); branch staff may correct contact
+// details. Returns the identity fields this PATCH would actually change —
+// compared with the stored record (identity numbers through their blind
+// index, since only ciphertext is stored), so an edit form that posts the
+// unchanged values back is not an identity change. Supplying a number the
+// record lacks is a change.
+export const changedIdentityFields = (input: UpdateCustomerInput, existing: Customer): string[] => {
+  const changed: string[] = [];
+  if (input.type !== undefined && input.type !== existing.type) changed.push('type');
+  if (input.fullName !== undefined && input.fullName.trim() !== existing.fullName.trim()) changed.push('fullName');
+  if (input.nationalId !== undefined && computeBlindIndex(input.nationalId) !== existing.nationalIdIdx) changed.push('nationalId');
+  if (input.passportNo !== undefined && computeBlindIndex(input.passportNo) !== existing.passportIdx) changed.push('passportNo');
+  if (input.taxNo !== undefined && computeBlindIndex(input.taxNo) !== existing.taxNoIdx) changed.push('taxNo');
+  return changed;
+};
+
 export const updateCustomer = async (
   auth: AuthContext,
   id: string,
@@ -336,6 +356,10 @@ export const updateCustomer = async (
     const existing = await tx.customer.findFirst({ where: { id, ...scope } });
     if (!existing) {
       throw new NotFoundError('Customer not found');
+    }
+
+    if (changedIdentityFields(input, existing).length > 0) {
+      await authorizeOperation(auth, 'EDIT_CUSTOMER_IDENTITY', meta);
     }
 
     // The record this PATCH leaves behind must be complete (client rule,
@@ -516,7 +540,23 @@ export const searchCustomers = async (auth: AuthContext, query: SearchCustomerIn
             { fullName: { contains: query.q, mode: Prisma.QueryMode.insensitive } },
             { phone: { contains: query.q } },
             { customerNo: { contains: query.q, mode: Prisma.QueryMode.insensitive } },
+            // §38 Dosya No / Alacak No — one of their files (in the caller's scope).
+            { files: { some: { AND: [fileScopeFilter(auth), { fileNo: { contains: query.q, mode: Prisma.QueryMode.insensitive } }] } } },
           ],
+        }
+      : {}),
+    // §30 drill-down: customers with a file in that aging row (and type).
+    ...(query.agingBucket || query.type
+      ? {
+          files: {
+            some: {
+              AND: [
+                fileScopeFilter(auth),
+                ...(query.agingBucket ? [fileAgingRowFilter(query.agingBucket, new Date())] : []),
+                ...(query.type ? [{ type: query.type }] : []),
+              ],
+            },
+          },
         }
       : {}),
   };

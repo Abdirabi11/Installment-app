@@ -1,14 +1,13 @@
+import { PERMISSION_DEFAULT_ROLES } from '@alacak-takip/shared';
 import { Permission, Role } from '@prisma/client';
 
 // The exact operation matrix from ARCHITECTURE.md §13.2. "own"/"branch" scope
 // rows (e.g. View file) are data-scope concerns enforced in the repository
 // layer per §13.1 — scopeFilter(ctx) — not here; this module only encodes
-// role eligibility, the specific Permission grant, and the PERM+2FA step-up
-// requirement.
+// role eligibility and the specific Permission grant.
 export type OperationRule = {
   roles: readonly Role[];
   permission?: Permission;
-  requireStepUp?: boolean;
 };
 
 export const OPERATIONS = {
@@ -27,18 +26,27 @@ export const OPERATIONS = {
   },
   // Plan preview/generation and activation are gated at the same tier as
   // file creation — activation's real protection is the INV-1 math check
-  // in plan.service.ts, not an extra permission.
+  // in plan.service.ts, not an extra permission. This covers a file's FIRST
+  // plan only; see REPLACE_PLAN.
   MANAGE_PLAN: {
     roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+  },
+  // Client decision (2026-10-29): creating or activating a plan on a file
+  // that already has (or had) an activated plan is a financial change —
+  // ACCOUNTING / GENERAL_MANAGER only. Checked in plan.service.ts, because
+  // "first plan or replacement" depends on the file's state, not the route.
+  REPLACE_PLAN: {
+    roles: [Role.ACCOUNTING, Role.GENERAL_MANAGER],
   },
   POST_COLLECTION: {
     roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
   },
-  // §13.2 has no explicit "Apply advance" row either — same tier as
-  // Post collection, which it's a variant of (a stored-credit payment
-  // rather than a fresh cash one).
+  // Applying a customer's stored advance to a file (POST /advances/apply,
+  // and the OFFSET remainder disposition when posting) moves money the
+  // customer already paid between debts — a financial change, ACCOUNTING /
+  // GENERAL_MANAGER only (client decision, 2026-10-29).
   APPLY_ADVANCE: {
-    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+    roles: [Role.ACCOUNTING, Role.GENERAL_MANAGER],
   },
   ADD_INTERACTION: {
     roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
@@ -49,49 +57,93 @@ export const OPERATIONS = {
   APPROVE_RESTRUCTURE: {
     roles: [Role.GENERAL_MANAGER],
     permission: Permission.RESTRUCTURE_APPROVE,
-    requireStepUp: true,
   },
+  // Cancelling or correcting a collection (client decision, 2026-10-29:
+  // financial changes are ACCOUNTING / GENERAL_MANAGER only).
   CANCEL_COLLECTION: {
-    roles: [Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+    roles: [Role.ACCOUNTING, Role.GENERAL_MANAGER],
     permission: Permission.COLLECTION_CANCEL,
-    requireStepUp: true,
   },
   ISSUE_REFUND: {
     roles: [Role.ACCOUNTING, Role.GENERAL_MANAGER],
     permission: Permission.REFUND_ISSUE,
-    requireStepUp: true,
   },
-  REDUCE_DEBT: {
-    roles: [Role.GENERAL_MANAGER],
-    permission: Permission.DEBT_REDUCE,
-    requireStepUp: true,
-  },
-  WRITE_OFF_DEBT: {
-    roles: [Role.GENERAL_MANAGER],
-    permission: Permission.DEBT_WRITE_OFF,
-    requireStepUp: true,
-  },
-  CHANGE_DUE_DATE: {
-    roles: [Role.BRANCH_MANAGER, Role.GENERAL_MANAGER],
+  // ── Change requests: vade değiştirme, borç azaltma, borç silme ──────────
+  // Client decision (2026-11-01), superseding the 2026-10-29 rule for these
+  // three: grants decide, not hard-coded roles. Any financial role may be
+  // granted the right to REQUEST one (§34 Sistem Yöneticisi: "Yetki"; §25
+  // "Tahsilat personeli yalnızca talep oluşturabilmelidir"); a request moves
+  // no money. APPROVING follows §34: Şube Müdürü "Belirli vade
+  // değişikliklerini onaylama" (own branch — §13.1 scope, checked on the
+  // file), Genel Yönetici "Borç azaltma onayı". §34 names no approver for
+  // borç silme; it is the extreme form of borç azaltma and follows the same
+  // GM approval. Branch scope is enforced in changeRequest.service on the
+  // file itself.
+  REQUEST_DUE_DATE_CHANGE: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
     permission: Permission.DUE_DATE_CHANGE,
+  },
+  REQUEST_DEBT_REDUCTION: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+    permission: Permission.DEBT_REDUCE,
+  },
+  REQUEST_DEBT_WRITE_OFF: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+    permission: Permission.DEBT_WRITE_OFF,
+  },
+  APPROVE_DUE_DATE_CHANGE: {
+    roles: [Role.BRANCH_MANAGER, Role.GENERAL_MANAGER],
+    permission: Permission.DUE_DATE_CHANGE_APPROVE,
+  },
+  APPROVE_DEBT_REDUCTION: {
+    roles: [Role.GENERAL_MANAGER],
+    permission: Permission.DEBT_REDUCE_APPROVE,
+  },
+  APPROVE_DEBT_WRITE_OFF: {
+    roles: [Role.GENERAL_MANAGER],
+    permission: Permission.DEBT_WRITE_OFF_APPROVE,
+  },
+  // Listing / reading change requests: the viewing tier; what is visible is
+  // the caller's §13.1 file scope (changeRequest.service).
+  VIEW_CHANGE_REQUESTS: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
   },
   TRANSFER_TO_LEGAL: {
     roles: [Role.GENERAL_MANAGER],
     permission: Permission.LEGAL_TRANSFER,
-    requireStepUp: true,
   },
+  // Cancelling a receivable file, in any status (client decision,
+  // 2026-10-29): ACCOUNTING / GENERAL_MANAGER only — POST /files/:id/cancel.
+  CANCEL_FILE: {
+    roles: [Role.ACCOUNTING, Role.GENERAL_MANAGER],
+  },
+  // ...and an ACTIVE one additionally needs the FILE_CLOSE grant
+  // (fileLifecycle.service.ts, since it depends on the file's status).
   CLOSE_FILE: {
-    roles: [Role.BRANCH_MANAGER, Role.GENERAL_MANAGER],
+    roles: [Role.ACCOUNTING, Role.GENERAL_MANAGER],
     permission: Permission.FILE_CLOSE,
   },
+  // Customer identity fields — type, full name, T.C. Kimlik No, passport,
+  // tax number — change only by ACCOUNTING / GENERAL_MANAGER (client
+  // decision, 2026-10-29). Branch staff may still correct contact details.
+  // Checked in customer.service.ts against the stored values, so an edit
+  // form that sends unchanged identity fields back is not refused.
+  EDIT_CUSTOMER_IDENTITY: {
+    roles: [Role.ACCOUNTING, Role.GENERAL_MANAGER],
+  },
   MANAGE_USERS: {
+    roles: [Role.SYSTEM_ADMIN],
+  },
+  // §34 Sistem Yöneticisi: "Sistem ayarları" (Sistem Ayarları page,
+  // GET/PUT /admin/settings). Every change is audited.
+  MANAGE_SETTINGS: {
     roles: [Role.SYSTEM_ADMIN],
   },
   // §13.1 shared customer profile (client, 2026-10): granting another branch
   // access to an existing customer, and revoking it. The accountant's and
   // owner's override of the single-branch rule; every grant states a reason
   // and is audited in its transaction. Role-gated like the accountant's
-  // other cross-branch reads — no extra permission or step-up.
+  // other cross-branch reads — no extra permission.
   MANAGE_CUSTOMER_BRANCH_ACCESS: {
     roles: [Role.ACCOUNTING, Role.GENERAL_MANAGER],
   },
@@ -104,8 +156,8 @@ export const OPERATIONS = {
   // Remote logout: listing a user's sessions and terminating one or all of
   // them. The one slice of user management the clinic owner also holds, so
   // a lost phone or a dismissed employee can be cut off without waiting for
-  // IT. It grants nothing and only takes access away, so no step-up: in an
-  // incident it must be fast. admin.service refuses a GENERAL_MANAGER
+  // IT. It grants nothing and only takes access away, so no extra
+  // permission: in an incident it must be fast. admin.service refuses a GENERAL_MANAGER
   // targeting a SYSTEM_ADMIN, so a hijacked owner account cannot lock out
   // the people who would respond.
   TERMINATE_SESSIONS: {
@@ -123,27 +175,22 @@ export const OPERATIONS = {
   MANAGE_BRANCHES: {
     roles: [Role.SYSTEM_ADMIN, Role.GENERAL_MANAGER],
   },
-  // The subset of user management an intruder holding a hijacked admin
-  // session would reach for first: granting/revoking sensitive permissions
-  // and resetting another user's 2FA. Same role, plus TOTP re-entry within
-  // the last 5 minutes (§6.1 step-up) — stricter than §13.2's plain ✔ for
-  // "Manage users", deliberately.
+  // The subset of user management that changes another user's access:
+  // granting/revoking sensitive permissions, role/branch changes and
+  // password resets. Kept as its own operation so it can be tightened
+  // independently of MANAGE_USERS.
   MANAGE_USER_SECURITY: {
     roles: [Role.SYSTEM_ADMIN],
-    requireStepUp: true,
   },
-  // §19 outbound webhooks. Listing and disabling: SYSTEM_ADMIN, no step-up —
-  // switching a feed off must be fast in an incident, and it grants nothing.
+  // §19 outbound webhooks. Listing and disabling: SYSTEM_ADMIN.
   MANAGE_WEBHOOKS: {
     roles: [Role.SYSTEM_ADMIN],
   },
   // Creating one: a subscription is a standing channel that sends collection
-  // data to a URL outside the system. That is what an intruder holding a
-  // hijacked admin session would add, so it needs a fresh TOTP step-up — the
-  // same tier as MANAGE_USER_SECURITY.
+  // data to a URL outside the system. Kept separate from MANAGE_WEBHOOKS so
+  // it can be tightened independently.
   CREATE_WEBHOOK: {
     roles: [Role.SYSTEM_ADMIN],
-    requireStepUp: true,
   },
   // §13.2 has no explicit dashboard/reports row. Treated as the same viewing
   // tier as View file / View statement — reports surface the same data
@@ -170,23 +217,18 @@ export const OPERATIONS = {
 
 export type OperationKey = keyof typeof OPERATIONS;
 
-// Step-up auth: privileged operations require TOTP re-entry within the last
-// 5 minutes, tracked per session — §6.1.
-export const STEP_UP_WINDOW_MS = 5 * 60 * 1000;
-
 export type RbacDecisionInput = {
   role: Role;
   hasPermission: boolean;
-  stepUpAt: Date | null;
 };
 
-export type RbacDenialReason = 'ROLE_NOT_ELIGIBLE' | 'PERMISSION_MISSING' | 'STEP_UP_REQUIRED';
+export type RbacDenialReason = 'ROLE_NOT_ELIGIBLE' | 'PERMISSION_MISSING';
 
 export type RbacDecision = { allowed: true } | { allowed: false; reason: RbacDenialReason };
 
-// Pure — no I/O, no Date.now() default — so the full §13.2 matrix is testable
-// without a database or an Express request.
-export const evaluateRbac = (operation: OperationKey, input: RbacDecisionInput, now: Date): RbacDecision => {
+// Pure — no I/O — so the full §13.2 matrix is testable without a database
+// or an Express request.
+export const evaluateRbac = (operation: OperationKey, input: RbacDecisionInput): RbacDecision => {
   const rule: OperationRule = OPERATIONS[operation];
 
   if (!rule.roles.includes(input.role)) {
@@ -195,12 +237,6 @@ export const evaluateRbac = (operation: OperationKey, input: RbacDecisionInput, 
 
   if (rule.permission && !input.hasPermission) {
     return { allowed: false, reason: 'PERMISSION_MISSING' };
-  }
-
-  if (rule.requireStepUp) {
-    if (!input.stepUpAt || now.getTime() - input.stepUpAt.getTime() > STEP_UP_WINDOW_MS) {
-      return { allowed: false, reason: 'STEP_UP_REQUIRED' };
-    }
   }
 
   return { allowed: true };
@@ -217,4 +253,31 @@ export const rolesEligibleForPermission = (permission: Permission): readonly Rol
     }
   }
   return [...roles];
+};
+
+// The other direction: every special permission the matrix lets this role
+// use (what an admin MAY grant it).
+export const permissionsEligibleForRole = (role: Role): Permission[] =>
+  (Object.values(Permission) as Permission[]).filter((permission) => rolesEligibleForPermission(permission).includes(role));
+
+// What a role holds BY DEFAULT — a subset of what it is eligible for:
+// granted by "Bu rolün tüm özel yetkilerini ver", counted by "Eksik yetki"
+// (admin.service grantRoleDefaults / missingPermissions). The table lives in
+// @alacak-takip/shared (PERMISSION_DEFAULT_ROLES) so the admin screen shows
+// the same thing; rbac.test.ts checks it never exceeds eligibility.
+export const defaultPermissionsForRole = (role: Role): Permission[] =>
+  (Object.values(Permission) as Permission[]).filter(
+    (permission) => PERMISSION_DEFAULT_ROLES[permission].includes(role) && rolesEligibleForPermission(permission).includes(role),
+  );
+
+// The change-request operations, per kind.
+export const REQUEST_OPERATION: Readonly<Record<'DUE_DATE_CHANGE' | 'DEBT_REDUCTION' | 'DEBT_WRITE_OFF', OperationKey>> = {
+  DUE_DATE_CHANGE: 'REQUEST_DUE_DATE_CHANGE',
+  DEBT_REDUCTION: 'REQUEST_DEBT_REDUCTION',
+  DEBT_WRITE_OFF: 'REQUEST_DEBT_WRITE_OFF',
+};
+export const APPROVE_OPERATION: Readonly<Record<'DUE_DATE_CHANGE' | 'DEBT_REDUCTION' | 'DEBT_WRITE_OFF', OperationKey>> = {
+  DUE_DATE_CHANGE: 'APPROVE_DUE_DATE_CHANGE',
+  DEBT_REDUCTION: 'APPROVE_DEBT_REDUCTION',
+  DEBT_WRITE_OFF: 'APPROVE_DEBT_WRITE_OFF',
 };

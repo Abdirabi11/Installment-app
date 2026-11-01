@@ -10,3 +10,21 @@ export const getStatement = async (customerId: string, fileId?: string): Promise
   });
   return response.data;
 };
+
+// GET /statements/export — the Ekstre as a file (§19, §41.15). Fetched with
+// the session's bearer token, then saved under the server's file name.
+export const downloadStatement = async (customerId: string, fileId: string | undefined, format: 'PDF' | 'EXCEL'): Promise<void> => {
+  const response = await apiClient.get<Blob>('/statements/export', {
+    params: { customerId, format, ...(fileId ? { fileId } : {}) },
+    responseType: 'blob',
+  });
+  const disposition = String(response.headers['content-disposition'] ?? '');
+  const match = /filename\*=UTF-8''([^;]+)/.exec(disposition);
+  const name = match?.[1] ? decodeURIComponent(match[1]) : `ekstre.${format === 'PDF' ? 'pdf' : 'xlsx'}`;
+  const url = URL.createObjectURL(response.data);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+};

@@ -4,6 +4,7 @@ import {
   PERMISSION_ELIGIBLE_ROLES,
   changeUserAccessSchema,
   isBranchScopedRole,
+  defaultPermissionsForRole,
   roleSchema,
   type ChangeUserAccessInput,
   type RoleInput,
@@ -12,43 +13,59 @@ import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { DialogShell } from '../../../../_components/dialog-shell';
+import { isConfirmationCancelled, useConfirmationStep } from '../../../../_components/confirm-action-dialog';
 import { ADMIN_ERROR_MESSAGES, PERMISSION_LABELS, ROLE_LABELS } from '../../../_components/labels';
+import { RoleDefaultsCheckbox } from '../../../_components/missing-permissions';
 import { changeUserAccess } from '@/lib/admin-api';
 import type { AdminBranch, AdminUser, ChangeUserAccessResult } from '@/lib/admin-types';
 import { describeApiError } from '@/lib/errors';
 import { useIdempotencyKey } from '@/lib/idempotency';
-import { withStepUp } from '@/lib/step-up';
 
 type Props = {
   user: AdminUser;
   branches: AdminBranch[];
   disabled: boolean;
   disabledReason?: string;
-  requestStepUp: () => Promise<void>;
   onSuccess: (result: ChangeUserAccessResult) => void;
 };
 
-// "Rol / Şube Değiştir": what the account may see and do (§13.1), so it sits
-// behind a fresh 2FA step-up like permission grants. The server ends all of
+// "Rol / Şube Değiştir": what the account may see and do (§13.1), so it is
+// MANAGE_USER_SECURITY like permission grants. The server ends all of
 // the user's sessions, revokes permissions the new role may not hold, and
 // refuses while the user still holds open work the change would strand.
-export function ChangeAccessAction({ user, branches, disabled, disabledReason, requestStepUp, onSuccess }: Props) {
+export function ChangeAccessAction({ user, branches, disabled, disabledReason, onSuccess }: Props) {
   const [open, setOpen] = useState(false);
   const [role, setRole] = useState<RoleInput>(user.role);
   const [branchId, setBranchId] = useState(user.branchId ?? '');
   const [reason, setReason] = useState('');
   const [touched, setTouched] = useState(false);
+  // Client decision (2026-10): ticked by default.
+  const [grantDefaults, setGrantDefaults] = useState(true);
   const { key, renew } = useIdempotencyKey();
+  // High-risk admin action: the last step asks for the admin's own password.
+  const { confirm, dialog: confirmationDialog } = useConfirmationStep();
 
   const branchScoped = isBranchScopedRole(role);
-  const parsed = changeUserAccessSchema.safeParse({ role, branchId: branchScoped ? branchId || undefined : null, reason });
+  const rolePermissions = defaultPermissionsForRole(role);
+  const parsed = changeUserAccessSchema.safeParse({
+    role,
+    branchId: branchScoped ? branchId || undefined : null,
+    reason,
+    ...(grantDefaults && rolePermissions.length > 0 ? { grantRoleDefaults: true } : {}),
+  });
   const unchanged = role === user.role && (branchScoped ? branchId : null) === user.branchId;
   const activeBranches = branches.filter((b) => b.isActive || b.id === user.branchId);
   const branchError = touched && branchScoped && !branchId ? 'Bu rol için şube seçin.' : null;
   const reasonError = touched && reason.trim().length < 3 ? 'Gerekçe en az 3 karakter olmalıdır.' : null;
 
   const mutation = useMutation({
-    mutationFn: (input: ChangeUserAccessInput) => withStepUp(() => changeUserAccess(user.id, input, key), requestStepUp),
+    mutationFn: (input: ChangeUserAccessInput) =>
+      confirm({
+        title: 'Rol / şube değişikliğini onayla',
+        summary: `${user.fullName}: ${ROLE_LABELS[user.role]} → ${ROLE_LABELS[input.role]}. Kullanıcının tüm oturumları kapatılır.`,
+        requirePassword: true,
+        run: (confirmPassword) => changeUserAccess(user.id, input, key, confirmPassword),
+      }),
     onSuccess: (result) => {
       renew();
       setOpen(false);
@@ -65,6 +82,11 @@ export function ChangeAccessAction({ user, branches, disabled, disabledReason, r
 
   // Grants the new role cannot hold — the server revokes exactly these.
   const lost = user.permissions.filter((p) => role !== user.role && !PERMISSION_ELIGIBLE_ROLES[p.permission].includes(role));
+  // ...and those it would gain with the box ticked (not held, or expired).
+  const now = new Date();
+  const gained = rolePermissions.filter(
+    (permission) => !user.permissions.some((p) => p.permission === permission && (p.expiresAt === null || new Date(p.expiresAt) > now)),
+  );
 
   return (
     <>
@@ -76,6 +98,7 @@ export function ChangeAccessAction({ user, branches, disabled, disabledReason, r
           mutation.reset();
           setRole(user.role);
           setBranchId(user.branchId ?? '');
+          setGrantDefaults(true);
           setOpen(true);
         }}
         className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
@@ -136,6 +159,10 @@ export function ChangeAccessAction({ user, branches, disabled, disabledReason, r
               </label>
             )}
 
+            {role !== user.role && (
+              <RoleDefaultsCheckbox id="access-grant-defaults" permissions={rolePermissions} checked={grantDefaults} onChange={setGrantDefaults} />
+            )}
+
             <label className="flex flex-col gap-1 text-sm" htmlFor="access-reason">
               <span className="text-slate-700">Gerekçe (denetim kaydına yazılır)</span>
               <textarea
@@ -154,17 +181,16 @@ export function ChangeAccessAction({ user, branches, disabled, disabledReason, r
             {!unchanged && (
               <div className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">
                 <p>Kullanıcının tüm oturumları kapatılır; yeni rolüyle yeniden giriş yapar.</p>
-                {(role === 'ACCOUNTING' || role === 'GENERAL_MANAGER' || role === 'SYSTEM_ADMIN') && !user.totpEnabled && (
-                  <p className="mt-1">Bu rol için 2FA zorunludur: kullanıcı ilk girişte 2FA kurar.</p>
-                )}
                 {lost.length > 0 && (
                   <p className="mt-1">Yeni rolde geçerli olmayan yetkiler kaldırılır: {lost.map((p) => PERMISSION_LABELS[p.permission].label).join(', ')}.</p>
                 )}
-                <p className="mt-1 font-medium">Kimlik doğrulama kodunuz istenecektir.</p>
+                {role !== user.role && grantDefaults && gained.length > 0 && (
+                  <p className="mt-1">Verilecek yetkiler: {gained.map((p) => PERMISSION_LABELS[p].label).join(', ')}.</p>
+                )}
               </div>
             )}
 
-            {mutation.isError && (
+            {mutation.isError && !isConfirmationCancelled(mutation.error) && (
               <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
                 {describeApiError(mutation.error, { ...ADMIN_ERROR_MESSAGES, NOT_FOUND: 'Kullanıcı bulunamadı.' })}
               </p>
@@ -189,6 +215,7 @@ export function ChangeAccessAction({ user, branches, disabled, disabledReason, r
               </button>
             </div>
           </form>
+          {confirmationDialog}
         </DialogShell>
       )}
     </>

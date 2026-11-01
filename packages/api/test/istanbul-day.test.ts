@@ -74,6 +74,7 @@ describe('collection posting and cancellation in the 00:00–03:00 İstanbul win
   let collections: typeof import('../src/services/collection.service.js');
   let branchId: string;
   let agentId: string;
+  let accountantId: string;
   let customerId: string;
   let fileId: string;
   let installmentId: string;
@@ -87,6 +88,12 @@ describe('collection posting and cancellation in the 00:00–03:00 İstanbul win
     agentId = (await prisma.user.create({
       data: { email: `${TAG.toLowerCase()}@example.com`, passwordHash: 'x', fullName: `${TAG} Agent`, role: Role.COLLECTION_AGENT, branchId },
     })).id;
+    // Cancelling is ACCOUNTING / GENERAL_MANAGER with COLLECTION_CANCEL,
+    // checked in the service too.
+    accountantId = (await prisma.user.create({
+      data: { email: `${TAG.toLowerCase()}-acc@example.com`, passwordHash: 'x', fullName: `${TAG} Accountant`, role: Role.ACCOUNTING },
+    })).id;
+    await prisma.userPermission.create({ data: { userId: accountantId, permission: 'COLLECTION_CANCEL', grantedBy: accountantId } });
     customerId = (await prisma.customer.create({
       data: { customerNo: `${TAG}-C`, type: 'INDIVIDUAL', fullName: `${TAG} Customer`, phone: uniqueTestPhone(), branchId, assignedUserId: agentId },
     })).id;
@@ -115,7 +122,8 @@ describe('collection posting and cancellation in the 00:00–03:00 İstanbul win
     await prisma.installmentPlan.deleteMany({ where: { fileId } });
     await prisma.receivableFile.deleteMany({ where: { id: fileId } });
     await prisma.customer.deleteMany({ where: { id: customerId } });
-    await prisma.user.deleteMany({ where: { id: agentId } });
+    await prisma.userPermission.deleteMany({ where: { userId: accountantId } });
+    await prisma.user.deleteMany({ where: { id: { in: [agentId, accountantId] } } });
     await prisma.branch.deleteMany({ where: { id: branchId } });
     await prisma.$disconnect();
   }, 30_000);
@@ -137,7 +145,8 @@ describe('collection posting and cancellation in the 00:00–03:00 İstanbul win
     );
     expect((await prisma.installment.findUniqueOrThrow({ where: { id: installmentId } })).status).toBe('PARTIAL_OVERDUE');
 
-    await collections.cancelCollection(auth, posted.id, 'night-window test', undefined, meta, NIGHT);
+    const accountant = { userId: accountantId, role: Role.ACCOUNTING, branchId: null, sessionId: randomUUID() };
+    await collections.cancelCollection(accountant, posted.id, 'night-window test', undefined, meta, NIGHT);
     expect((await prisma.installment.findUniqueOrThrow({ where: { id: installmentId } })).status).toBe('OVERDUE');
   });
 });

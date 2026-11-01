@@ -1,25 +1,8 @@
-import type { FileStatusInput, RiskLevelInput } from '@alacak-takip/shared';
+import type { FileStatusInput, ReceivableTypeInput, RiskLevelInput } from '@alacak-takip/shared';
 
-// Mirrors packages/api/src/repositories/sql/reports.repository.ts's
-// DashboardKpis DTO exactly (§16 "Dashboard KPIs (10 indicators, 6
-// filters)" — the repository actually returns eleven fields; this type
-// follows the real response, not the section's rounder count). Every
-// *Amount/*Balance/*Collected field is bigint minor units (kuruş)
-// serialized as a decimal string, because JSON has no bigint — see
-// lib/dashboard-money.ts for turning these back into Money.
-export type DashboardKpis = {
-  totalFileCount: number;
-  activeFileCount: number;
-  overdueFileCount: number;
-  totalOutstandingBalance: string;
-  totalOverdueAmount: string;
-  totalCollectedToday: string;
-  totalCollectedInPeriod: string;
-  openTaskCount: number;
-  pendingPromiseCount: number;
-  highRiskCustomerCount: number;
-  averageRiskScore: number;
-};
+// GET /dashboard's response is the shared DTO (§4 KPIs, combined and per
+// Alacak Türü). Every money field is kuruş as a decimal string.
+export type { DashboardKpiFigures, DashboardKpis } from '@alacak-takip/shared';
 
 // The wire shape sent to GET /dashboard — plain strings/enums, exactly what
 // an <input type="date">/<select> produces and what dashboardFilterSchema
@@ -34,4 +17,6 @@ export type DashboardFilters = {
   dateTo?: string;
   riskLevel?: RiskLevelInput;
   fileStatus?: FileStatusInput;
+  // §4 ALACAK TÜRÜ — set by the view switch (Tedavi / Ortodonti).
+  receivableType?: ReceivableTypeInput;
 };

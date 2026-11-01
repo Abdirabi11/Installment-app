@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-// §6.4 — the auth tier. Login / 2FA: 10 failed attempts per 5 min per IP
+// §6.4 — the auth tier. Login: 10 failed attempts per 5 min per IP
 // (successes are free, so a branch office signing in together from one
 // shared IP never locks itself out) plus 5 per 15 min per account.
 // Refresh / logout: their own counter, 30 failures per 5 min per IP.
@@ -55,7 +55,7 @@ beforeAll(async () => {
     await prisma.$disconnect();
   };
 
-  // A collection agent (no mandatory MFA): a correct password logs straight in.
+  // A collection agent: a correct password logs straight in.
   branchId = (await prisma.branch.create({ data: { code: `${TAG}-B`, name: `${TAG} Branch` } })).id;
   userEmail = `${TAG.toLowerCase()}@example.com`;
   userId = (
@@ -134,7 +134,7 @@ describe('§6.4 refresh / logout: their own counter, 30 failures per 5 min per I
   });
 
   it('successful refreshes are free: a whole office reloading pages from one IP is never refused', async () => {
-    let cookie = `refresh_token=${(await createSession(userId, { ip: null, userAgent: TAG }, null)).refreshToken}`;
+    let cookie = `refresh_token=${(await createSession(userId, { ip: null, userAgent: TAG })).refreshToken}`;
     for (let i = 1; i <= REFRESH_FAILURES + 20; i++) {
       const res = await refresh(cookie);
       expect(res.status, `refresh #${i}`).toBe(200);

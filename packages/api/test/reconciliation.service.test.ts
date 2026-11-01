@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
+import { RECONCILIATION_CHECK_NAMES } from '@alacak-takip/shared';
 import type { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -37,6 +38,22 @@ beforeAll(async () => {
 }, 30_000);
 
 afterAll(async () => {
+  // Sweep whatever a failed test left behind under this fixture's branch
+  // before the customer and branch go: an orphaned collection whose poster
+  // no longer exists otherwise skews every later whole-database figure.
+  const fileIds = (await prisma.receivableFile.findMany({ where: { branchId: branch.id }, select: { id: true } })).map((f) => f.id);
+  const planIds = (await prisma.installmentPlan.findMany({ where: { fileId: { in: fileIds } }, select: { id: true } })).map((p) => p.id);
+  const collectionIds = (await prisma.collection.findMany({ where: { fileId: { in: fileIds } }, select: { id: true } })).map((c) => c.id);
+  await prisma.reconciliationFinding.deleteMany({ where: { entityId: { in: [...fileIds, ...planIds, ...collectionIds] } } });
+  await prisma.domainEventLog.deleteMany({ where: { aggregateId: { in: [...fileIds, ...planIds, ...collectionIds] } } });
+  await prisma.collectionAllocation.deleteMany({ where: { collectionId: { in: collectionIds } } });
+  await prisma.collectionAllocation.deleteMany({ where: { installment: { planId: { in: planIds } } } });
+  await prisma.ledgerEntry.deleteMany({ where: { customerId: customer.id } });
+  await prisma.collection.deleteMany({ where: { id: { in: collectionIds } } });
+  await prisma.customerAdvance.deleteMany({ where: { customerId: customer.id } });
+  await prisma.installment.deleteMany({ where: { planId: { in: planIds } } });
+  await prisma.installmentPlan.deleteMany({ where: { id: { in: planIds } } });
+  await prisma.receivableFile.deleteMany({ where: { id: { in: fileIds } } });
   if (cachedUser) {
     await prisma.user.delete({ where: { id: cachedUser.id } });
   }
@@ -364,7 +381,7 @@ describe('reconciliation.service — checkAdvanceUsedAmount', () => {
 });
 
 describe('reconciliation.service — down payments (no false alarms)', () => {
-  it('a real plan activation with a down payment produces no finding on any of the seven checks', async () => {
+  it('a real plan activation with a down payment produces no finding on any check', async () => {
     const { activatePlan, createPlan } = await import('../src/services/plan.service.js');
     const { toLocalDate } = await import('../src/services/localDate.util.js');
     const agent = await ensureUser();
@@ -395,7 +412,7 @@ describe('reconciliation.service — down payments (no false alarms)', () => {
     expect(await prisma.collectionAllocation.count({ where: { collectionId: downPayment.id } })).toBe(0);
 
     const result = await reconciliation.runNightlyReconciliation(now);
-    expect(Object.keys(result.byCheck)).toHaveLength(7);
+    expect(Object.keys(result.byCheck).sort()).toEqual([...RECONCILIATION_CHECK_NAMES].sort());
     const installmentIds = (await prisma.installment.findMany({ where: { planId: plan.id }, select: { id: true } })).map((i) => i.id);
     const findings = await prisma.reconciliationFinding.findMany({
       where: { entityId: { in: [file.id, plan.id, downPayment.id, ...installmentIds] } },
@@ -580,7 +597,7 @@ describe('reconciliation.service — checkInstallmentStatus', () => {
 });
 
 describe('reconciliation.service — runNightlyReconciliation: metric and alert', () => {
-  it('runs all seven checks, adds each check’s count to reconciliation_mismatches_total, stamps the last run, and raises one alert line', async () => {
+  it('runs every check, adds each check’s count to reconciliation_mismatches_total, stamps the last run, and raises one alert line', async () => {
     const { reconciliationMismatchesTotal, reconciliationLastRunTimestamp } = await import('../src/observability/metrics.js');
     const { logger } = await import('../src/observability/logger.js');
     const valueFor = async (check: string): Promise<number> =>
@@ -594,15 +611,21 @@ describe('reconciliation.service — runNightlyReconciliation: metric and alert'
 
     const result = await reconciliation.runNightlyReconciliation(now);
 
+    // The seven §12.3 checks, WRITTEN_OFF_BALANCE, and the plan-version /
+    // change-request checks (client, 2026-11-01).
     expect(Object.keys(result.byCheck).sort()).toEqual(
       [
         'ACTIVE_PLAN_COUNT',
         'ADVANCE_USED_AMOUNT',
+        'APPROVED_REQUEST_RESULT',
         'COLLECTION_ALLOCATION_SUM',
         'FILE_LEDGER_BALANCE',
         'INSTALLMENT_PAID_AMOUNT',
         'INSTALLMENT_STATUS',
         'PLAN_INV1',
+        'SINGLE_PENDING_REQUEST',
+        'SUPERSEDED_PLAN_SUCCESSOR',
+        'WRITTEN_OFF_BALANCE',
       ].sort(),
     );
     expect(result.totalMismatches).toBe(Object.values(result.byCheck).reduce((s, n) => s + n, 0));

@@ -8,7 +8,7 @@ import { getAgingDrillThrough } from '@/lib/report-api';
 
 const PAGE_SIZE = 50;
 
-export type AgingCell = { branchId: string | null; bucket: string };
+export type AgingCell = { branchId: string | null; bucket: string; receivableType?: 'TEDAVI' | 'ORTODONTI' | null };
 
 // §30 "drill-through per row": the installments behind one branch+bucket
 // cell of the aging report, most overdue first. The endpoint is paginated
@@ -24,6 +24,7 @@ export function AgingDrillThrough({ cell, onClose }: { cell: AgingCell; onClose:
       getAgingDrillThrough({
         bucket: cell.bucket,
         ...(cell.branchId ? { branchId: cell.branchId } : {}),
+        ...(cell.receivableType ? { receivableType: cell.receivableType } : {}),
         page: pageParam,
         pageSize: PAGE_SIZE,
       }),

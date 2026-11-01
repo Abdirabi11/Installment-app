@@ -6,6 +6,7 @@ import { authMiddleware } from '../middlewares/auth.middleware.js';
 import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
+import { requirePasswordConfirmation } from '../middlewares/confirmPassword.middleware.js';
 import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
 
 export const fileRouter: RouterType = Router();
@@ -37,15 +38,16 @@ fileRouter.get(
   validate({ params: idParamSchema }),
   getFileHandler,
 );
-// Cancel a file opened by mistake. CREATE_FILE lets anyone who works files
-// cancel a DRAFT; cancelling an ACTIVE one additionally needs CLOSE_FILE
-// (FILE_CLOSE permission), checked in fileLifecycle.service.ts because the
-// rule depends on the file's status.
+// Cancel a file opened by mistake: CANCEL_FILE (ACCOUNTING / GENERAL_MANAGER,
+// any status — client decision 2026-10-29). Cancelling an ACTIVE one
+// additionally needs CLOSE_FILE (the FILE_CLOSE grant), checked in
+// fileLifecycle.service.ts because the rule depends on the file's status.
 fileRouter.post(
   '/files/:id/cancel',
   authMiddleware,
   globalApiRateLimiter,
-  rbacMiddleware('CREATE_FILE'),
+  rbacMiddleware('CANCEL_FILE'),
+  requirePasswordConfirmation('file.cancel'),
   idempotencyMiddleware,
   validate({ params: idParamSchema, body: cancelFileSchema }),
   cancelFileHandler,

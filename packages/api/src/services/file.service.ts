@@ -8,6 +8,7 @@ import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { assertAssignableInBranch } from './assignee.util.js';
 import { writeAuditLog } from './audit.service.js';
+import { authorizeOperation } from './authorization.service.js';
 import { customerScopeFilter } from './customer.service.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
 import { generateFileNo } from './sequence.util.js';
@@ -103,6 +104,7 @@ export const createFile = async (
   now: Date,
 ): Promise<ReceivableFileDto> => {
   assertFileAccess(auth);
+  await authorizeOperation(auth, 'CREATE_FILE', meta, now);
   const { branchId, assignedUserId } = constrainToScope(auth, input.branchId, input.assignedUserId);
   if (assignedUserId !== undefined) {
     await assertAssignableInBranch(prisma, assignedUserId, branchId);
@@ -218,6 +220,27 @@ const healthFilters = (query: SearchFileInput, now: Date): Prisma.ReceivableFile
   if (query.health === 'OVERDUE') return [{ status: 'ACTIVE' }, hasOverdueInstallment()];
   if (query.health === 'ON_TIME') return [{ status: 'ACTIVE' }, { NOT: hasOverdueInstallment() }];
   return [];
+};
+
+// §30 rows as a file predicate (the customer list a row opens): an
+// installment in the aging bucket (same rule as healthFilters' agingBucket),
+// or NOT_DUE — still owed on an installment that is not late. ACTIVE files.
+export const fileAgingRowFilter = (bucket: string, now: Date): Prisma.ReceivableFileWhereInput => {
+  if (bucket === 'NOT_DUE') {
+    return {
+      status: 'ACTIVE',
+      plans: {
+        some: {
+          status: 'ACTIVE',
+          installments: { some: { status: { in: ['PENDING', 'DUE_TODAY', 'PARTIAL'] }, amount: { gt: prisma.installment.fields.paidAmount } } },
+        },
+      },
+    };
+  }
+  const range = bucketDueDateRange(bucket, istanbulDate(now));
+  if (!range) return { id: { in: [] } };
+  const dueDate: Prisma.DateTimeFilter = { lte: localDateToJsDate(range.to), ...(range.from ? { gte: localDateToJsDate(range.from) } : {}) };
+  return { AND: [{ status: 'ACTIVE' }, hasOverdueInstallment(dueDate)] };
 };
 
 // dueDateFrom / dueDateTo: the dashboard's month outlook (reportsRepository.

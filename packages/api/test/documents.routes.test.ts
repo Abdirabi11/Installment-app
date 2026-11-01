@@ -149,9 +149,9 @@ beforeAll(async () => {
   });
   const now = new Date();
   const session = await prisma.session.create({
-    data: { userId: user.id, refreshTokenHash: `${TAG}-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(now.getTime() + 3_600_000), mfaAt: now },
+    data: { userId: user.id, refreshTokenHash: `${TAG}-${randomUUID()}`, familyId: randomUUID(), expiresAt: new Date(now.getTime() + 3_600_000) },
   });
-  agent = { id: user.id, token: await signAccessToken({ sub: user.id, role: 'COLLECTION_AGENT', branchId: branch.id, sessionId: session.id, mfa: true }) };
+  agent = { id: user.id, token: await signAccessToken({ sub: user.id, role: 'COLLECTION_AGENT', branchId: branch.id, sessionId: session.id }) };
   customer = await prisma.customer.create({
     data: { customerNo: `${TAG}-C`, type: 'INDIVIDUAL', fullName: `${TAG} Customer`, phone: uniqueTestPhone(), branchId: branch.id, assignedUserId: user.id },
   });

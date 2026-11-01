@@ -1,24 +1,17 @@
 import { RECEIVABLE_TYPE_LABELS, type ReceivableTypeInput } from '@alacak-takip/shared';
 
-// Alacak Türü at a glance in every list: Tedavi in a soft sky blue,
-// Ortodonti in violet. The label is always written out, so the colour is a
-// shortcut, never the only signal.
-const STYLES: Readonly<Record<ReceivableTypeInput, string>> = {
-  TEDAVI: 'bg-sky-50 text-sky-800 ring-sky-200',
-  ORTODONTI: 'bg-violet-100 text-violet-800 ring-violet-300',
-};
+import { RECEIVABLE_TYPE_COLORS } from '@/lib/receivable-type-colors';
 
-const DOTS: Readonly<Record<ReceivableTypeInput, string>> = {
-  TEDAVI: 'bg-sky-500',
-  ORTODONTI: 'bg-violet-500',
-};
-
+// Alacak Türü at a glance in every list — the same colours as the
+// dashboard's charts (lib/receivable-type-colors). The label is always
+// written out, so the colour is a shortcut, never the only signal.
 export function ReceivableTypeBadge({ type, className = '' }: { type: ReceivableTypeInput; className?: string }) {
+  const c = RECEIVABLE_TYPE_COLORS[type];
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${STYLES[type]} ${className}`}
+      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${c.soft} ${c.ring} ${className}`}
     >
-      <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${DOTS[type]}`} />
+      <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${c.dot}`} />
       {RECEIVABLE_TYPE_LABELS[type]}
     </span>
   );

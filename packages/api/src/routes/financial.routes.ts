@@ -6,18 +6,20 @@ import { getCustomerAdvancesHandler } from '../handlers/financialReads.handlers.
 import { authMiddleware } from '../middlewares/auth.middleware.js';
 import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
+import { requirePasswordConfirmation } from '../middlewares/confirmPassword.middleware.js';
 import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
 
 export const financialRouter: RouterType = Router();
 
-// PERM+2FA (REFUND_ISSUE) — §13.2.
+// PERM (REFUND_ISSUE) — §13.2.
 financialRouter.post(
   '/refunds',
   authMiddleware,
   globalApiRateLimiter,
   rbacMiddleware('ISSUE_REFUND'),
   validate({ headers: idempotencyKeyHeaderSchema }),
+  requirePasswordConfirmation('refund.issue'),
   idempotencyMiddleware,
   validate({ body: issueRefundSchema }),
   issueRefundHandler,
@@ -29,6 +31,7 @@ financialRouter.post(
   globalApiRateLimiter,
   rbacMiddleware('APPLY_ADVANCE'),
   validate({ headers: idempotencyKeyHeaderSchema }),
+  requirePasswordConfirmation('advance.apply'),
   idempotencyMiddleware,
   validate({ body: applyAdvanceSchema }),
   applyAdvanceHandler,

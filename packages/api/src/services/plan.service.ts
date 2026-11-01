@@ -10,7 +10,7 @@ import {
   type FileCtx,
   type PlanCtx,
 } from '@alacak-takip/domain';
-import { Prisma, Role, type InstallmentPlan } from '@prisma/client';
+import { Prisma, Role, type InstallmentPlan, type ReceivableFile } from '@prisma/client';
 
 import { prisma } from '../db.js';
 import { events, type DomainEvent } from '../events/events.js';
@@ -18,6 +18,7 @@ import type { TraceContext } from '../middlewares/traceContext.js';
 import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { writeAuditLog } from './audit.service.js';
+import { authorizeOperation } from './authorization.service.js';
 import { fileScopeFilter } from './file.service.js';
 import { istanbulDate, localDateToJsDate, toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
@@ -27,6 +28,31 @@ import { generateReceiptNo } from './sequence.util.js';
 const assertPlanAccess = (auth: AuthContext): void => {
   if (auth.role === Role.SYSTEM_ADMIN) {
     throw new ForbiddenError('SYSTEM_ADMIN has no financial/customer data access');
+  }
+};
+
+// Client decision (2026-10-29): branch staff may create and activate a
+// file's FIRST plan (MANAGE_PLAN); any plan for a file that already has, or
+// had, an activated plan is a replacement — REPLACE_PLAN, ACCOUNTING /
+// GENERAL_MANAGER only. "Had" counts: a plan cancelled with its file, or
+// completed or superseded, keeps its activatedAt. Checked before the
+// domain's own status rules, so branch staff get a 403 (audited) rather
+// than learning anything from a 422; ACCOUNTING / GM then meet those rules
+// unchanged (today a plan can only be added to, or activated on, a DRAFT
+// file — replacing an active plan is Phase 2 restructuring).
+const assertMayPlanFile = async (
+  db: Prisma.TransactionClient,
+  auth: AuthContext,
+  file: ReceivableFile,
+  meta: { ip: string | null; userAgent: string | null },
+): Promise<void> => {
+  const everActivated =
+    file.status === 'ACTIVE' ||
+    file.status === 'COMPLETED' ||
+    file.status === 'WRITTEN_OFF' ||
+    (await db.installmentPlan.count({ where: { fileId: file.id, activatedAt: { not: null } } })) > 0;
+  if (everActivated) {
+    await authorizeOperation(auth, 'REPLACE_PLAN', meta);
   }
 };
 
@@ -40,6 +66,10 @@ export type PlanDto = {
   installmentCount: number;
   status: string;
   activatedAt: Date | null;
+  // INITIAL, or the change that created this version (DUE_DATE_CHANGE,
+  // DEBT_REDUCTION, DEBT_WRITE_OFF, COLLECTION_REVERSAL) — the file page
+  // names the version in force.
+  changeKind: string;
   installments: Array<{
     id: string;
     seq: number;
@@ -91,6 +121,7 @@ const toPlanDto = (
     installmentCount: plan.installmentCount,
     status: plan.status,
     activatedAt: plan.activatedAt,
+    changeKind: plan.changeKind,
     installments: plan.installments.map((i) => {
       const entry = carry.get(i.id);
       return {
@@ -120,6 +151,7 @@ export const createPlan = async (
   meta: { ip: string | null; userAgent: string | null },
 ): Promise<PlanDto> => {
   assertPlanAccess(auth);
+  await authorizeOperation(auth, 'MANAGE_PLAN', meta);
   // §13.1. Not under a lock: this only writes a DRAFT plan — no money moves
   // until activatePlan, which re-checks scope under the file lock.
   await assertFileInScope(prisma, auth, fileId);
@@ -128,6 +160,7 @@ export const createPlan = async (
   if (!file) {
     throw new NotFoundError('Receivable file not found');
   }
+  await assertMayPlanFile(prisma, auth, file, meta);
   if (file.status !== 'DRAFT') {
     throw new DomainError('FILE_NOT_DRAFT', 'A plan can only be added to a DRAFT file');
   }
@@ -223,6 +256,64 @@ export const getActivePlan = async (auth: AuthContext, fileId: string): Promise<
   return toPlanDto(plan);
 };
 
+// The file history (§24 "Eski plan geçmişte korunmalıdır", §41.3): every
+// version that was ever in force, newest first — why it exists, who changed
+// it (and, for a change request, who asked and who approved), the reason,
+// and its lines. Same scope as the file.
+export type PlanVersionDto = PlanDto & {
+  changeReason: string | null;
+  changedBy: { id: string; fullName: string | null } | null;
+  supersedesId: string | null;
+  changeRequest: {
+    id: string;
+    kind: string;
+    status: string;
+    reason: string;
+    requestedBy: { id: string; fullName: string | null };
+    requestedAt: Date;
+    decidedBy: { id: string; fullName: string | null } | null;
+    decidedAt: Date | null;
+  } | null;
+};
+
+export const listPlanVersions = async (auth: AuthContext, fileId: string): Promise<PlanVersionDto[]> => {
+  assertPlanAccess(auth);
+  const file = await prisma.receivableFile.findFirst({ where: { id: fileId, ...fileScopeFilter(auth) }, select: { id: true } });
+  if (!file) {
+    throw new NotFoundError('Receivable file not found');
+  }
+  const plans = await prisma.installmentPlan.findMany({
+    where: { fileId, activatedAt: { not: null } },
+    include: { installments: { orderBy: { seq: 'asc' } }, changeRequest: true },
+    orderBy: { version: 'desc' },
+  });
+  const userIds = [
+    ...new Set(
+      plans.flatMap((p) => [p.changedById, p.changeRequest?.requestedById ?? null, p.changeRequest?.decidedById ?? null]).filter((id): id is string => id !== null),
+    ),
+  ];
+  const users = userIds.length > 0 ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, fullName: true } }) : [];
+  const name = (id: string): { id: string; fullName: string | null } => ({ id, fullName: users.find((u) => u.id === id)?.fullName ?? null });
+  return plans.map((p) => ({
+    ...toPlanDto(p),
+    changeReason: p.changeReason,
+    changedBy: p.changedById ? name(p.changedById) : null,
+    supersedesId: p.supersedesId,
+    changeRequest: p.changeRequest
+      ? {
+          id: p.changeRequest.id,
+          kind: p.changeRequest.kind,
+          status: p.changeRequest.status,
+          reason: p.changeRequest.reason,
+          requestedBy: name(p.changeRequest.requestedById),
+          requestedAt: p.changeRequest.requestedAt,
+          decidedBy: p.changeRequest.decidedById ? name(p.changeRequest.decidedById) : null,
+          decidedAt: p.changeRequest.decidedAt,
+        }
+      : null,
+  }));
+};
+
 // The highly critical activation transaction — INV-1 gate. §9.1, §10.
 export const activatePlan = async (
   auth: AuthContext,
@@ -234,6 +325,7 @@ export const activatePlan = async (
   now: Date,
 ): Promise<PlanDto> => {
   assertPlanAccess(auth);
+  await authorizeOperation(auth, 'MANAGE_PLAN', meta, now);
 
   const plan = await prisma.$transaction(async (tx) => {
     // Pessimistic row lock — serialises all activation attempts on this
@@ -248,6 +340,7 @@ export const activatePlan = async (
     if (!file) {
       throw new NotFoundError('Receivable file not found');
     }
+    await assertMayPlanFile(tx, auth, file, meta);
 
     const existing = await tx.installmentPlan.findUnique({
       where: { id: planId },

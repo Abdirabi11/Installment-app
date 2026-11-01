@@ -4,7 +4,6 @@ import type { WebhookEventInput } from '@alacak-takip/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { useStepUp } from '../../_components/step-up-dialog';
 import { AdminOnly } from '../_components/admin-only';
 import { ADMIN_ERROR_MESSAGES, WEBHOOK_EVENT_LABELS, formatDateTime } from '../_components/labels';
 import { ReasonAction } from '../../_components/reason-action';
@@ -26,7 +25,6 @@ const eventLabel = (event: string): string =>
 
 function WebhooksScreen() {
   const queryClient = useQueryClient();
-  const { requestStepUp, dialog: stepUpDialog } = useStepUp();
   const [creating, setCreating] = useState(false);
   const [showDisabled, setShowDisabled] = useState(false);
 
@@ -52,7 +50,7 @@ function WebhooksScreen() {
         )}
       </div>
 
-      {creating && <CreateWebhookForm requestStepUp={requestStepUp} onClose={() => setCreating(false)} />}
+      {creating && <CreateWebhookForm onClose={() => setCreating(false)} />}
 
       {webhooks.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
       {webhooks.isError && (
@@ -143,7 +141,6 @@ function WebhooksScreen() {
         </div>
       )}
 
-      {stepUpDialog}
     </div>
   );
 }

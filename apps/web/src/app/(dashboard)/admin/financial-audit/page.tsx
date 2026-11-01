@@ -23,6 +23,9 @@ const ACTION_LABELS: Record<FinancialAuditAction, string> = {
   'refund.issue': 'İade yapıldı',
   'advance.apply': 'Avans mahsup edildi',
   'ledger.debt_backfill': 'Borç kaydı tamamlandı (sistem)',
+  'file.due_date_change': 'Vade değiştirildi',
+  'debt.reduce': 'Borç azaltıldı',
+  'debt.write_off': 'Borç silindi',
 };
 
 const ACTION_STYLES: Record<FinancialAuditAction, string> = {
@@ -35,12 +38,21 @@ const ACTION_STYLES: Record<FinancialAuditAction, string> = {
   'refund.issue': 'bg-amber-100 text-amber-800',
   'advance.apply': 'bg-violet-100 text-violet-800',
   'ledger.debt_backfill': 'bg-slate-100 text-slate-600',
+  'file.due_date_change': 'bg-sky-100 text-sky-800',
+  'debt.reduce': 'bg-amber-100 text-amber-800',
+  'debt.write_off': 'bg-red-100 text-red-800',
 };
 
 // Money leaving or a debt/posting being undone: shown with a minus sign.
-const OUTFLOW: ReadonlySet<FinancialAuditAction> = new Set(['collection.cancel', 'file.cancel', 'refund.issue']);
+const OUTFLOW: ReadonlySet<FinancialAuditAction> = new Set(['collection.cancel', 'file.cancel', 'refund.issue', 'debt.reduce', 'debt.write_off']);
 
-const MODE_LABELS: Record<string, string> = { AUTO: 'otomatik dağıtım', TARGETED: 'seçili taksite', MANUAL: 'elle dağıtım' };
+const MODE_LABELS: Record<string, string> = {
+  AUTO: 'otomatik dağıtım',
+  TARGETED: 'seçili taksite',
+  MANUAL: 'elle dağıtım',
+  FROM_LAST: 'sondan başlayarak',
+  PROPORTIONAL: 'orantılı',
+};
 
 const describeDetails = (e: FinancialAuditEntry): string => {
   const d = e.details;

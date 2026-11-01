@@ -12,6 +12,8 @@ import { getAuditLogs } from '@/lib/audit-api';
 import { getApiErrorMessage } from '@/lib/errors';
 import { useAuthStore } from '@/store/auth.store';
 
+// The 2FA event types are no longer written (2FA was removed); their
+// labels stay so rows recorded before that still read correctly.
 const EVENT_TYPE_LABELS: Record<SecurityEventTypeInput, string> = {
   LOGIN_FAILED: 'Başarısız Giriş',
   STEP_UP_FAILED: 'Başarısız Kimlik Doğrulama (2FA)',
@@ -20,6 +22,7 @@ const EVENT_TYPE_LABELS: Record<SecurityEventTypeInput, string> = {
   MFA_ENROLLMENT_FAILED: 'Başarısız 2FA Kaydı',
   RECOVERY_CODE_USED: 'Kurtarma Kodu Kullanıldı',
   DUPLICATE_CUSTOMER_BLOCKED: 'Mükerrer Müşteri Engellendi',
+  PASSWORD_CONFIRMATION_FAILED: 'Hatalı Şifre Onayı',
 };
 
 const EVENT_TYPE_STYLES: Record<SecurityEventTypeInput, string> = {
@@ -30,6 +33,7 @@ const EVENT_TYPE_STYLES: Record<SecurityEventTypeInput, string> = {
   MFA_ENROLLMENT_FAILED: 'bg-orange-100 text-orange-800',
   RECOVERY_CODE_USED: 'bg-purple-100 text-purple-800',
   DUPLICATE_CUSTOMER_BLOCKED: 'bg-sky-100 text-sky-800',
+  PASSWORD_CONFIRMATION_FAILED: 'bg-amber-100 text-amber-800',
 };
 
 export default function AuditLogsPage() {

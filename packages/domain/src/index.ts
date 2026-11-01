@@ -7,6 +7,7 @@ export * from './executive/index.js';
 export * from './forensic/index.js';
 export * from './interactionDraft/index.js';
 export * from './period/index.js';
+export * from './planChange/index.js';
 export * from './promise/index.js';
 export * from './result.js';
 export * from './schedule/index.js';

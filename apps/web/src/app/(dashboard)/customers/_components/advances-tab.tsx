@@ -10,6 +10,8 @@ import { customerAdvancesKey, getCustomerAdvances } from '@/lib/advance-api';
 import type { AdvanceStatus, CustomerAdvance } from '@/lib/advance-types';
 import { describeApiError } from '@/lib/errors';
 import { formatMinorUnits } from '@/lib/money-format';
+import { canApplyAdvance } from '@/lib/permissions';
+import { useAuthStore } from '@/store/auth.store';
 
 const STATUS: Record<AdvanceStatus, { label: string; className: string }> = {
   AVAILABLE: { label: 'Kullanılabilir', className: 'bg-emerald-100 text-emerald-800' },
@@ -22,6 +24,8 @@ const STATUS: Record<AdvanceStatus, { label: string; className: string }> = {
 // history of each (GET /customers/:id/advances).
 export function AdvancesTab({ customerId }: { customerId: string }) {
   const [applying, setApplying] = useState<CustomerAdvance | null>(null);
+  // Applying an advance is ACCOUNTING / GENERAL_MANAGER only (APPLY_ADVANCE).
+  const mayApply = canApplyAdvance(useAuthStore((s) => s.user?.role));
   const query = useQuery({ queryKey: customerAdvancesKey(customerId), queryFn: () => getCustomerAdvances(customerId) });
 
   if (query.isPending) return <p className="text-sm text-slate-500">Yükleniyor…</p>;
@@ -83,7 +87,7 @@ export function AdvancesTab({ customerId }: { customerId: string }) {
                     <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS[a.status].className}`}>{STATUS[a.status].label}</span>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    {a.status === 'AVAILABLE' && (
+                    {mayApply && a.status === 'AVAILABLE' && (
                       <button
                         type="button"
                         onClick={() => setApplying(a)}

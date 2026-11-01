@@ -29,6 +29,10 @@ const minorUnits = (d: Prisma.Decimal): string => decimalToMinorUnits(d).toStrin
 const branchFilterSql = (branchId: string | undefined) =>
   branchId ? Prisma.sql`AND f."branchId" = ${branchId}::uuid` : Prisma.empty;
 
+// §4 ALACAK TÜRÜ — every report / dashboard query that reads files as `f`.
+export const receivableTypeFilterSql = (type: ReceivableType | undefined) =>
+  type ? Prisma.sql`AND f.type::text = ${type}::text` : Prisma.empty;
+
 // ══════════════════════════════════════════════════════════════════════
 // Financial summary — §29. Grouped by branch via GROUPING SETS so one
 // query returns per-branch rows AND a grand-total row (branchId IS NULL
@@ -68,12 +72,13 @@ export const getFinancialSummary = async (
   dateFrom: Date,
   dateTo: Date,
   branchId?: string,
+  receivableType?: ReceivableType,
 ): Promise<FinancialSummaryRow[]> => {
   const rows = await prisma.$queryRaw`
     WITH file_base AS (
       SELECT f.id, f."branchId", f.status, f."totalAmount"
       FROM "ReceivableFile" f
-      WHERE 1 = 1 ${branchFilterSql(branchId)}
+      WHERE 1 = 1 ${branchFilterSql(branchId)} ${receivableTypeFilterSql(receivableType)}
     ),
     installment_per_file AS (
       SELECT
@@ -99,7 +104,9 @@ export const getFinancialSummary = async (
       COUNT(DISTINCT fb.id) FILTER (WHERE fb.status = 'COMPLETED') AS "completedFileCount",
       COUNT(DISTINCT fb.id) FILTER (WHERE fb.status = 'WRITTEN_OFF') AS "writtenOffFileCount",
       COALESCE(SUM(fb."totalAmount") FILTER (WHERE fb.status = 'ACTIVE'), 0) AS "totalActiveDebt",
-      COALESCE(SUM(ipf.overdue), 0) AS "totalOverdue",
+      -- Only ACTIVE files are still collectible: a WRITTEN_OFF file keeps its
+      -- plan as history, its unpaid installments are not "overdue" any more.
+      COALESCE(SUM(ipf.overdue) FILTER (WHERE fb.status = 'ACTIVE'), 0) AS "totalOverdue",
       COALESCE(SUM(cpf.collected), 0) AS "totalCollectedInPeriod"
     FROM file_base fb
     LEFT JOIN "Branch" b ON b.id = fb."branchId"
@@ -161,7 +168,7 @@ export const getCollectionReport = async (
   dateFrom: Date,
   dateTo: Date,
   groupBy: CollectionReportGroupBy,
-  filters: { branchId?: string; staffId?: string; method?: string } = {},
+  filters: { branchId?: string; staffId?: string; method?: string; receivableType?: ReceivableType } = {},
 ): Promise<CollectionReportRow[]> => {
   const unit = DATE_TRUNC_UNIT[groupBy];
   const staffFilterSql = filters.staffId ? Prisma.sql`AND c."createdById" = ${filters.staffId}::uuid` : Prisma.empty;
@@ -192,7 +199,7 @@ export const getCollectionReport = async (
       JOIN "ReceivableFile" f ON f.id = c."fileId"
       WHERE c."cancelledAt" IS NULL
         AND c."paidAt" >= ${dateFrom}::date AND c."paidAt" <= ${dateTo}::date
-        ${branchFilterSql(filters.branchId)}
+        ${branchFilterSql(filters.branchId)} ${receivableTypeFilterSql(filters.receivableType)}
         ${staffFilterSql}
         ${methodFilterSql}
     )
@@ -261,6 +268,16 @@ const sqlDay = (d: Date): string => d.toISOString().slice(0, 10);
 // summary) keep the contractual dueDate.
 const effectiveDueSql = Prisma.sql`COALESCE(i."carriedDueDate", i."dueDate")`;
 
+// Cohort figures — "due in the period / month" and what was paid of it —
+// across plan versions (vade değiştirme, borç azaltma). A superseded
+// version counts only for what was PAID on it: its unpaid remainder lives on
+// in the version that replaced it, which counts it at its new date. So past
+// months keep the history they had; only the moved (or reduced) debt
+// changes month. Use with the installment alias i; the plan alias is p.
+const cohortPlanJoinSql = Prisma.sql`JOIN "InstallmentPlan" p ON p.id = i."planId"
+  AND (p.status = 'ACTIVE' OR (p.status = 'SUPERSEDED' AND i."paidAmount" > 0))`;
+const cohortAmountSql = Prisma.sql`CASE WHEN p.status = 'SUPERSEDED' THEN i."paidAmount" ELSE i.amount END`;
+
 const agingBucketCaseSql = (asOf: Date) => Prisma.sql`
   CASE
     WHEN (${sqlDay(asOf)}::date - ${effectiveDueSql}) BETWEEN 1 AND 7 THEN 'EARLY'
@@ -287,28 +304,35 @@ export type AgingReportRow = {
   totalOverdueAmount: string;
 };
 
-export const getAgingReport = async (asOf: Date, branchId?: string): Promise<AgingReportRow[]> => {
+// §30 Gecikme Yaşlandırma Raporu — the spec's rows exactly: Vadesi
+// Gelmemiş, 1–7, 8–30, 31–60, 61–90, 90+ Gün, each with Dosya Sayısı and
+// Tutar, per branch; the branch subtotal (bucket null) is the overdue part
+// only (Vadesi Gelmemiş is open but not late). Plans in force of ACTIVE
+// files; open amount = amount − paid.
+export const getAgingReport = async (asOf: Date, branchId?: string, receivableType?: ReceivableType): Promise<AgingReportRow[]> => {
   const rows = await prisma.$queryRaw`
-    WITH overdue AS (
+    WITH open_inst AS (
       SELECT
         i.id AS "installmentId",
         f.id AS "fileId",
         f."branchId" AS "branchId",
-        (i.amount - i."paidAmount") AS "overdueAmount",
-        ${agingBucketCaseSql(asOf)} AS bucket
+        (i.amount - i."paidAmount") AS "openAmount",
+        CASE WHEN i.status IN ('OVERDUE', 'PARTIAL_OVERDUE') THEN ${agingBucketCaseSql(asOf)} ELSE 'NOT_DUE' END AS bucket
       FROM "Installment" i
       JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
-      JOIN "ReceivableFile" f ON f.id = p."fileId"
-      WHERE i.status IN ('OVERDUE', 'PARTIAL_OVERDUE')
-      ${branchFilterSql(branchId)}
+      -- ACTIVE files only: a written-off file's open installments are not collectible.
+      JOIN "ReceivableFile" f ON f.id = p."fileId" AND f.status = 'ACTIVE'
+      WHERE i.status IN ('OVERDUE', 'PARTIAL_OVERDUE', 'PENDING', 'DUE_TODAY', 'PARTIAL')
+        AND i.amount > i."paidAmount"
+      ${branchFilterSql(branchId)} ${receivableTypeFilterSql(receivableType)}
     )
     SELECT
       "branchId",
       bucket,
-      COUNT(DISTINCT "fileId") AS "fileCount",
-      COUNT(*) AS "installmentCount",
-      COALESCE(SUM("overdueAmount"), 0) AS "totalOverdueAmount"
-    FROM overdue
+      CASE WHEN GROUPING(bucket) = 1 THEN COUNT(DISTINCT "fileId") FILTER (WHERE bucket <> 'NOT_DUE') ELSE COUNT(DISTINCT "fileId") END AS "fileCount",
+      CASE WHEN GROUPING(bucket) = 1 THEN COUNT(*) FILTER (WHERE bucket <> 'NOT_DUE') ELSE COUNT(*) END AS "installmentCount",
+      CASE WHEN GROUPING(bucket) = 1 THEN COALESCE(SUM("openAmount") FILTER (WHERE bucket <> 'NOT_DUE'), 0) ELSE COALESCE(SUM("openAmount"), 0) END AS "totalOverdueAmount"
+    FROM open_inst
     GROUP BY GROUPING SETS (("branchId", bucket), ("branchId"))
     ORDER BY "branchId" NULLS LAST, bucket
   `;
@@ -362,15 +386,16 @@ export const getAgingDrillThrough = async (
   bucket: string,
   branchId: string | undefined,
   pagination: { page: number; pageSize: number },
+  receivableType?: ReceivableType,
 ): Promise<AgingDrillThroughPage> => {
   const fromWhere = Prisma.sql`
     FROM "Installment" i
     JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
-    JOIN "ReceivableFile" f ON f.id = p."fileId"
+    JOIN "ReceivableFile" f ON f.id = p."fileId" AND f.status = 'ACTIVE'
     JOIN "Customer" cu ON cu.id = f."customerId"
     WHERE i.status IN ('OVERDUE', 'PARTIAL_OVERDUE')
       AND ${agingBucketCaseSql(asOf)} = ${bucket}
-      ${branchFilterSql(branchId)}
+      ${branchFilterSql(branchId)} ${receivableTypeFilterSql(receivableType)}
   `;
   const offset = (pagination.page - 1) * pagination.pageSize;
 
@@ -433,7 +458,7 @@ export type CashFlowRow = {
   totalDue: string;
 };
 
-export const getCashFlowProjection = async (asOf: Date, branchId?: string): Promise<CashFlowRow[]> => {
+export const getCashFlowProjection = async (asOf: Date, branchId?: string, receivableType?: ReceivableType): Promise<CashFlowRow[]> => {
   const rows = await prisma.$queryRaw`
     WITH upcoming AS (
       SELECT
@@ -442,9 +467,9 @@ export const getCashFlowProjection = async (asOf: Date, branchId?: string): Prom
         (i.amount - i."paidAmount") AS "dueAmount"
       FROM "Installment" i
       JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
-      JOIN "ReceivableFile" f ON f.id = p."fileId"
+      JOIN "ReceivableFile" f ON f.id = p."fileId" AND f.status = 'ACTIVE'
       WHERE i.status IN ('PENDING', 'DUE_TODAY', 'PARTIAL', 'OVERDUE', 'PARTIAL_OVERDUE')
-      ${branchFilterSql(branchId)}
+      ${branchFilterSql(branchId)} ${receivableTypeFilterSql(receivableType)}
     )
     SELECT
       "branchId",
@@ -490,6 +515,12 @@ const staffPerformanceRowSchema = z.object({
   branchId: z.string().uuid().nullable(),
   dueAmount: decimalLikeSchema,
   collectedAmount: decimalLikeSchema,
+  assignedFileCount: countSchema,
+  interactionCount: countSchema,
+  promisesTaken: countSchema,
+  promisesKept: countSchema,
+  promisesBroken: countSchema,
+  recoveredFileCount: countSchema,
 });
 
 export type StaffPerformanceRow = {
@@ -501,41 +532,129 @@ export type StaffPerformanceRow = {
   // number, not bigint — a ratio/percentage, not money (§4.1 only binds
   // currency to bigint minor units). null when dueAmount is zero (no
   // portfolio workload to measure against, not a 0% or 100% score).
+  // §33 Ana KPI: Tahsil Edilen / Vadesi Gelen Alacak.
   kpi: number | null;
+  // §33 — Atanan Dosya (ACTIVE files assigned now), Yapılan Görüşme
+  // (interactions logged in the period), Alınan / Tutulan / Tutulmayan
+  // Ödeme Sözü (owned; taken = Görüşme Tarihi in the period, kept/broken =
+  // Söz Tarihi in the period and judged KEPT / BROKEN), Gecikmeden
+  // Kurtarılan Dosya (assigned files that got an automatic overdue task in
+  // the period — they fell behind — and now owe nothing overdue).
+  assignedFileCount: number;
+  interactionCount: number;
+  promisesTaken: number;
+  promisesKept: number;
+  promisesBroken: number;
+  recoveredFileCount: number;
 };
+
+// İstanbul calendar days [dateFrom, dateTo] as instants, for timestamp columns.
+const istanbulDayBounds = (dateFrom: Date, dateTo: Date): { from: Date; to: Date } => ({
+  from: new Date(Date.UTC(dateFrom.getUTCFullYear(), dateFrom.getUTCMonth(), dateFrom.getUTCDate()) - 3 * 3_600_000),
+  to: new Date(Date.UTC(dateTo.getUTCFullYear(), dateTo.getUTCMonth(), dateTo.getUTCDate() + 1) - 3 * 3_600_000),
+});
 
 export const getStaffPerformance = async (
   dateFrom: Date,
   dateTo: Date,
   branchId?: string,
+  receivableType?: ReceivableType,
 ): Promise<StaffPerformanceRow[]> => {
+  const { from, to } = istanbulDayBounds(dateFrom, dateTo);
+  const typeSql = receivableTypeFilterSql(receivableType);
   const rows = await prisma.$queryRaw`
     WITH activity AS (
-      SELECT f."assignedUserId" AS "staffId", i.amount AS "dueAmount", NULL::numeric AS "collectedAmount"
+      SELECT f."assignedUserId" AS "staffId", ${cohortAmountSql} AS "dueAmount", NULL::numeric AS "collectedAmount"
       FROM "Installment" i
-      JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
+      ${cohortPlanJoinSql}
       JOIN "ReceivableFile" f ON f.id = p."fileId"
       WHERE i."dueDate" >= ${dateFrom}::date AND i."dueDate" <= ${dateTo}::date
         AND i.status != 'CANCELLED'
         AND f."assignedUserId" IS NOT NULL
-        ${branchFilterSql(branchId)}
+        ${branchFilterSql(branchId)} ${typeSql}
       UNION ALL
       SELECT c."createdById" AS "staffId", NULL::numeric AS "dueAmount", c.amount AS "collectedAmount"
       FROM "Collection" c
       JOIN "ReceivableFile" f ON f.id = c."fileId"
       WHERE c."cancelledAt" IS NULL
         AND c."paidAt" >= ${dateFrom}::date AND c."paidAt" <= ${dateTo}::date
-        ${branchFilterSql(branchId)}
+        ${branchFilterSql(branchId)} ${typeSql}
+    ),
+    staff_money AS (
+      SELECT "staffId", COALESCE(SUM("dueAmount"), 0) AS "dueAmount", COALESCE(SUM("collectedAmount"), 0) AS "collectedAmount"
+      FROM activity GROUP BY "staffId"
+    ),
+    assigned AS (
+      SELECT f."assignedUserId" AS "staffId", COUNT(*) AS n
+      FROM "ReceivableFile" f
+      WHERE f.status = 'ACTIVE' AND f."assignedUserId" IS NOT NULL ${branchFilterSql(branchId)} ${typeSql}
+      GROUP BY f."assignedUserId"
+    ),
+    talks AS (
+      SELECT it."userId" AS "staffId", COUNT(*) AS n
+      FROM "Interaction" it
+      JOIN "Customer" cu ON cu.id = it."customerId"
+      LEFT JOIN "ReceivableFile" f ON f.id = it."fileId"
+      WHERE it."occurredAt" >= ${from} AND it."occurredAt" < ${to}
+        ${branchId ? Prisma.sql`AND COALESCE(f."branchId", cu."branchId") = ${branchId}::uuid` : Prisma.empty}
+        ${typeSql}
+      GROUP BY it."userId"
+    ),
+    promises AS (
+      SELECT pm."ownerId" AS "staffId",
+        COUNT(*) FILTER (WHERE pm."interviewAt" BETWEEN ${dateFrom}::date AND ${dateTo}::date) AS taken,
+        COUNT(*) FILTER (WHERE pm.status = 'KEPT' AND pm."promisedAt" BETWEEN ${dateFrom}::date AND ${dateTo}::date) AS kept,
+        COUNT(*) FILTER (WHERE pm.status = 'BROKEN' AND pm."promisedAt" BETWEEN ${dateFrom}::date AND ${dateTo}::date) AS broken
+      FROM "PaymentPromise" pm
+      JOIN "Customer" cu ON cu.id = pm."customerId"
+      LEFT JOIN "ReceivableFile" f ON f.id = pm."fileId"
+      WHERE TRUE
+        ${branchId ? Prisma.sql`AND COALESCE(f."branchId", cu."branchId") = ${branchId}::uuid` : Prisma.empty}
+        ${typeSql}
+      GROUP BY pm."ownerId"
+    ),
+    recovered AS (
+      SELECT f."assignedUserId" AS "staffId", COUNT(DISTINCT f.id) AS n
+      FROM "ReceivableFile" f
+      WHERE f."assignedUserId" IS NOT NULL
+        AND f.status IN ('ACTIVE', 'COMPLETED')
+        ${branchFilterSql(branchId)} ${typeSql}
+        AND EXISTS (
+          SELECT 1 FROM "CollectionTask" t
+          WHERE t."fileId" = f.id AND t."autoCreated" AND t.type = 'OVERDUE_CALL'
+            AND t."dueDate" BETWEEN ${dateFrom}::date AND ${dateTo}::date
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM "InstallmentPlan" p JOIN "Installment" i ON i."planId" = p.id
+          WHERE p."fileId" = f.id AND p.status = 'ACTIVE' AND i.status IN ('OVERDUE', 'PARTIAL_OVERDUE')
+        )
+      GROUP BY f."assignedUserId"
+    ),
+    staff AS (
+      SELECT "staffId" FROM staff_money UNION SELECT "staffId" FROM assigned UNION SELECT "staffId" FROM talks
+      UNION SELECT "staffId" FROM promises UNION SELECT "staffId" FROM recovered
     )
     SELECT
-      a."staffId" AS "staffId",
+      s."staffId",
       u."fullName" AS "staffName",
       u."branchId" AS "branchId",
-      COALESCE(SUM(a."dueAmount"), 0) AS "dueAmount",
-      COALESCE(SUM(a."collectedAmount"), 0) AS "collectedAmount"
-    FROM activity a
-    JOIN "User" u ON u.id = a."staffId"
-    GROUP BY a."staffId", u."fullName", u."branchId"
+      COALESCE(m."dueAmount", 0) AS "dueAmount",
+      COALESCE(m."collectedAmount", 0) AS "collectedAmount",
+      COALESCE(a.n, 0) AS "assignedFileCount",
+      COALESCE(t.n, 0) AS "interactionCount",
+      COALESCE(pr.taken, 0) AS "promisesTaken",
+      COALESCE(pr.kept, 0) AS "promisesKept",
+      COALESCE(pr.broken, 0) AS "promisesBroken",
+      COALESCE(r.n, 0) AS "recoveredFileCount"
+    FROM staff s
+    JOIN "User" u ON u.id = s."staffId"
+    LEFT JOIN staff_money m ON m."staffId" = s."staffId"
+    LEFT JOIN assigned a ON a."staffId" = s."staffId"
+    LEFT JOIN talks t ON t."staffId" = s."staffId"
+    LEFT JOIN promises pr ON pr."staffId" = s."staffId"
+    LEFT JOIN recovered r ON r."staffId" = s."staffId"
+    -- a branch report lists that branch's people (and anyone with activity in it)
+    ${branchId ? Prisma.sql`WHERE u."branchId" = ${branchId}::uuid OR m."staffId" IS NOT NULL` : Prisma.empty}
     ORDER BY "collectedAmount" DESC
   `;
 
@@ -550,8 +669,185 @@ export const getStaffPerformance = async (
       dueAmount: dueMinor.toString(),
       collectedAmount: collectedMinor.toString(),
       kpi: dueMinor > 0n ? Number(collectedMinor) / Number(dueMinor) : null,
+      assignedFileCount: Number(r.assignedFileCount),
+      interactionCount: Number(r.interactionCount),
+      promisesTaken: Number(r.promisesTaken),
+      promisesKept: Number(r.promisesKept),
+      promisesBroken: Number(r.promisesBroken),
+      recoveredFileCount: Number(r.recoveredFileCount),
     };
   });
+};
+
+// ══════════════════════════════════════════════════════════════════════
+// §32 Şube Performansı — per branch and in total (GROUPING SETS):
+//   Vadesi Gelen       installments due in the period (cohort: plan in force
+//                      of live files + what was paid on superseded versions),
+//   Tahsil Edilen      cash collected in the period (non-cancelled),
+//   Tahsilat Oranı     Tahsil Edilen / Vadesi Gelen (§33's main KPI, the
+//                      same rule as the staff report),
+//   Gecikmiş Alacak    overdue open balance (ACTIVE files / plans),
+//   30+ Gün Gecikmiş   of it, more than 30 days late (effective due date),
+//   Hukuki Takip       open balance of files in legal follow-up,
+//   Yapılandırılmış Borç open balance on restructured plan versions
+//                      (Yapılandırma is phase 2, §42: 0 until it exists).
+// Per-file facts first, then rolled up (no fan-out).
+// ══════════════════════════════════════════════════════════════════════
+const branchPerformanceRowSchema = z.object({
+  branchId: z.string().uuid().nullable(),
+  dueAmount: decimalLikeSchema,
+  collectedAmount: decimalLikeSchema,
+  overdueAmount: decimalLikeSchema,
+  overdue30PlusAmount: decimalLikeSchema,
+  legalAmount: decimalLikeSchema,
+  restructuredAmount: decimalLikeSchema,
+});
+
+export type BranchPerformanceRow = {
+  branchId: string | null;
+  dueAmount: string;
+  collectedAmount: string;
+  collectionRate: number | null;
+  overdueAmount: string;
+  overdue30PlusAmount: string;
+  legalAmount: string;
+  restructuredAmount: string;
+};
+
+export const getBranchPerformance = async (
+  dateFrom: Date,
+  dateTo: Date,
+  asOf: Date,
+  branchId?: string,
+  receivableType?: ReceivableType,
+): Promise<BranchPerformanceRow[]> => {
+  const rows = await prisma.$queryRaw`
+    WITH due AS (
+      SELECT f."branchId", SUM(${cohortAmountSql}) AS amount
+      FROM "Installment" i
+      ${cohortPlanJoinSql}
+      JOIN "ReceivableFile" f ON f.id = p."fileId" AND f.status NOT IN ('DRAFT', 'CANCELLED')
+      WHERE i."dueDate" BETWEEN ${dateFrom}::date AND ${dateTo}::date AND i.status <> 'CANCELLED'
+        ${branchFilterSql(branchId)} ${receivableTypeFilterSql(receivableType)}
+      GROUP BY f."branchId"
+    ),
+    cash AS (
+      SELECT f."branchId", SUM(c.amount) AS amount
+      FROM "Collection" c
+      JOIN "ReceivableFile" f ON f.id = c."fileId"
+      WHERE c."cancelledAt" IS NULL AND c."paidAt" BETWEEN ${dateFrom}::date AND ${dateTo}::date
+        ${branchFilterSql(branchId)} ${receivableTypeFilterSql(receivableType)}
+      GROUP BY f."branchId"
+    ),
+    open_bal AS (
+      SELECT
+        f."branchId",
+        SUM(i.amount - i."paidAmount") FILTER (WHERE i.status IN ('OVERDUE', 'PARTIAL_OVERDUE')) AS overdue,
+        SUM(i.amount - i."paidAmount") FILTER (
+          WHERE i.status IN ('OVERDUE', 'PARTIAL_OVERDUE') AND (${sqlDay(asOf)}::date - ${effectiveDueSql}) > 30
+        ) AS overdue30,
+        SUM(i.amount - i."paidAmount") FILTER (WHERE f."legalStatus" IN ('TRANSFERRED', 'IN_PROCEEDINGS') AND i.status <> 'CANCELLED') AS legal,
+        SUM(i.amount - i."paidAmount") FILTER (WHERE p."changeKind" = 'RESTRUCTURE' AND i.status <> 'CANCELLED') AS restructured
+      FROM "Installment" i
+      JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
+      JOIN "ReceivableFile" f ON f.id = p."fileId" AND f.status = 'ACTIVE'
+      WHERE TRUE ${branchFilterSql(branchId)} ${receivableTypeFilterSql(receivableType)}
+      GROUP BY f."branchId"
+    ),
+    per_branch AS (
+      SELECT b.id AS "branchId",
+        COALESCE(d.amount, 0) AS due, COALESCE(c.amount, 0) AS cash,
+        COALESCE(o.overdue, 0) AS overdue, COALESCE(o.overdue30, 0) AS overdue30,
+        COALESCE(o.legal, 0) AS legal, COALESCE(o.restructured, 0) AS restructured
+      FROM "Branch" b
+      LEFT JOIN due d ON d."branchId" = b.id
+      LEFT JOIN cash c ON c."branchId" = b.id
+      LEFT JOIN open_bal o ON o."branchId" = b.id
+      WHERE (d."branchId" IS NOT NULL OR c."branchId" IS NOT NULL OR o."branchId" IS NOT NULL)
+        ${branchId ? Prisma.sql`AND b.id = ${branchId}::uuid` : Prisma.empty}
+    )
+    SELECT "branchId",
+      SUM(due) AS "dueAmount", SUM(cash) AS "collectedAmount", SUM(overdue) AS "overdueAmount",
+      SUM(overdue30) AS "overdue30PlusAmount", SUM(legal) AS "legalAmount", SUM(restructured) AS "restructuredAmount"
+    FROM per_branch
+    GROUP BY GROUPING SETS (("branchId"), ())
+    ORDER BY GROUPING("branchId"), "branchId"
+  `;
+  return z
+    .array(branchPerformanceRowSchema)
+    .parse(rows)
+    .map((r) => {
+      const due = decimalToMinorUnits(r.dueAmount);
+      const collected = decimalToMinorUnits(r.collectedAmount);
+      return {
+        branchId: r.branchId,
+        dueAmount: due.toString(),
+        collectedAmount: collected.toString(),
+        collectionRate: due > 0n ? Number(collected) / Number(due) : null,
+        overdueAmount: minorUnits(r.overdueAmount),
+        overdue30PlusAmount: minorUnits(r.overdue30PlusAmount),
+        legalAmount: minorUnits(r.legalAmount),
+        restructuredAmount: minorUnits(r.restructuredAmount),
+      };
+    });
+};
+
+// ══════════════════════════════════════════════════════════════════════
+// §20 gecikme sınıfları — the overdue installments of ACTIVE files / plans,
+// each placed in its class by days past the effective due date (§8.1). The
+// classes come from Sistem Ayarları (AgingClass[]), turned into one CASE
+// expression so the database classifies. Shared by the Gecikmiş Alacaklar
+// screen, the OVERDUE_CLASSES report and the Hukuki Takip Adayları list.
+// ══════════════════════════════════════════════════════════════════════
+export type AgingClassInput = { code: string; minDays: number; maxDays: number | null };
+
+export const agingClassCaseSql = (asOf: Date, classes: readonly AgingClassInput[]): Prisma.Sql => {
+  const days = Prisma.sql`(${sqlDay(asOf)}::date - ${effectiveDueSql})`;
+  const whens = classes.map((c) =>
+    c.maxDays === null
+      ? Prisma.sql`WHEN ${days} >= ${c.minDays} THEN ${c.code}`
+      : Prisma.sql`WHEN ${days} BETWEEN ${c.minDays} AND ${c.maxDays} THEN ${c.code}`,
+  );
+  return Prisma.sql`CASE ${Prisma.join(whens, ' ')} ELSE NULL END`;
+};
+
+export type OverdueScope = { branchId?: string | undefined; staffId?: string | undefined; receivableType?: ReceivableType | undefined };
+export const overdueScopeSql = (scope: OverdueScope): Prisma.Sql =>
+  Prisma.sql`${branchFilterSql(scope.branchId)} ${receivableTypeFilterSql(scope.receivableType)} ${
+    scope.staffId ? Prisma.sql`AND f."assignedUserId" = ${scope.staffId}::uuid` : Prisma.empty
+  }`;
+
+const overdueClassRowSchema = z.object({ code: z.string().nullable(), fileCount: countSchema, installmentCount: countSchema, amount: decimalLikeSchema });
+
+export type OverdueClassRow = { code: string | null; rangeLabel: string | null; fileCount: number; installmentCount: number; amount: string };
+
+export const getOverdueClasses = async (asOf: Date, classes: readonly AgingClassInput[], scope: OverdueScope = {}): Promise<OverdueClassRow[]> => {
+  const rows = z.array(overdueClassRowSchema).parse(
+    await prisma.$queryRaw`
+      WITH od AS (
+        SELECT f.id AS "fileId", (i.amount - i."paidAmount") AS amount, ${agingClassCaseSql(asOf, classes)} AS code
+        FROM "Installment" i
+        JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
+        JOIN "ReceivableFile" f ON f.id = p."fileId" AND f.status = 'ACTIVE'
+        WHERE i.status IN ('OVERDUE', 'PARTIAL_OVERDUE') ${overdueScopeSql(scope)}
+      )
+      SELECT code, COUNT(DISTINCT "fileId") AS "fileCount", COUNT(*) AS "installmentCount", COALESCE(SUM(amount), 0) AS amount
+      FROM od WHERE code IS NOT NULL
+      GROUP BY GROUPING SETS ((code), ())
+    `,
+  );
+  const range = (c: AgingClassInput): string => (c.maxDays === null ? `${c.minDays - 1}+ gün` : `${c.minDays}–${c.maxDays} gün`);
+  // Every class, in order, zero-filled; then the total.
+  return [
+    ...classes.map((c) => {
+      const r = rows.find((x) => x.code === c.code);
+      return { code: c.code, rangeLabel: range(c), fileCount: Number(r?.fileCount ?? 0), installmentCount: Number(r?.installmentCount ?? 0), amount: minorUnits(r?.amount ?? new Prisma.Decimal(0)) };
+    }),
+    (() => {
+      const t = rows.find((x) => x.code === null);
+      return { code: null, rangeLabel: null, fileCount: Number(t?.fileCount ?? 0), installmentCount: Number(t?.installmentCount ?? 0), amount: minorUnits(t?.amount ?? new Prisma.Decimal(0)) };
+    })(),
+  ];
 };
 
 // ══════════════════════════════════════════════════════════════════════
@@ -572,29 +868,50 @@ export const getStaffPerformance = async (
 // more for a dashboard callers will screenshot and dispute if it's wrong.
 // ══════════════════════════════════════════════════════════════════════
 const dashboardKpiRowSchema = z.object({
+  k: z.string(),
   totalFileCount: countSchema,
   activeFileCount: countSchema,
   overdueFileCount: countSchema,
+  overdueCustomerCount: countSchema,
   totalOutstandingBalance: decimalLikeSchema,
+  notYetDueAmount: decimalLikeSchema,
   totalOverdueAmount: decimalLikeSchema,
   totalCollectedToday: decimalLikeSchema,
   totalCollectedInPeriod: decimalLikeSchema,
+  dueInPeriod: decimalLikeSchema,
+  paidOfDueInPeriod: decimalLikeSchema,
   openTaskCount: countSchema,
   pendingPromiseCount: countSchema,
+  brokenPromiseCount: countSchema,
+  todayPromiseCount: countSchema,
+  dueTodayAmount: decimalLikeSchema,
+  legalFollowUpAmount: decimalLikeSchema,
+  atRiskAmount: decimalLikeSchema,
   highRiskCustomerCount: countSchema,
   averageRiskScore: decimalLikeSchema,
 });
 
-export type DashboardKpis = {
+// Raw figures per grouping key: 'ALL' (combined) and each ReceivableType.
+// The service derives ratios (collectionRateBps).
+export type DashboardKpiRaw = {
   totalFileCount: number;
   activeFileCount: number;
   overdueFileCount: number;
-  totalOutstandingBalance: string;
-  totalOverdueAmount: string;
-  totalCollectedToday: string;
-  totalCollectedInPeriod: string;
+  overdueCustomerCount: number;
+  totalOutstandingBalance: bigint;
+  notYetDueAmount: bigint;
+  totalOverdueAmount: bigint;
+  totalCollectedToday: bigint;
+  totalCollectedInPeriod: bigint;
+  dueInPeriod: bigint;
+  paidOfDueInPeriod: bigint;
   openTaskCount: number;
   pendingPromiseCount: number;
+  brokenPromiseCount: number;
+  todayPromiseCount: number;
+  dueTodayAmount: bigint;
+  legalFollowUpAmount: bigint;
+  atRiskAmount: bigint;
   highRiskCustomerCount: number;
   averageRiskScore: number;
 };
@@ -604,21 +921,65 @@ export type DashboardKpiFilters = {
   staffId?: string;
   riskLevel?: string;
   fileStatus?: string;
+  receivableType?: ReceivableType;
+  // §4 Risk Altındaki Alacak: overdue at least this many days (the start of
+  // the §20 "Yüksek Risk" class, from Sistem Ayarları).
+  atRiskFromDays?: number;
 };
 
+const ZERO_KPIS: DashboardKpiRaw = {
+  totalFileCount: 0,
+  activeFileCount: 0,
+  overdueFileCount: 0,
+  overdueCustomerCount: 0,
+  totalOutstandingBalance: 0n,
+  notYetDueAmount: 0n,
+  totalOverdueAmount: 0n,
+  totalCollectedToday: 0n,
+  totalCollectedInPeriod: 0n,
+  dueInPeriod: 0n,
+  paidOfDueInPeriod: 0n,
+  openTaskCount: 0,
+  pendingPromiseCount: 0,
+  brokenPromiseCount: 0,
+  todayPromiseCount: 0,
+  dueTodayAmount: 0n,
+  legalFollowUpAmount: 0n,
+  atRiskAmount: 0n,
+  highRiskCustomerCount: 0,
+  averageRiskScore: 0,
+};
+
+// §4 dashboard KPIs, combined AND per Alacak Türü, in ONE statement: the
+// per-file facts are pre-aggregated in their own CTEs (joining child tables
+// straight onto files would fan out and multiply sums), then rolled up with
+// GROUPING SETS ((type), ()) — the 'ALL' row and one row per type come from
+// the same snapshot, so the money and file figures of the types add up to
+// the combined ones exactly.
+//   - Open / overdue / not-yet-due: ACTIVE files, ACTIVE plan versions.
+//   - Tahsil Edilecek / Edilen oranı: installments due in the period on
+//     the plan in force of live files, plus what was paid on superseded
+//     versions due then (the executive summary's dueInPeriod definition).
+//   - Promises: bekleyen (PENDING) and tutulmayan (BROKEN, Söz Tarihi in
+//     the period) of the scoped customers; per type by the promise's file.
+//   - Risk: per customer; per type over the customers with a file of it.
+// receivableType narrows the scope itself (files, and promises to that
+// type's files).
 export const getDashboardKpis = async (
   asOf: Date,
   dateFrom: Date,
   dateTo: Date,
   filters: DashboardKpiFilters = {},
-): Promise<DashboardKpis> => {
+): Promise<{ combined: DashboardKpiRaw; byType: Record<ReceivableType, DashboardKpiRaw> }> => {
   const staffFilterSql = filters.staffId ? Prisma.sql`AND f."assignedUserId" = ${filters.staffId}::uuid` : Prisma.empty;
   const riskFilterSql = filters.riskLevel ? Prisma.sql`AND cu."riskLevel"::text = ${filters.riskLevel}::text` : Prisma.empty;
   const fileStatusFilterSql = filters.fileStatus ? Prisma.sql`AND f.status::text = ${filters.fileStatus}::text` : Prisma.empty;
+  const typeFilterSql = receivableTypeFilterSql(filters.receivableType);
+  const promiseTypeSql = filters.receivableType ? Prisma.sql`AND sf.type::text = ${filters.receivableType}::text` : Prisma.empty;
 
   const rows = await prisma.$queryRaw`
     WITH scoped_files AS (
-      SELECT f.id, f."customerId", f.status
+      SELECT f.id, f."customerId", f.status, f.type, f."legalStatus"
       FROM "ReceivableFile" f
       JOIN "Customer" cu ON cu.id = f."customerId"
       WHERE 1 = 1
@@ -626,6 +987,7 @@ export const getDashboardKpis = async (
         ${staffFilterSql}
         ${riskFilterSql}
         ${fileStatusFilterSql}
+        ${typeFilterSql}
     ),
     scoped_customers AS (
       SELECT DISTINCT "customerId" FROM scoped_files
@@ -635,10 +997,26 @@ export const getDashboardKpis = async (
         p."fileId" AS "fileId",
         SUM(i.amount - i."paidAmount") AS outstanding,
         SUM(i.amount - i."paidAmount") FILTER (WHERE i.status IN ('OVERDUE', 'PARTIAL_OVERDUE')) AS overdue,
-        COUNT(*) FILTER (WHERE i.status IN ('OVERDUE', 'PARTIAL_OVERDUE')) AS "overdueInstallmentCount"
+        SUM(i.amount - i."paidAmount") FILTER (WHERE i.status NOT IN ('OVERDUE', 'PARTIAL_OVERDUE')) AS "notYetDue",
+        COUNT(*) FILTER (WHERE i.status IN ('OVERDUE', 'PARTIAL_OVERDUE')) AS "overdueInstallmentCount",
+        -- §4 Bugün Vadesi Gelen: still owed today, by effective due date (§8.1).
+        SUM(i.amount - i."paidAmount") FILTER (WHERE i.status <> 'CANCELLED' AND ${effectiveDueSql} = ${sqlDay(asOf)}::date) AS "dueToday",
+        -- §4 Risk Altındaki Alacak: overdue from the §20 risk class on.
+        SUM(i.amount - i."paidAmount") FILTER (
+          WHERE i.status IN ('OVERDUE', 'PARTIAL_OVERDUE') AND (${sqlDay(asOf)}::date - ${effectiveDueSql}) >= ${filters.atRiskFromDays ?? 31}
+        ) AS "atRisk",
+        SUM(i.amount) FILTER (WHERE i."dueDate" BETWEEN ${dateFrom}::date AND ${dateTo}::date) AS due,
+        SUM(i."paidAmount") FILTER (WHERE i."dueDate" BETWEEN ${dateFrom}::date AND ${dateTo}::date) AS paid
       FROM "InstallmentPlan" p
       JOIN "Installment" i ON i."planId" = p.id
       WHERE p.status = 'ACTIVE'
+      GROUP BY p."fileId"
+    ),
+    superseded_agg AS (
+      SELECT p."fileId" AS "fileId", SUM(i."paidAmount") AS paid
+      FROM "Installment" i
+      JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'SUPERSEDED'
+      WHERE i."dueDate" BETWEEN ${dateFrom}::date AND ${dateTo}::date AND i.status <> 'CANCELLED'
       GROUP BY p."fileId"
     ),
     collection_agg AS (
@@ -656,54 +1034,121 @@ export const getDashboardKpis = async (
       WHERE t.status IN ('OPEN', 'IN_PROGRESS')
       GROUP BY t."fileId"
     ),
-    promise_agg AS (
-      SELECT pm."customerId" AS "customerId", COUNT(*) AS "pendingCount"
+    file_facts AS (
+      SELECT
+        sf.id, sf."customerId", sf.type,
+        sf.status = 'ACTIVE' AS "isActive",
+        sf.status NOT IN ('DRAFT', 'CANCELLED') AS "isLive",
+        COALESCE(ia."overdueInstallmentCount", 0) AS "overdueInstallmentCount",
+        COALESCE(ia.outstanding, 0) AS outstanding,
+        COALESCE(ia.overdue, 0) AS overdue,
+        COALESCE(ia."notYetDue", 0) AS "notYetDue",
+        COALESCE(ia."dueToday", 0) AS "dueToday",
+        COALESCE(ia."atRisk", 0) AS "atRisk",
+        sf."legalStatus" IN ('TRANSFERRED', 'IN_PROCEEDINGS') AS "inLegal",
+        COALESCE(ia.due, 0) + COALESCE(sa.paid, 0) AS due,
+        COALESCE(ia.paid, 0) + COALESCE(sa.paid, 0) AS paid,
+        COALESCE(ca."collectedToday", 0) AS "collectedToday",
+        COALESCE(ca."collectedInPeriod", 0) AS "collectedInPeriod",
+        COALESCE(ta."openCount", 0) AS "openCount"
+      FROM scoped_files sf
+      LEFT JOIN installment_agg ia ON ia."fileId" = sf.id
+      LEFT JOIN superseded_agg sa ON sa."fileId" = sf.id
+      LEFT JOIN collection_agg ca ON ca."fileId" = sf.id
+      LEFT JOIN task_agg ta ON ta."fileId" = sf.id
+    ),
+    file_part AS (
+      SELECT
+        CASE WHEN GROUPING(ff.type) = 1 THEN 'ALL' ELSE ff.type::text END AS k,
+        COUNT(*) AS "totalFileCount",
+        COUNT(*) FILTER (WHERE ff."isActive") AS "activeFileCount",
+        COUNT(*) FILTER (WHERE ff."isActive" AND ff."overdueInstallmentCount" > 0) AS "overdueFileCount",
+        COUNT(DISTINCT ff."customerId") FILTER (WHERE ff."isActive" AND ff."overdueInstallmentCount" > 0) AS "overdueCustomerCount",
+        COALESCE(SUM(ff.outstanding) FILTER (WHERE ff."isActive"), 0) AS "totalOutstandingBalance",
+        COALESCE(SUM(ff."notYetDue") FILTER (WHERE ff."isActive"), 0) AS "notYetDueAmount",
+        COALESCE(SUM(ff.overdue) FILTER (WHERE ff."isActive"), 0) AS "totalOverdueAmount",
+        COALESCE(SUM(ff."collectedToday"), 0) AS "totalCollectedToday",
+        COALESCE(SUM(ff."collectedInPeriod"), 0) AS "totalCollectedInPeriod",
+        COALESCE(SUM(ff.due) FILTER (WHERE ff."isLive"), 0) AS "dueInPeriod",
+        COALESCE(SUM(ff.paid) FILTER (WHERE ff."isLive"), 0) AS "paidOfDueInPeriod",
+        COALESCE(SUM(ff."openCount"), 0) AS "openTaskCount",
+        COALESCE(SUM(ff."dueToday") FILTER (WHERE ff."isActive"), 0) AS "dueTodayAmount",
+        COALESCE(SUM(ff."atRisk") FILTER (WHERE ff."isActive"), 0) AS "atRiskAmount",
+        COALESCE(SUM(ff.outstanding) FILTER (WHERE ff."isActive" AND ff."inLegal"), 0) AS "legalFollowUpAmount"
+      FROM file_facts ff
+      GROUP BY GROUPING SETS ((ff.type), ())
+    ),
+    promise_rows AS (
+      SELECT pm.status, pm."promisedAt", sf.type AS ftype
       FROM "PaymentPromise" pm
-      WHERE pm.status = 'PENDING'
-      GROUP BY pm."customerId"
+      LEFT JOIN scoped_files sf ON sf.id = pm."fileId"
+      WHERE pm."customerId" IN (SELECT "customerId" FROM scoped_customers)
+        ${promiseTypeSql}
+    ),
+    promise_part AS (
+      SELECT
+        CASE WHEN GROUPING(pr.ftype) = 1 THEN 'ALL' ELSE COALESCE(pr.ftype::text, 'NONE') END AS k,
+        COUNT(*) FILTER (WHERE pr.status = 'PENDING') AS pending,
+        COUNT(*) FILTER (WHERE pr.status = 'BROKEN' AND pr."promisedAt" BETWEEN ${dateFrom}::date AND ${dateTo}::date) AS broken,
+        COUNT(*) FILTER (WHERE pr.status = 'PENDING' AND pr."promisedAt" = ${sqlDay(asOf)}::date) AS today
+      FROM promise_rows pr
+      GROUP BY GROUPING SETS ((pr.ftype), ())
+    ),
+    risk_part AS (
+      SELECT 'ALL' AS k,
+        COUNT(*) FILTER (WHERE cu."riskLevel" IN ('HIGH', 'VERY_HIGH')) AS high,
+        COALESCE(AVG(cu."riskScore"), 0) AS avg
+      FROM scoped_customers sc JOIN "Customer" cu ON cu.id = sc."customerId"
+      UNION ALL
+      SELECT ct.type::text,
+        COUNT(*) FILTER (WHERE cu."riskLevel" IN ('HIGH', 'VERY_HIGH')),
+        COALESCE(AVG(cu."riskScore"), 0)
+      FROM (SELECT DISTINCT "customerId", type FROM scoped_files) ct
+      JOIN "Customer" cu ON cu.id = ct."customerId"
+      GROUP BY ct.type
     )
     SELECT
-      (SELECT COUNT(*) FROM scoped_files) AS "totalFileCount",
-      (SELECT COUNT(*) FROM scoped_files WHERE status = 'ACTIVE') AS "activeFileCount",
-      (SELECT COUNT(*) FROM scoped_files sf JOIN installment_agg ia ON ia."fileId" = sf.id
-        WHERE COALESCE(ia."overdueInstallmentCount", 0) > 0) AS "overdueFileCount",
-      (SELECT COALESCE(SUM(ia.outstanding), 0) FROM scoped_files sf
-        JOIN installment_agg ia ON ia."fileId" = sf.id) AS "totalOutstandingBalance",
-      (SELECT COALESCE(SUM(ia.overdue), 0) FROM scoped_files sf
-        JOIN installment_agg ia ON ia."fileId" = sf.id) AS "totalOverdueAmount",
-      (SELECT COALESCE(SUM(ca."collectedToday"), 0) FROM scoped_files sf
-        JOIN collection_agg ca ON ca."fileId" = sf.id) AS "totalCollectedToday",
-      (SELECT COALESCE(SUM(ca."collectedInPeriod"), 0) FROM scoped_files sf
-        JOIN collection_agg ca ON ca."fileId" = sf.id) AS "totalCollectedInPeriod",
-      (SELECT COALESCE(SUM(ta."openCount"), 0) FROM scoped_files sf
-        JOIN task_agg ta ON ta."fileId" = sf.id) AS "openTaskCount",
-      (SELECT COALESCE(SUM(pa."pendingCount"), 0) FROM scoped_customers dc
-        JOIN promise_agg pa ON pa."customerId" = dc."customerId") AS "pendingPromiseCount",
-      (SELECT COUNT(*) FROM scoped_customers dc
-        JOIN "Customer" cu ON cu.id = dc."customerId"
-        WHERE cu."riskLevel" IN ('HIGH', 'VERY_HIGH')) AS "highRiskCustomerCount",
-      (SELECT COALESCE(AVG(cu."riskScore"), 0) FROM scoped_customers dc
-        JOIN "Customer" cu ON cu.id = dc."customerId") AS "averageRiskScore"
+      fp.*,
+      COALESCE(pp.pending, 0) AS "pendingPromiseCount",
+      COALESCE(pp.broken, 0) AS "brokenPromiseCount",
+      COALESCE(pp.today, 0) AS "todayPromiseCount",
+      COALESCE(rp.high, 0) AS "highRiskCustomerCount",
+      COALESCE(rp.avg, 0) AS "averageRiskScore"
+    FROM file_part fp
+    LEFT JOIN promise_part pp ON pp.k = fp.k
+    LEFT JOIN risk_part rp ON rp.k = fp.k
   `;
 
-  const [row] = z.array(dashboardKpiRowSchema).length(1).parse(rows);
-  if (!row) {
-    throw new Error('getDashboardKpis: expected exactly one aggregate row');
-  }
-
-  return {
-    totalFileCount: Number(row.totalFileCount),
-    activeFileCount: Number(row.activeFileCount),
-    overdueFileCount: Number(row.overdueFileCount),
-    totalOutstandingBalance: minorUnits(row.totalOutstandingBalance),
-    totalOverdueAmount: minorUnits(row.totalOverdueAmount),
-    totalCollectedToday: minorUnits(row.totalCollectedToday),
-    totalCollectedInPeriod: minorUnits(row.totalCollectedInPeriod),
-    openTaskCount: Number(row.openTaskCount),
-    pendingPromiseCount: Number(row.pendingPromiseCount),
-    highRiskCustomerCount: Number(row.highRiskCustomerCount),
-    averageRiskScore: Number(row.averageRiskScore),
-  };
+  const parsed = z.array(dashboardKpiRowSchema).parse(rows);
+  const toRaw = (row: z.infer<typeof dashboardKpiRowSchema> | undefined): DashboardKpiRaw =>
+    row === undefined
+      ? ZERO_KPIS
+      : {
+          totalFileCount: Number(row.totalFileCount),
+          activeFileCount: Number(row.activeFileCount),
+          overdueFileCount: Number(row.overdueFileCount),
+          overdueCustomerCount: Number(row.overdueCustomerCount),
+          totalOutstandingBalance: decimalToMinorUnits(row.totalOutstandingBalance),
+          notYetDueAmount: decimalToMinorUnits(row.notYetDueAmount),
+          totalOverdueAmount: decimalToMinorUnits(row.totalOverdueAmount),
+          totalCollectedToday: decimalToMinorUnits(row.totalCollectedToday),
+          totalCollectedInPeriod: decimalToMinorUnits(row.totalCollectedInPeriod),
+          dueInPeriod: decimalToMinorUnits(row.dueInPeriod),
+          paidOfDueInPeriod: decimalToMinorUnits(row.paidOfDueInPeriod),
+          openTaskCount: Number(row.openTaskCount),
+          pendingPromiseCount: Number(row.pendingPromiseCount),
+          brokenPromiseCount: Number(row.brokenPromiseCount),
+          todayPromiseCount: Number(row.todayPromiseCount),
+          dueTodayAmount: decimalToMinorUnits(row.dueTodayAmount),
+          legalFollowUpAmount: decimalToMinorUnits(row.legalFollowUpAmount),
+          atRiskAmount: decimalToMinorUnits(row.atRiskAmount),
+          highRiskCustomerCount: Number(row.highRiskCustomerCount),
+          averageRiskScore: Number(row.averageRiskScore),
+        };
+  const by = (k: string) => toRaw(parsed.find((r) => r.k === k));
+  // Pending/broken promises of the scoped customers that are not tied to a
+  // file count in the combined figure only (promise_part's 'NONE' group).
+  return { combined: by('ALL'), byType: { TEDAVI: by('TEDAVI'), ORTODONTI: by('ORTODONTI') } };
 };
 
 // ══════════════════════════════════════════════════════════════════════
@@ -726,6 +1171,9 @@ export const getDashboardKpis = async (
 // ══════════════════════════════════════════════════════════════════════
 const executiveRowSchema = z.object({
   branchId: z.string().uuid().nullable(),
+  // Set on the per-type total rows (GROUPING SETS (pf.type)); null on the
+  // branch rows and the grand total.
+  type: z.enum(['TEDAVI', 'ORTODONTI']).nullable(),
   branchName: z.string().nullable(),
   activeFileCount: countSchema,
   overdueFileCount: countSchema,
@@ -757,6 +1205,8 @@ export type ExecutiveTypeRow = { type: ReceivableType; activeFileCount: number; 
 // Money as bigint minor units; the service derives ratios and ranking.
 export type ExecutiveRow = {
   branchId: string | null;
+  // null: a branch row or the grand total; set: that type's total.
+  type: ReceivableType | null;
   branchName: string | null;
   activeFileCount: number;
   overdueFileCount: number;
@@ -777,9 +1227,13 @@ export type ExecutiveRow = {
 // decides it from the caller's role — never from the request. Each query
 // applies it at every level that touches branch data (files, branches,
 // users), so a missed join cannot widen what a scoped caller sees.
-export type ExecutiveScope = { branchId?: string | undefined };
+// receivableType (§4 ALACAK TÜRÜ) narrows every executive query to one
+// type's files the same way — the request's filter, applied inside the
+// role's scope, never widening it.
+export type ExecutiveScope = { branchId?: string | undefined; receivableType?: ReceivableType | undefined };
 
-const fileScopeSql = (scope: ExecutiveScope) => (scope.branchId ? Prisma.sql`AND f."branchId" = ${scope.branchId}::uuid` : Prisma.empty);
+const fileScopeSql = (scope: ExecutiveScope) =>
+  Prisma.sql`${scope.branchId ? Prisma.sql`AND f."branchId" = ${scope.branchId}::uuid` : Prisma.empty} ${receivableTypeFilterSql(scope.receivableType)}`;
 
 // Dates are YYYY-MM-DD calendar dates; asOf is "today", injected.
 export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf: string, scope: ExecutiveScope = {}): Promise<ExecutiveRow[]> => {
@@ -822,6 +1276,15 @@ export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf
       WHERE c."cancelledAt" IS NULL AND c."paidAt" BETWEEN ${dateFrom}::date AND ${dateTo}::date
       GROUP BY c."fileId"
     ),
+    -- Cohort only (see cohortAmountSql): what was paid on superseded plan
+    -- versions, due in the period, counts as both due and paid.
+    per_file_superseded AS (
+      SELECT p."fileId" AS "fileId", SUM(i."paidAmount") AS paid
+      FROM "Installment" i
+      JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'SUPERSEDED'
+      WHERE i."dueDate" BETWEEN ${dateFrom}::date AND ${dateTo}::date AND i.status <> 'CANCELLED'
+      GROUP BY p."fileId"
+    ),
     per_file AS (
       SELECT
         f.id,
@@ -831,14 +1294,17 @@ export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf
         f.type,
         f."totalAmount",
         pfi.*,
-        pfc.collected
+        pfc.collected,
+        pfs.paid AS "supersededPaidInPeriod"
       FROM "ReceivableFile" f
       LEFT JOIN per_file_inst pfi ON pfi."fileId" = f.id
       LEFT JOIN per_file_coll pfc ON pfc."fileId" = f.id
+      LEFT JOIN per_file_superseded pfs ON pfs."fileId" = f.id
       WHERE TRUE ${fileScopeSql(scope)}
     )
     SELECT
       b.id AS "branchId",
+      CASE WHEN GROUPING(pf.type) = 0 THEN pf.type::text END AS type,
       b.name AS "branchName",
       COUNT(pf.id) FILTER (WHERE pf."isActive") AS "activeFileCount",
       COUNT(pf.id) FILTER (WHERE pf."isActive" AND pf."hasOverdue") AS "overdueFileCount",
@@ -855,8 +1321,8 @@ export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf
       COALESCE(SUM(pf."upcoming61To90") FILTER (WHERE pf."isActive"), 0) AS "upcoming61To90",
       COALESCE(SUM(pf."upcoming90Plus") FILTER (WHERE pf."isActive"), 0) AS "upcoming90Plus",
       COALESCE(SUM(pf.collected), 0) AS "collectedInPeriod",
-      COALESCE(SUM(pf."dueInPeriod") FILTER (WHERE pf."isLive"), 0) AS "dueInPeriod",
-      COALESCE(SUM(pf."paidOfDueInPeriod") FILTER (WHERE pf."isLive"), 0) AS "paidOfDueInPeriod",
+      COALESCE(SUM(COALESCE(pf."dueInPeriod", 0) + COALESCE(pf."supersededPaidInPeriod", 0)) FILTER (WHERE pf."isLive"), 0) AS "dueInPeriod",
+      COALESCE(SUM(COALESCE(pf."paidOfDueInPeriod", 0) + COALESCE(pf."supersededPaidInPeriod", 0)) FILTER (WHERE pf."isLive"), 0) AS "paidOfDueInPeriod",
       -- by Alacak Türü: the same ACTIVE-file sums, split on f.type
       COUNT(pf.id) FILTER (WHERE pf."isActive" AND pf.type = 'TEDAVI') AS "tedaviActiveFileCount",
       COALESCE(SUM(pf."totalAmount") FILTER (WHERE pf."isActive" AND pf.type = 'TEDAVI'), 0) AS "tedaviTotalDebt",
@@ -868,12 +1334,18 @@ export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf
     LEFT JOIN per_file pf ON pf."branchId" = b.id
     -- scoped: only that branch's row, and the total row sums only it
     WHERE TRUE ${scope.branchId ? Prisma.sql`AND b.id = ${scope.branchId}::uuid` : Prisma.empty}
-    GROUP BY GROUPING SETS ((b.id, b.name), ())
+    -- per branch, the grand total, and the total per Alacak Türü (the
+    -- dashboard's Karşılaştır view) — one snapshot, so the type rows add up
+    -- to the grand total
+    GROUP BY GROUPING SETS ((b.id, b.name), (), (pf.type))
     -- a branch with no real file (active, completed or written off; drafts and
     -- cancelled files never happened) has nothing to compare, so it gets no
-    -- row whether open or closed; the total row always does
-    HAVING GROUPING(b.id) = 1 OR COUNT(pf.id) FILTER (WHERE pf."isLive") > 0
-    ORDER BY GROUPING(b.id), b.name
+    -- row whether open or closed; the total row always does; a type row only
+    -- for a real type (branches without files group under a NULL type)
+    HAVING (GROUPING(b.id) = 1 AND GROUPING(pf.type) = 1)
+        OR (GROUPING(b.id) = 0 AND COUNT(pf.id) FILTER (WHERE pf."isLive") > 0)
+        OR (GROUPING(pf.type) = 0 AND pf.type IS NOT NULL)
+    ORDER BY GROUPING(b.id), GROUPING(pf.type), b.name, pf.type
   `;
 
   const m = (d: Prisma.Decimal): bigint => decimalToMinorUnits(d);
@@ -882,6 +1354,7 @@ export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf
     .parse(rows)
     .map((r) => ({
       branchId: r.branchId,
+      type: r.type === null ? null : ReceivableType[r.type],
       branchName: r.branchName,
       activeFileCount: Number(r.activeFileCount),
       overdueFileCount: Number(r.overdueFileCount),
@@ -913,12 +1386,14 @@ export const getExecutiveFigures = async (dateFrom: string, dateTo: string, asOf
 
 const monthlyTrendRowSchema = z.object({
   month: z.string().regex(/^\d{4}-\d{2}$/),
+  type: z.enum(['TEDAVI', 'ORTODONTI']).nullable(),
   amount: decimalLikeSchema,
   dueInMonth: decimalLikeSchema,
   paidOfDueInMonth: decimalLikeSchema,
 });
 
-export type MonthlyTrendRow = { month: string; amount: bigint; dueInMonth: bigint; paidOfDueInMonth: bigint };
+// type null: both types; set: that type alone (GROUPING SETS ((m), (m, type))).
+export type MonthlyTrendRow = { month: string; type: ReceivableType | null; amount: bigint; dueInMonth: bigint; paidOfDueInMonth: bigint };
 
 // Per calendar month in [fromDate, asOf]: cash collected (non-cancelled, by
 // "paidAt") and the installments due that month with what has been paid on
@@ -931,29 +1406,33 @@ export type MonthlyTrendRow = { month: string; amount: bigint; dueInMonth: bigin
 export const getMonthlyTrend = async (fromDate: string, asOf: string, scope: ExecutiveScope = {}): Promise<MonthlyTrendRow[]> => {
   const rows = await prisma.$queryRaw`
     WITH facts AS (
-      SELECT date_trunc('month', c."paidAt") AS m, c.amount AS amount, 0::numeric AS due, 0::numeric AS paid
+      SELECT date_trunc('month', c."paidAt") AS m, f.type AS type, c.amount AS amount, 0::numeric AS due, 0::numeric AS paid
       FROM "Collection" c
       JOIN "ReceivableFile" f ON f.id = c."fileId"
       WHERE c."cancelledAt" IS NULL AND c."paidAt" BETWEEN ${fromDate}::date AND ${asOf}::date
         ${fileScopeSql(scope)}
       UNION ALL
-      SELECT date_trunc('month', i."dueDate"), 0::numeric, i.amount, i."paidAmount"
+      SELECT date_trunc('month', i."dueDate"), f.type, 0::numeric, ${cohortAmountSql}, i."paidAmount"
       FROM "Installment" i
-      JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
+      ${cohortPlanJoinSql}
       JOIN "ReceivableFile" f ON f.id = p."fileId" AND f.status NOT IN ('DRAFT', 'CANCELLED')
       WHERE i."dueDate" BETWEEN ${fromDate}::date AND ${asOf}::date
         ${fileScopeSql(scope)}
     )
-    SELECT to_char(m, 'YYYY-MM') AS month, SUM(amount) AS amount, SUM(due) AS "dueInMonth", SUM(paid) AS "paidOfDueInMonth"
+    SELECT
+      to_char(m, 'YYYY-MM') AS month,
+      CASE WHEN GROUPING(type) = 0 THEN type::text END AS type,
+      SUM(amount) AS amount, SUM(due) AS "dueInMonth", SUM(paid) AS "paidOfDueInMonth"
     FROM facts
-    GROUP BY m
-    ORDER BY m
+    GROUP BY GROUPING SETS ((m), (m, type))
+    ORDER BY m, GROUPING(type) DESC, type
   `;
   return z
     .array(monthlyTrendRowSchema)
     .parse(rows)
     .map((r) => ({
       month: r.month,
+      type: r.type === null ? null : ReceivableType[r.type],
       amount: decimalToMinorUnits(r.amount),
       dueInMonth: decimalToMinorUnits(r.dueInMonth),
       paidOfDueInMonth: decimalToMinorUnits(r.paidOfDueInMonth),
@@ -961,12 +1440,15 @@ export const getMonthlyTrend = async (fromDate: string, asOf: string, scope: Exe
 };
 
 const monthOutlookRowSchema = z.object({
+  type: z.enum(['TEDAVI', 'ORTODONTI']).nullable(),
   collectedThisMonth: decimalLikeSchema,
   missedThisMonth: decimalLikeSchema,
   expectedNextMonth: decimalLikeSchema,
 });
 
-export type MonthOutlookRow = { collectedThisMonth: bigint; missedThisMonth: bigint; expectedNextMonth: bigint };
+export type MonthOutlookFigures = { collectedThisMonth: bigint; missedThisMonth: bigint; expectedNextMonth: bigint };
+// Both types, and each type alone (same statement).
+export type MonthOutlookRow = MonthOutlookFigures & { byType: Record<ReceivableType, MonthOutlookFigures> };
 
 // The dashboard's month outlook bars (all dates YYYY-MM-DD, İstanbul):
 //  · collectedThisMonth — cash in from the 1st to today: non-cancelled
@@ -991,7 +1473,7 @@ export const getMonthOutlook = async (
 ): Promise<MonthOutlookRow> => {
   const rows = await prisma.$queryRaw`
     WITH open_inst AS (
-      SELECT (i.amount - i."paidAmount") AS remaining, ${effectiveDueSql} AS "effectiveDue"
+      SELECT f.type, (i.amount - i."paidAmount") AS remaining, ${effectiveDueSql} AS "effectiveDue"
       FROM "Installment" i
       JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
       JOIN "ReceivableFile" f ON f.id = p."fileId" AND f.status = 'ACTIVE'
@@ -999,30 +1481,37 @@ export const getMonthOutlook = async (
         AND i.amount > i."paidAmount"
         AND ${effectiveDueSql} BETWEEN ${monthStart}::date AND ${nextMonthEnd}::date
         ${fileScopeSql(scope)}
+    ),
+    facts AS (
+      SELECT f.type, c.amount AS collected, 0::numeric AS missed, 0::numeric AS expected
+      FROM "Collection" c
+      JOIN "ReceivableFile" f ON f.id = c."fileId"
+      WHERE c."cancelledAt" IS NULL AND c."paidAt" BETWEEN ${monthStart}::date AND ${today}::date
+        ${fileScopeSql(scope)}
+      UNION ALL
+      SELECT type, 0, remaining, 0 FROM open_inst
+      WHERE "effectiveDue" >= ${monthStart}::date AND "effectiveDue" < ${today}::date
+      UNION ALL
+      SELECT type, 0, 0, remaining FROM open_inst
+      WHERE "effectiveDue" BETWEEN ${nextMonthStart}::date AND ${nextMonthEnd}::date
     )
     SELECT
-      (
-        SELECT COALESCE(SUM(c.amount), 0)
-        FROM "Collection" c
-        JOIN "ReceivableFile" f ON f.id = c."fileId"
-        WHERE c."cancelledAt" IS NULL AND c."paidAt" BETWEEN ${monthStart}::date AND ${today}::date
-          ${fileScopeSql(scope)}
-      ) AS "collectedThisMonth",
-      (
-        SELECT COALESCE(SUM(remaining), 0) FROM open_inst
-        WHERE "effectiveDue" >= ${monthStart}::date AND "effectiveDue" < ${today}::date
-      ) AS "missedThisMonth",
-      (
-        SELECT COALESCE(SUM(remaining), 0) FROM open_inst
-        WHERE "effectiveDue" BETWEEN ${nextMonthStart}::date AND ${nextMonthEnd}::date
-      ) AS "expectedNextMonth"
+      CASE WHEN GROUPING(type) = 0 THEN type::text END AS type,
+      COALESCE(SUM(collected), 0) AS "collectedThisMonth",
+      COALESCE(SUM(missed), 0) AS "missedThisMonth",
+      COALESCE(SUM(expected), 0) AS "expectedNextMonth"
+    FROM facts
+    GROUP BY GROUPING SETS ((), (type))
   `;
-  const [row] = z.array(monthOutlookRowSchema).length(1).parse(rows);
-  if (!row) throw new Error('month outlook: no row'); // unreachable: length(1)
+  const parsed = z.array(monthOutlookRowSchema).parse(rows);
+  const figures = (r: z.infer<typeof monthOutlookRowSchema> | undefined): MonthOutlookFigures => ({
+    collectedThisMonth: r ? decimalToMinorUnits(r.collectedThisMonth) : 0n,
+    missedThisMonth: r ? decimalToMinorUnits(r.missedThisMonth) : 0n,
+    expectedNextMonth: r ? decimalToMinorUnits(r.expectedNextMonth) : 0n,
+  });
   return {
-    collectedThisMonth: decimalToMinorUnits(row.collectedThisMonth),
-    missedThisMonth: decimalToMinorUnits(row.missedThisMonth),
-    expectedNextMonth: decimalToMinorUnits(row.expectedNextMonth),
+    ...figures(parsed.find((r) => r.type === null)),
+    byType: { TEDAVI: figures(parsed.find((r) => r.type === 'TEDAVI')), ORTODONTI: figures(parsed.find((r) => r.type === 'ORTODONTI')) },
   };
 };
 
@@ -1159,7 +1648,7 @@ export type MonthlySummaryRow = {
 export const getMonthlySummary = async (
   start: Date,
   end: Date,
-  filters: { branchId?: string; staffId?: string } = {},
+  filters: { branchId?: string; staffId?: string; receivableType?: ReceivableType } = {},
 ): Promise<MonthlySummaryRow[]> => {
   // A staff filter is a portfolio: the files assigned to that person.
   const staffFilterSql = filters.staffId ? Prisma.sql`AND f."assignedUserId" = ${filters.staffId}::uuid` : Prisma.empty;
@@ -1179,7 +1668,7 @@ export const getMonthlySummary = async (
       ) AS month
       FROM "ReceivableFile" f
       WHERE f.status NOT IN ('DRAFT', 'CANCELLED')
-        ${branchFilterSql(filters.branchId)}
+        ${branchFilterSql(filters.branchId)} ${receivableTypeFilterSql(filters.receivableType)}
         ${staffFilterSql}
     ),
     sold_agg AS (
@@ -1191,15 +1680,15 @@ export const getMonthlySummary = async (
     due_agg AS (
       SELECT
         to_char(i."dueDate"::timestamp, 'YYYY-MM') AS month,
-        SUM(i.amount) AS expected,
+        SUM(${cohortAmountSql}) AS expected,
         SUM(i."paidAmount") AS collected,
         COUNT(DISTINCT f.id) AS files
       FROM "Installment" i
-      JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
+      ${cohortPlanJoinSql}
       JOIN "ReceivableFile" f ON f.id = p."fileId"
       WHERE i."dueDate" >= ${sqlDay(start)}::date AND i."dueDate" <= ${sqlDay(end)}::date
         AND i.status <> 'CANCELLED'
-        ${branchFilterSql(filters.branchId)}
+        ${branchFilterSql(filters.branchId)} ${receivableTypeFilterSql(filters.receivableType)}
         ${staffFilterSql}
       GROUP BY GROUPING SETS ((to_char(i."dueDate"::timestamp, 'YYYY-MM')), ())
     ),
@@ -1232,4 +1721,117 @@ export const getMonthlySummary = async (
       uncollectedAmount: minorUnits(r.uncollectedAmount),
       activeFileCount: Number(r.activeFileCount),
     }));
+};
+
+// ══════════════════════════════════════════════════════════════════════
+// Borç Azaltma / Silme Raporu (client, 2026-11-01). Every approved debt
+// reduction and write-off decided in [dateFrom, dateTo] (İstanbul calendar
+// days of the approval), from DebtAdjustment joined to its change request:
+// who asked, who approved, how much, why. Rows from before change requests
+// existed (no changeRequestId) still appear, with the adjustment's own
+// creator as the approver. A total row (kind null) closes the list.
+// Scope: branchId (and, for an agent, their own files — staffId).
+// ══════════════════════════════════════════════════════════════════════
+const debtAdjustmentRowSchema = z.object({
+  adjustmentId: z.string().uuid(),
+  decidedAt: z.coerce.date(),
+  fileId: z.string().uuid(),
+  fileNo: z.string(),
+  branchId: z.string().uuid(),
+  kind: z.enum(['REDUCTION', 'WRITE_OFF']),
+  amount: decimalLikeSchema,
+  currency: z.string(),
+  reason: z.string(),
+  requestId: z.string().uuid().nullable(),
+  requestedByName: z.string().nullable(),
+  approvedByName: z.string().nullable(),
+  requestedAt: z.coerce.date().nullable(),
+});
+
+export type DebtAdjustmentReportRow = {
+  adjustmentId: string | null;
+  decidedAt: Date | null;
+  fileId: string | null;
+  fileNo: string | null;
+  branchId: string | null;
+  kind: 'REDUCTION' | 'WRITE_OFF' | null;
+  amount: string;
+  currency: string | null;
+  reason: string | null;
+  requestId: string | null;
+  requestedByName: string | null;
+  approvedByName: string | null;
+  requestedAt: Date | null;
+};
+
+export const getDebtAdjustmentReport = async (
+  dateFrom: Date,
+  dateTo: Date,
+  scope: { branchId?: string | undefined; staffId?: string | undefined; receivableType?: ReceivableType | undefined } = {},
+): Promise<DebtAdjustmentReportRow[]> => {
+  // Whole İstanbul days: [dateFrom 00:00, dateTo + 1 00:00) at UTC+3.
+  const from = new Date(Date.UTC(dateFrom.getUTCFullYear(), dateFrom.getUTCMonth(), dateFrom.getUTCDate()) - 3 * 3_600_000);
+  const to = new Date(Date.UTC(dateTo.getUTCFullYear(), dateTo.getUTCMonth(), dateTo.getUTCDate() + 1) - 3 * 3_600_000);
+  const rows = z.array(debtAdjustmentRowSchema).parse(await prisma.$queryRaw`
+    SELECT
+      da.id AS "adjustmentId",
+      COALESCE(cr."decidedAt", da."createdAt") AS "decidedAt",
+      f.id AS "fileId",
+      f."fileNo",
+      f."branchId",
+      da.kind::text AS kind,
+      da.amount,
+      da.currency,
+      da.reason,
+      cr.id AS "requestId",
+      ru."fullName" AS "requestedByName",
+      COALESCE(au."fullName", cu."fullName") AS "approvedByName",
+      cr."requestedAt"
+    FROM "DebtAdjustment" da
+    JOIN "ReceivableFile" f ON f.id = da."fileId"
+    LEFT JOIN "ChangeRequest" cr ON cr.id = da."changeRequestId"
+    LEFT JOIN "User" ru ON ru.id = cr."requestedById"
+    LEFT JOIN "User" au ON au.id = cr."decidedById"
+    LEFT JOIN "User" cu ON cu.id = da."createdById"
+    WHERE COALESCE(cr."decidedAt", da."createdAt") >= ${from}
+      AND COALESCE(cr."decidedAt", da."createdAt") < ${to}
+      ${branchFilterSql(scope.branchId)} ${receivableTypeFilterSql(scope.receivableType)}
+      ${scope.staffId ? Prisma.sql`AND f."assignedUserId" = ${scope.staffId}::uuid` : Prisma.empty}
+    ORDER BY COALESCE(cr."decidedAt", da."createdAt") ASC, da.id ASC
+  `);
+
+  const lines: DebtAdjustmentReportRow[] = rows.map((r) => ({
+    adjustmentId: r.adjustmentId,
+    decidedAt: r.decidedAt,
+    fileId: r.fileId,
+    fileNo: r.fileNo,
+    branchId: r.branchId,
+    kind: r.kind,
+    amount: minorUnits(r.amount),
+    currency: r.currency,
+    reason: r.reason,
+    requestId: r.requestId,
+    requestedByName: r.requestedByName,
+    approvedByName: r.approvedByName,
+    requestedAt: r.requestedAt,
+  }));
+  const total = lines.reduce((sum, l) => sum + BigInt(l.amount), 0n);
+  return [
+    ...lines,
+    {
+      adjustmentId: null,
+      decidedAt: null,
+      fileId: null,
+      fileNo: null,
+      branchId: null,
+      kind: null,
+      amount: total.toString(),
+      currency: null,
+      reason: null,
+      requestId: null,
+      requestedByName: null,
+      approvedByName: null,
+      requestedAt: null,
+    },
+  ];
 };

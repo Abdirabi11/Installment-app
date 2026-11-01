@@ -46,19 +46,28 @@ const query = (params: Record<string, string | undefined>): string => {
 
 // Active files, optionally overdue / in an aging bucket / in a branch /
 // assigned to one person.
-export const filesHref = (p: { health?: FileHealthInput; agingBucket?: ExecutiveOverdueBucket; branchId?: string; staffId?: string }): string =>
-  `/files?${query({ status: 'ACTIVE', health: p.agingBucket ? 'OVERDUE' : p.health, agingBucket: p.agingBucket, branchId: p.branchId, staffId: p.staffId })}`;
+// type: the Alacak Türü the chart shows (§4) — every dashboard link carries it.
+export const filesHref = (p: { health?: FileHealthInput; agingBucket?: ExecutiveOverdueBucket; branchId?: string; staffId?: string; type?: ReceivableTypeInput | undefined }): string =>
+  `/files?${query({ status: 'ACTIVE', health: p.agingBucket ? 'OVERDUE' : p.health, agingBucket: p.agingBucket, branchId: p.branchId, staffId: p.staffId, type: p.type })}`;
+
+// §30 aging report row → the customers behind it (customer list filtered
+// by the row's bucket, branch and Alacak Türü).
+export const agingCustomersHref = (row: Record<string, unknown>, type?: ReceivableTypeInput): string => {
+  const bucket = typeof row['bucket'] === 'string' ? row['bucket'] : undefined;
+  const branchId = typeof row['branchId'] === 'string' ? row['branchId'] : undefined;
+  return `/customers?${query({ agingBucket: bucket, branchId, type })}`;
+};
 
 // Non-cancelled payments, optionally in a date window / branch / posted by
 // one person — the same set the dashboard's collection figures sum.
-export const collectionsHref = (p: { dateFrom?: string; dateTo?: string; branchId?: string; staffId?: string }): string =>
-  `/collections?${query({ cancelled: 'false', dateFrom: p.dateFrom, dateTo: p.dateTo, branchId: p.branchId, staffId: p.staffId })}`;
+export const collectionsHref = (p: { dateFrom?: string; dateTo?: string; branchId?: string; staffId?: string; type?: ReceivableTypeInput | undefined }): string =>
+  `/collections?${query({ cancelled: 'false', dateFrom: p.dateFrom, dateTo: p.dateTo, branchId: p.branchId, staffId: p.staffId, type: p.type })}`;
 
 // Active files still owing on an installment whose effective due date
 // (§8.1) falls in [dueDateFrom, dueDateTo] — the month outlook's definition
 // (file.service dueWindowFilters), so a bar opens exactly what it sums.
-export const filesDueHref = (p: { dueDateFrom: string; dueDateTo: string }): string =>
-  `/files?${query({ status: 'ACTIVE', dueDateFrom: p.dueDateFrom, dueDateTo: p.dueDateTo })}`;
+export const filesDueHref = (p: { dueDateFrom: string; dueDateTo: string; type?: ReceivableTypeInput | undefined }): string =>
+  `/files?${query({ status: 'ACTIVE', dueDateFrom: p.dueDateFrom, dueDateTo: p.dueDateTo, type: p.type })}`;
 
 // Active files of one Alacak Türü — exactly the files a slice of the
 // dashboard's Tedavi / Ortodonti split counts (its activeFileCount).
@@ -72,17 +81,17 @@ const dayBefore = (ymd: string): string => {
 
 // "Bu Ay Geciken": owed on a day of this month before asOf (today's dues are
 // not late yet). On the 1st there is no such day — no link.
-export const monthOutlookMissedHref = (month: string, asOf: string): string | undefined => {
+export const monthOutlookMissedHref = (month: string, asOf: string, type?: ReceivableTypeInput): string | undefined => {
   const dueDateFrom = `${month}-01`;
   const dueDateTo = dayBefore(asOf);
-  return dueDateTo < dueDateFrom ? undefined : filesDueHref({ dueDateFrom, dueDateTo });
+  return dueDateTo < dueDateFrom ? undefined : filesDueHref({ dueDateFrom, dueDateTo, type });
 };
 
 // "Gelecek Ay Beklenen": owed on any day of next month (domain
 // monthOutlookWindow: nextMonthStart … nextMonthEnd).
-export const monthOutlookExpectedHref = (nextMonth: string): string => {
+export const monthOutlookExpectedHref = (nextMonth: string, type?: ReceivableTypeInput): string => {
   const { dateFrom, dateTo } = monthRange(nextMonth);
-  return filesDueHref({ dueDateFrom: dateFrom, dueDateTo: dateTo });
+  return filesDueHref({ dueDateFrom: dateFrom, dueDateTo: dateTo, type });
 };
 
 // "2026-09" → the first and last day of that month.

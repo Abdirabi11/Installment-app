@@ -1,4 +1,4 @@
-import type { ExportFormatInput, PaymentMethodInput, ReportTypeInput } from '@alacak-takip/shared';
+import type { ExportFormatInput, PaymentMethodInput, ReceivableTypeInput, ReportTypeInput } from '@alacak-takip/shared';
 
 // Every live report endpoint (report.service.ts) returns a flat array of
 // rows with different keys per report type — the backend's own export
@@ -15,6 +15,8 @@ export type ReportFilters = {
   branchId?: string;
   staffId?: string;
   method?: PaymentMethodInput;
+  // §4 ALACAK TÜRÜ — every report, and its export.
+  receivableType?: ReceivableTypeInput;
 };
 
 export type RequestExportInput = {
@@ -24,6 +26,8 @@ export type RequestExportInput = {
   dateTo?: string;
   branchId?: string;
   staffId?: string;
+  method?: PaymentMethodInput;
+  receivableType?: ReceivableTypeInput;
 };
 
 export type RequestExportResult = { jobId: string };

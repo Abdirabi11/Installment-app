@@ -3,8 +3,7 @@
 import { useCallback, useRef, useState } from 'react';
 
 // One key per user-intended action, generated once and reused across retries
-// of that *same* action (a double-click, a network retry, a step-up retry —
-// see step-up.ts). INV-13: the API refuses writes without it, runs an action
+// of that *same* action (a double-click, a network retry). INV-13: the API refuses writes without it, runs an action
 // at most once per key, and replays the stored response to a retry.
 export const newIdempotencyKey = (): string => crypto.randomUUID();
 

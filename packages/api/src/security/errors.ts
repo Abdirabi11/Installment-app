@@ -8,6 +8,17 @@ export class DomainError extends Error {
   }
 }
 
+// 400 — the request is well-formed but asks for something that can never be
+// right for this record: a reduction above the open balance, a write-off
+// confirmed with the wrong file number, a new due date in the past. Unlike
+// DomainError (422), retrying it unchanged can never succeed.
+export class BadRequestError extends DomainError {
+  constructor(code: string, message: string) {
+    super(code, message);
+    this.name = 'BadRequestError';
+  }
+}
+
 // 409 — the request is valid but collides with a record that already
 // exists (e.g. a customer whose TCKN, VKN or phone is already registered).
 // details travel to the client, so they must never carry raw PII.
@@ -25,8 +36,8 @@ export class ConflictError extends Error {
 export class ForbiddenError extends Error {
   // Defaults to the generic 'FORBIDDEN' code every pre-existing call site
   // relies on; rbac.middleware.ts is the only caller that passes a specific
-  // RbacDenialReason, so a client can distinguish "you're not TOTP step-up
-  // fresh" (STEP_UP_REQUIRED) from a flat-out denial without parsing the
+  // RbacDenialReason, so a client can tell a missing permission grant
+  // (PERMISSION_MISSING) from an ineligible role without parsing the
   // free-text message.
   constructor(
     message: string,
@@ -93,5 +104,19 @@ export class UnauthorizedError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'UnauthorizedError';
+  }
+}
+
+// 429 for a limit a service enforces itself (not an express-rate-limit
+// middleware): e.g. too many wrong password confirmations. retryAfterSeconds
+// becomes the Retry-After header.
+export class TooManyRequestsError extends Error {
+  constructor(
+    message: string,
+    public readonly code: string,
+    public readonly retryAfterSeconds: number,
+  ) {
+    super(message);
+    this.name = 'TooManyRequestsError';
   }
 }

@@ -8,16 +8,17 @@ import type {
   AdminUserListResult,
   ChangeUserAccessResult,
   CreateUserResult,
+  GrantMissingPermissionsResult,
   ResetPasswordResult,
 } from './admin-types';
 import { apiClient } from './api-client';
 import { idempotencyHeaders } from './idempotency';
+import { withConfirmPassword } from './password-confirmation';
 
 // SYSTEM_ADMIN user management (§13, §14). rbacMiddleware is the real
 // boundary: MANAGE_USERS for reads, onboarding, sessions and (de)activation;
-// MANAGE_USER_SECURITY — the same role plus a fresh TOTP step-up — for
-// permission grants/revokes and 2FA resets (callers wrap those in
-// withStepUp). Every write carries an Idempotency-Key and a stated reason,
+// MANAGE_USER_SECURITY for permission grants/revokes, role/branch changes
+// and password resets. Every write carries an Idempotency-Key and a stated reason,
 // which lands in the audit row.
 
 export const adminUserKeys = {
@@ -42,15 +43,26 @@ export const createUser = async (input: CreateUserInput, idempotencyKey: string)
 export const updateUser = async (userId: string, input: UpdateUserInput, idempotencyKey: string): Promise<AdminUser> =>
   (await apiClient.patch<AdminUser>(`/admin/users/${userId}`, input, idempotencyHeaders(idempotencyKey))).data;
 
-// POST /admin/users/:userId/access — role and/or branch (MANAGE_USER_SECURITY:
-// callers wrap it in withStepUp). Ends every session of the user.
-export const changeUserAccess = async (userId: string, input: ChangeUserAccessInput, idempotencyKey: string): Promise<ChangeUserAccessResult> =>
-  (await apiClient.post<ChangeUserAccessResult>(`/admin/users/${userId}/access`, input, idempotencyHeaders(idempotencyKey))).data;
+// POST /admin/users/:userId/access — role and/or branch (MANAGE_USER_SECURITY).
+// Ends every session of the user.
+export const changeUserAccess = async (
+  userId: string,
+  input: ChangeUserAccessInput,
+  idempotencyKey: string,
+  confirmPassword?: string,
+): Promise<ChangeUserAccessResult> =>
+  (await apiClient.post<ChangeUserAccessResult>(`/admin/users/${userId}/access`, withConfirmPassword(input, confirmPassword), idempotencyHeaders(idempotencyKey)))
+    .data;
 
-// POST /admin/users/:userId/password-reset (MANAGE_USER_SECURITY: callers wrap
-// it in withStepUp). Ends every session; returns the temporary password once.
-export const resetPassword = async (userId: string, reason: string, idempotencyKey: string): Promise<ResetPasswordResult> =>
-  (await apiClient.post<ResetPasswordResult>(`/admin/users/${userId}/password-reset`, { reason }, idempotencyHeaders(idempotencyKey))).data;
+// POST /admin/users/:userId/password-reset (MANAGE_USER_SECURITY). Ends every session; returns the temporary password once.
+export const resetPassword = async (userId: string, reason: string, idempotencyKey: string, confirmPassword?: string): Promise<ResetPasswordResult> =>
+  (
+    await apiClient.post<ResetPasswordResult>(
+      `/admin/users/${userId}/password-reset`,
+      withConfirmPassword({ reason }, confirmPassword),
+      idempotencyHeaders(idempotencyKey),
+    )
+  ).data;
 
 export const listSessions = async (userId: string): Promise<AdminSession[]> =>
   (await apiClient.get<{ items: AdminSession[] }>(`/admin/users/${userId}/sessions`)).data.items;
@@ -62,11 +74,12 @@ export const deactivateUser = async (
   userId: string,
   reason: string,
   idempotencyKey: string,
+  confirmPassword?: string,
 ): Promise<{ user: AdminUser; sessionsRevoked: number }> =>
   (
     await apiClient.post<{ user: AdminUser; sessionsRevoked: number }>(
       `/admin/users/${userId}/deactivate`,
-      { reason },
+      withConfirmPassword({ reason }, confirmPassword),
       idempotencyHeaders(idempotencyKey),
     )
   ).data;
@@ -74,29 +87,38 @@ export const deactivateUser = async (
 export const reactivateUser = async (userId: string, reason: string, idempotencyKey: string): Promise<AdminUser> =>
   (await apiClient.post<AdminUser>(`/admin/users/${userId}/reactivate`, { reason }, idempotencyHeaders(idempotencyKey))).data;
 
-// ── Step-up (MANAGE_USER_SECURITY) ─────────────────────────────────────────
+// ── Permissions (MANAGE_USER_SECURITY) ─────────────────────────────────────
 
-export const resetTotp = async (
+export const grantPermission = async (userId: string, input: GrantPermissionInput, idempotencyKey: string, confirmPassword?: string): Promise<AdminUser> =>
+  (await apiClient.post<AdminUser>(`/admin/users/${userId}/permissions`, withConfirmPassword(input, confirmPassword), idempotencyHeaders(idempotencyKey))).data;
+
+// "Eksik yetkileri ver": every permission the user's role is eligible for
+// and they lack, each audited as a grant.
+export const grantMissingPermissions = async (
   userId: string,
   reason: string,
   idempotencyKey: string,
-): Promise<{ sessionsRevoked: number; recoveryCodesCleared: number }> =>
+  confirmPassword?: string,
+): Promise<GrantMissingPermissionsResult> =>
   (
-    await apiClient.post<{ sessionsRevoked: number; recoveryCodesCleared: number }>(
-      `/admin/users/${userId}/totp/reset`,
-      { reason },
+    await apiClient.post<GrantMissingPermissionsResult>(
+      `/admin/users/${userId}/permissions/grant-missing`,
+      withConfirmPassword({ reason }, confirmPassword),
       idempotencyHeaders(idempotencyKey),
     )
   ).data;
-
-export const grantPermission = async (userId: string, input: GrantPermissionInput, idempotencyKey: string): Promise<AdminUser> =>
-  (await apiClient.post<AdminUser>(`/admin/users/${userId}/permissions`, input, idempotencyHeaders(idempotencyKey))).data;
 
 export const revokePermission = async (
   userId: string,
   permission: PermissionInput,
   reason: string,
   idempotencyKey: string,
+  confirmPassword?: string,
 ): Promise<AdminUser> =>
-  (await apiClient.post<AdminUser>(`/admin/users/${userId}/permissions/${permission}/revoke`, { reason }, idempotencyHeaders(idempotencyKey)))
-    .data;
+  (
+    await apiClient.post<AdminUser>(
+      `/admin/users/${userId}/permissions/${permission}/revoke`,
+      withConfirmPassword({ reason }, confirmPassword),
+      idempotencyHeaders(idempotencyKey),
+    )
+  ).data;

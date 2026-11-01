@@ -76,11 +76,9 @@ const makeActor = async (role: RoleType, name: string, withBranch: boolean): Pro
       refreshTokenHash: `${TAG}-${name}-${randomUUID()}`,
       familyId: randomUUID(),
       expiresAt: new Date(now.getTime() + 60 * 60 * 1000),
-      mfaAt: now,
-      stepUpAt: now,
     },
   });
-  const token = await signAccessToken({ sub: user.id, role, branchId: withBranch ? branch.id : null, sessionId: session.id, mfa: true });
+  const token = await signAccessToken({ sub: user.id, role, branchId: withBranch ? branch.id : null, sessionId: session.id });
   return { id: user.id, token };
 };
 
@@ -154,18 +152,12 @@ afterAll(async () => {
 // Adding a write route anywhere else without the middleware fails this test.
 const EXEMPT: Record<string, string> = {
   'POST /auth/login': 'pre-authentication; the middleware keys records per user',
-  'POST /auth/login/totp': 'pre-authentication; the challenge token is itself single-use state',
-  'POST /auth/login/recovery-code': 'pre-authentication; recovery codes are consumed atomically',
-  'POST /auth/login/enroll/start': 'pre-authentication; response is a TOTP secret, which must not be cached',
-  'POST /auth/login/enroll/verify': 'pre-authentication; compare-and-swap on the pending secret; response holds recovery codes',
   'POST /auth/refresh': 'refresh-token rotation is its own compare-and-swap with reuse detection',
   'POST /auth/logout': 'naturally idempotent (revoking a revoked session is a no-op, always 204)',
-  'POST /auth/step-up': 'naturally idempotent (sets stepUpAt); TOTP replay protection refuses a resent code',
-  'POST /auth/totp/enroll/start': 'response is a TOTP secret, which must not be cached',
-  'POST /auth/totp/enroll/verify': 'compare-and-swap on the pending secret; response holds recovery codes',
   'POST /auth/password': 'request hash would cover two passwords; a resend fails CURRENT_PASSWORD_INCORRECT harmlessly',
   'POST /customers/search': 'a read: POST only so identity numbers stay out of URLs (KVKK); writes nothing',
   'POST /interactions/draft': 'writes nothing: an AI proposal for a form; saving goes through the idempotent create routes',
+  'POST /files/:id/change-requests/preview': 'a read (§9 preview): computes what a change request would do and writes nothing; filing it is the idempotent POST /files/:id/change-requests',
 };
 
 type RouteInfo = { method: string; path: string; idempotent: boolean };

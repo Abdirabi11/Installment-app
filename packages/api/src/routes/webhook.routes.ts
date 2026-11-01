@@ -10,9 +10,8 @@ import { validate } from '../middlewares/validate.middleware.js';
 
 export const webhookRouter: RouterType = Router();
 
-// §19 outbound webhook subscriptions — SYSTEM_ADMIN only. Creating needs a
-// fresh step-up (CREATE_WEBHOOK); listing and disabling do not
-// (MANAGE_WEBHOOKS). Writes carry Idempotency-Key (INV-13).
+// §19 outbound webhook subscriptions — SYSTEM_ADMIN only. Creating is
+// CREATE_WEBHOOK; listing and disabling are MANAGE_WEBHOOKS. Writes carry Idempotency-Key (INV-13).
 webhookRouter.get('/admin/webhooks', authMiddleware, globalApiRateLimiter, rbacMiddleware('MANAGE_WEBHOOKS'), listWebhooksHandler);
 
 // The response carries the one-time signing secret: cached encrypted.

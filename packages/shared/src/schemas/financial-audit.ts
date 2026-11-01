@@ -16,6 +16,10 @@ export const FINANCIAL_AUDIT_ACTIONS = [
   'refund.issue',
   'advance.apply',
   'ledger.debt_backfill',
+  // Vade değiştirme / borç azaltma / borç silme (planChange.service).
+  'file.due_date_change',
+  'debt.reduce',
+  'debt.write_off',
 ] as const;
 export const financialAuditActionSchema = z.enum(FINANCIAL_AUDIT_ACTIONS);
 export type FinancialAuditAction = z.infer<typeof financialAuditActionSchema>;
