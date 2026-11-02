@@ -21,8 +21,10 @@ import {
 } from '@/lib/crm-labels';
 import { useStaffOptions } from '@/lib/lookup-api';
 import { formatMinorUnits } from '@/lib/money-format';
+import { canAddInteraction } from '@/lib/permissions';
 import { cancelPromise } from '@/lib/promise-api';
 import type { PaymentPromise } from '@/lib/promise-types';
+import { useAuthStore } from '@/store/auth.store';
 
 const BAR: Record<PaymentPromise['status'], string> = {
   PENDING: 'bg-violet-400',
@@ -72,7 +74,9 @@ function PromiseCard({ promise, showCustomer }: { promise: PaymentPromise; showC
   const staffName = (id: string): string => staff.data?.find((s) => s.id === id)?.fullName ?? 'Bilinmeyen personel';
   // §23: editable while the system has not judged it — PENDING, its day
   // not passed (the API enforces the same).
-  const editable = promise.status === 'PENDING' && daysUntil(promise.promisedAt) >= 0;
+  // Taking, editing and cancelling a promise: ADD_INTERACTION (not Muhasebe).
+  const mayChange = canAddInteraction(useAuthStore((s) => s.user?.role));
+  const editable = mayChange && promise.status === 'PENDING' && daysUntil(promise.promisedAt) >= 0;
 
   return (
     <li className={`rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:shadow-md ${promise.status === 'CANCELLED' ? 'opacity-70' : ''}`}>
@@ -103,7 +107,7 @@ function PromiseCard({ promise, showCustomer }: { promise: PaymentPromise; showC
               Düzenle
             </button>
           )}
-          {promise.status === 'PENDING' && (
+          {mayChange && promise.status === 'PENDING' && (
             <ReasonAction
               label="İptal Et"
               title="Ödeme sözünü iptal et"

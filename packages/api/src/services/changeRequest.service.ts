@@ -20,6 +20,8 @@ import {
   storedChangeRequestPayloadSchema,
   type ApprovalMode,
   type ApproveChangeRequestInput,
+  NO_APPROVER_AVAILABLE_MESSAGE,
+  type ChangeRequestApproverAvailabilityDto,
   type ChangeRequestDecisionResult,
   type ChangeRequestDetailDto,
   type ChangeRequestDto,
@@ -422,24 +424,41 @@ const APPROVE_PERMISSION = {
   DEBT_WRITE_OFF: 'DEBT_WRITE_OFF_APPROVE',
 } as const;
 
-// "Onay bekleyen işlem: <tür> – <dosya no>" to every active user who holds
-// the matching approve grant (role eligible, grant live) and whose §13.1
-// scope covers the file — a branch manager only for their own branch.
-const notifyApprovers = async (tx: Tx, request: ChangeRequest, kind: ChangeRequestKind, file: ReceivableFile, requesterName: string, now: Date): Promise<StaffNotification[]> => {
+// Every active user, other than the requester, who could approve this kind
+// for this file right now: role eligible for the approve grant, the grant
+// live, and a §13.1 scope that covers the file (a branch manager only for
+// their own branch).
+const findApprovers = async (db: Db, kind: ChangeRequestKind, file: Pick<ReceivableFile, 'id'>, requesterId: string, now: Date): Promise<Array<{ id: string }>> => {
   const permission = APPROVE_PERMISSION[kind];
-  const candidates = await tx.user.findMany({
+  const candidates = await db.user.findMany({
     where: {
       isActive: true,
-      id: { not: request.requestedById },
+      id: { not: requesterId },
       role: { in: [...rolesEligibleForPermission(permission)] },
       permissions: { some: { permission, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] } },
     },
     select: { id: true, role: true, branchId: true },
+    orderBy: { id: 'asc' },
   });
-  const created: StaffNotification[] = [];
+  const approvers: Array<{ id: string }> = [];
   for (const user of candidates) {
     const scope = fileScopeFilter({ userId: user.id, role: user.role, branchId: user.branchId, sessionId: '' });
-    if ((await tx.receivableFile.count({ where: { id: file.id, ...scope } })) === 0) continue;
+    if ((await db.receivableFile.count({ where: { id: file.id, ...scope } })) > 0) approvers.push({ id: user.id });
+  }
+  return approvers;
+};
+
+// "Onay bekleyen işlem: <tür> – <dosya no>" to every approver (findApprovers).
+const notifyApprovers = async (
+  tx: Tx,
+  request: ChangeRequest,
+  kind: ChangeRequestKind,
+  file: ReceivableFile,
+  requesterName: string,
+  approvers: ReadonlyArray<{ id: string }>,
+): Promise<StaffNotification[]> => {
+  const created: StaffNotification[] = [];
+  for (const user of approvers) {
     created.push(
       await tx.staffNotification.create({
         data: {
@@ -560,6 +579,24 @@ export const previewChangeRequest = async (auth: AuthContext, fileId: string, in
   });
 };
 
+// ══════════ Approver availability — GET /files/:id/change-requests/approvers ══════════
+// For the "İşlemler" menu / dialog (§34): per kind the caller may request,
+// whether they hold the approve grant and whether anyone else could
+// approve it for this file. Reads only; the create path enforces the same
+// rule (409 NO_APPROVER_AVAILABLE).
+export const changeRequestApproverAvailability = async (auth: AuthContext, fileId: string, now: Date): Promise<ChangeRequestApproverAvailabilityDto> => {
+  assertDataAccess(auth);
+  await assertFileInScope(prisma, auth, fileId);
+  const kinds: ChangeRequestApproverAvailabilityDto['kinds'] = [];
+  for (const kind of ['DUE_DATE_CHANGE', 'DEBT_REDUCTION', 'DEBT_WRITE_OFF'] as const) {
+    if (!(await holdsOperation(prisma, auth, REQUEST_OPERATION[kind], now))) continue;
+    const requesterIsApprover = SELF_APPROVAL_ALLOWED[kind] && (await holdsOperation(prisma, auth, APPROVE_OPERATION[kind], now));
+    const approverAvailable = requesterIsApprover || (await findApprovers(prisma, kind, { id: fileId }, auth.userId, now)).length > 0;
+    kinds.push({ kind, requesterIsApprover, approverAvailable });
+  }
+  return { kinds };
+};
+
 // ══════════ Create — POST /files/:id/change-requests ══════════
 export const createChangeRequest = async (
   auth: AuthContext,
@@ -599,6 +636,11 @@ export const createChangeRequest = async (
         if (!computed.ok) return invalidProposal(computed.error);
         const { proposal, preview } = computed;
         const { fileId: _f, fileNo: _n, ...snapshot } = preview;
+        // A request that needs approval must have someone to approve it.
+        const approvers = snapshot.approval === 'NEEDS_APPROVAL' ? await findApprovers(tx, input.kind, file, auth.userId, now) : [];
+        if (snapshot.approval === 'NEEDS_APPROVAL' && approvers.length === 0) {
+          throw new ConflictError('NO_APPROVER_AVAILABLE', NO_APPROVER_AVAILABLE_MESSAGE);
+        }
 
         const request = await tx.changeRequest.create({
           data: {
@@ -639,7 +681,7 @@ export const createChangeRequest = async (
 
         if (snapshot.approval === 'NEEDS_APPROVAL') {
           const requester = await tx.user.findUnique({ where: { id: auth.userId }, select: { fullName: true } });
-          const notifications = await notifyApprovers(tx, request, input.kind, file, requester?.fullName ?? 'Bir kullanıcı', now);
+          const notifications = await notifyApprovers(tx, request, input.kind, file, requester?.fullName ?? 'Bir kullanıcı', approvers);
           return { requestId: request.id, applied: null, file, notifications };
         }
 

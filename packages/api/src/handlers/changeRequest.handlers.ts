@@ -14,6 +14,7 @@ import { UnauthorizedError } from '../security/errors.js';
 import {
   approveChangeRequest,
   cancelChangeRequest,
+  changeRequestApproverAvailability,
   countActionableChangeRequests,
   createChangeRequest,
   getChangeRequest,
@@ -46,6 +47,11 @@ export const previewChangeRequestHandler = async (req: Request, res: Response): 
 export const createChangeRequestHandler = async (req: Request, res: Response): Promise<void> => {
   const auth = requireAuth(req);
   res.status(201).json(await createChangeRequest(auth, idOf(req), req.body as CreateChangeRequestInput, getTraceContext(), requestMeta(req), new Date()));
+};
+
+export const changeRequestApproversHandler = async (req: Request, res: Response): Promise<void> => {
+  const auth = requireAuth(req);
+  res.status(200).json(await changeRequestApproverAvailability(auth, idOf(req), new Date()));
 };
 
 export const listFileChangeRequestsHandler = async (req: Request, res: Response): Promise<void> => {

@@ -14,6 +14,7 @@ import { Router, type NextFunction, type Request, type RequestHandler, type Resp
 import {
   approveChangeRequestHandler,
   cancelChangeRequestHandler,
+  changeRequestApproversHandler,
   countChangeRequestsHandler,
   createChangeRequestHandler,
   getChangeRequestHandler,
@@ -28,7 +29,7 @@ import { authMiddleware } from '../middlewares/auth.middleware.js';
 import { requirePasswordConfirmation } from '../middlewares/confirmPassword.middleware.js';
 import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter, writeRateLimiter } from '../middlewares/rateLimit.middleware.js';
-import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
+import { rbacAnyMiddleware, rbacMiddleware } from '../middlewares/rbac.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
 import { UnauthorizedError } from '../security/errors.js';
 import { APPROVE_OPERATION, REQUEST_OPERATION } from '../security/rbac.js';
@@ -106,6 +107,18 @@ changeRequestRouter.post(
   idempotencyMiddleware,
   validate({ body: createChangeRequestSchema }),
   createChangeRequestHandler,
+);
+
+// §34: may this file's change requests be approved by anyone (the "İşlemler"
+// labels and the NO_APPROVER_AVAILABLE warning). Read-only; for a caller
+// who may request at least one kind.
+changeRequestRouter.get(
+  '/files/:id/change-requests/approvers',
+  authMiddleware,
+  globalApiRateLimiter,
+  rbacAnyMiddleware('REQUEST_DUE_DATE_CHANGE', 'REQUEST_DEBT_REDUCTION', 'REQUEST_DEBT_WRITE_OFF'),
+  validate({ params: idParamSchema }),
+  changeRequestApproversHandler,
 );
 
 changeRequestRouter.get(

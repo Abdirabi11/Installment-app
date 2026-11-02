@@ -5,7 +5,7 @@ import { activatePlanHandler, createPlanHandler, getActivePlanHandler, listPlanV
 import { authMiddleware } from '../middlewares/auth.middleware.js';
 import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
-import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
+import { rbacAnyMiddleware, rbacMiddleware } from '../middlewares/rbac.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
 
 export const planRouter: RouterType = Router();
@@ -29,11 +29,15 @@ planRouter.get(
   validate({ params: fileIdParamSchema }),
   listPlanVersionsHandler,
 );
+// A file's first plan is MANAGE_PLAN (branch staff, GM); a plan on a file
+// that already had one is REPLACE_PLAN (Muhasebe, GM). Only plan.service
+// knows which applies, so the route lets either through and the service
+// enforces the exact one.
 planRouter.post(
   '/files/:fileId/plans',
   authMiddleware,
   globalApiRateLimiter,
-  rbacMiddleware('MANAGE_PLAN'),
+  rbacAnyMiddleware('MANAGE_PLAN', 'REPLACE_PLAN'),
   validate({ params: fileIdParamSchema }),
   idempotencyMiddleware,
   validate({ body: createPlanSchema }),
@@ -44,7 +48,7 @@ planRouter.post(
   '/files/:fileId/plans/:planId/activate',
   authMiddleware,
   globalApiRateLimiter,
-  rbacMiddleware('MANAGE_PLAN'),
+  rbacAnyMiddleware('MANAGE_PLAN', 'REPLACE_PLAN'),
   validate({ params: filePlanIdParamSchema }),
   idempotencyMiddleware,
   validate({ body: activatePlanSchema }),

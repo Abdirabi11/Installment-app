@@ -13,7 +13,9 @@ import { Segmented } from '../../_components/crm/segmented';
 import { PrimaryButton } from '../../_components/crm/ui';
 
 import { describeApiError } from '@/lib/errors';
+import { canAddInteraction } from '@/lib/permissions';
 import { searchPromises } from '@/lib/promise-api';
+import { useAuthStore } from '@/store/auth.store';
 
 export const PROMISE_FILTERS: ReadonlyArray<{ value: PromiseStatusInput | 'ALL'; label: string }> = [
   { value: 'ALL', label: 'Tümü' },
@@ -25,6 +27,7 @@ export const PROMISE_FILTERS: ReadonlyArray<{ value: PromiseStatusInput | 'ALL';
 ];
 
 export function PromisesTab({ customer }: { customer: PickedCustomer }) {
+  const mayAdd = canAddInteraction(useAuthStore((s) => s.user?.role));
   const [status, setStatus] = useState<PromiseStatusInput | 'ALL'>('ALL');
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
@@ -38,9 +41,11 @@ export function PromisesTab({ customer }: { customer: PickedCustomer }) {
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Segmented label="Söz durumu" value={status} options={PROMISE_FILTERS} onChange={(v) => { setStatus(v); setPage(1); }} />
-        <PrimaryButton type="button" onClick={() => setCreating(true)}>
-          <PlusIcon className="h-4 w-4" /> Ödeme Sözü Ekle
-        </PrimaryButton>
+        {mayAdd && (
+          <PrimaryButton type="button" onClick={() => setCreating(true)}>
+            <PlusIcon className="h-4 w-4" /> Ödeme Sözü Ekle
+          </PrimaryButton>
+        )}
       </div>
       <PromiseAutoStatusAlert />
       {query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}

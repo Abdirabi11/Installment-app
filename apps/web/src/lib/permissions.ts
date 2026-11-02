@@ -36,9 +36,31 @@ export const canSeeCancelFile = (role: Role | undefined, status: string): boolea
 // branch.
 export const canEditCustomerIdentity = isFinance;
 
+// Branch daily work (client 2026-10-29: Banko and Şube Müdürü — view, new
+// customer, new file + first plan, notes / promises / tasks) and the
+// GENERAL_MANAGER. Not Muhasebe: §34 gives it Tahsilat kontrolü, Kasa /
+// banka işlemleri, Ekstre and Finansal raporlar only, so it reads these
+// records but does not create or change them.
+const BRANCH_WORK_ROLES: readonly Role[] = ['COLLECTION_AGENT', 'BRANCH_MANAGER', 'GENERAL_MANAGER'];
+const isBranchWork = (role: Role | undefined): boolean => !!role && BRANCH_WORK_ROLES.includes(role);
+
+// Yeni Müşteri (CREATE_CUSTOMER).
+export const canCreateCustomer = isBranchWork;
+// Yeni Alacak Dosyası and its first plan (CREATE_FILE, MANAGE_PLAN).
+export const canCreateFile = isBranchWork;
+// Görüşme Kaydet, Ödeme Sözü Ekle / Düzenle / İptal, Görev Ekle and
+// managing tasks — cancel, reassign (ADD_INTERACTION).
+export const canAddInteraction = isBranchWork;
+// A customer's home branch and Sorumlu Personel (REASSIGN_CUSTOMER).
+export const canReassignCustomer = isBranchWork;
+// Başla / Tamamla on a task: anyone who manages tasks, or the task's own
+// owner (WORK_OWN_TASK — Muhasebe may be assigned one).
+export const canWorkTask = (user: Pick<AuthUser, 'id' | 'role'> | null | undefined, task: { ownerId: string }): boolean =>
+  !!user && (isBranchWork(user.role) || (user.role === 'ACCOUNTING' && task.ownerId === user.id));
+
 // §13.1 shared customer profile: granting / revoking another branch's
-// access to a customer (MANAGE_CUSTOMER_BRANCH_ACCESS).
-const CUSTOMER_BRANCH_ACCESS_ROLES: readonly Role[] = ['ACCOUNTING', 'GENERAL_MANAGER'];
+// access to a customer (MANAGE_CUSTOMER_BRANCH_ACCESS) — the owner only.
+const CUSTOMER_BRANCH_ACCESS_ROLES: readonly Role[] = ['GENERAL_MANAGER'];
 export const canManageCustomerBranchAccess = (role: Role | undefined): boolean => !!role && CUSTOMER_BRANCH_ACCESS_ROLES.includes(role);
 
 // Vade değiştirme / borç azaltma / borç silme as change requests (client,

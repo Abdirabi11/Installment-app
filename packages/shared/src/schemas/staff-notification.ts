@@ -20,6 +20,14 @@ export const staffNotificationTypeSchema = z.enum([
   'PROMISE_BROKEN',
   'LEGAL_THRESHOLD',
   'TASK_OVERDUE',
+  // §34 Muhasebe "Tahsilat kontrolü" (client 2026-11-02; §39 names no
+  // recipient roles): one digest per user per day / night across every
+  // branch in the recipient's scope, with a per-branch breakdown — never one
+  // row per file. Recipients: DIGEST_RECIPIENT_ROLES (staffNotification
+  // .service).
+  'DUE_TODAY_SUMMARY',
+  'OVERDUE_SUMMARY',
+  'LEGAL_THRESHOLD_SUMMARY',
 ]);
 export type StaffNotificationType = z.infer<typeof staffNotificationTypeSchema>;
 
@@ -32,6 +40,9 @@ export const STAFF_NOTIFICATION_TYPE_LABELS: Readonly<Record<StaffNotificationTy
   PROMISE_BROKEN: 'Ödeme Sözü Tutulmadı',
   LEGAL_THRESHOLD: 'Hukuki Takip Eşiği Aşıldı',
   TASK_OVERDUE: 'Görev Gecikti',
+  DUE_TODAY_SUMMARY: 'Bugün Vadesi Gelenler',
+  OVERDUE_SUMMARY: 'Vadesi Geçenler',
+  LEGAL_THRESHOLD_SUMMARY: 'Hukuki Takip Eşiği Aşıldı',
 };
 
 // Where a click takes the user. The Banko Ekranı is the dashboard's
@@ -47,12 +58,16 @@ export const STAFF_NOTIFICATION_LINKS: Readonly<Record<StaffNotificationType, st
   PROMISE_BROKEN: '/promises',
   LEGAL_THRESHOLD: '/legal',
   TASK_OVERDUE: '/tasks',
+  // The dashboard's Banko Ekranı ("Bugün" tab), all branches for Muhasebe.
+  DUE_TODAY_SUMMARY: '/#banko',
+  OVERDUE_SUMMARY: '/overdue',
+  LEGAL_THRESHOLD_SUMMARY: '/legal',
 };
 
 const isoDaySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const minorUnitsStringSchema = z.string().regex(/^\d{1,18}$/);
 
-// DAILY_DUE_REMINDER (10:00 İstanbul): what is still open today, by effective
+// DAILY_DUE_REMINDER (08:30 İstanbul): what is still open today, by effective
 // due date (§8.1). AGENT — the files assigned to the recipient; BRANCH — the
 // whole branch, for its branch managers (unassignedPatientCount: patients
 // whose files have no agent, so nobody else was reminded about them).
@@ -130,7 +145,57 @@ export const taskOverduePayloadSchema = z.object({
 });
 export type TaskOverduePayload = z.infer<typeof taskOverduePayloadSchema>;
 
+// ── Muhasebe digests (client 2026-11-02) ──
+// Totals per currency (money is never summed across currencies); one entry
+// per branch with something in it, by branch name.
+const currencyTotalsSchema = z.array(z.object({ currency: z.string().regex(/^[A-Z]{3}$/), amount: minorUnitsStringSchema }));
+export const branchSummaryEntrySchema = z.object({
+  branchId: z.string().uuid(),
+  branchName: z.string(),
+  installmentCount: z.number().int().positive(),
+  fileCount: z.number().int().positive(),
+  totals: currencyTotalsSchema,
+});
+export type BranchSummaryEntry = z.infer<typeof branchSummaryEntrySchema>;
+
+// DUE_TODAY_SUMMARY (date = today) and OVERDUE_SUMMARY (date = yesterday,
+// the day the installments fell due): still-open installments by effective
+// due date (§8.1), ACTIVE files and plans.
+export const branchSummaryPayloadSchema = z.object({
+  date: isoDaySchema,
+  installmentCount: z.number().int().positive(),
+  fileCount: z.number().int().positive(),
+  totals: currencyTotalsSchema,
+  branches: z.array(branchSummaryEntrySchema),
+});
+export type BranchSummaryPayload = z.infer<typeof branchSummaryPayloadSchema>;
+
+// LEGAL_THRESHOLD_SUMMARY: the files that crossed the hukuki takip eşiği in
+// the night's run (first time for that plan version, for this recipient).
+// The body lists at most LEGAL_SUMMARY_BODY_MAX of them; all are here.
+export const LEGAL_SUMMARY_BODY_MAX = 20;
+export const legalThresholdSummaryFileSchema = z.object({
+  fileId: z.string().uuid(),
+  planId: z.string().uuid(),
+  fileNo: z.string(),
+  branchId: z.string().uuid(),
+  branchName: z.string(),
+  daysOverdue: z.number().int().positive(),
+  openBalance: minorUnitsStringSchema,
+  currency: z.string().regex(/^[A-Z]{3}$/),
+});
+export type LegalThresholdSummaryFile = z.infer<typeof legalThresholdSummaryFileSchema>;
+export const legalThresholdSummaryPayloadSchema = z.object({
+  date: isoDaySchema,
+  thresholdDays: z.number().int().positive(),
+  fileCount: z.number().int().positive(),
+  files: z.array(legalThresholdSummaryFileSchema),
+});
+export type LegalThresholdSummaryPayload = z.infer<typeof legalThresholdSummaryPayloadSchema>;
+
 export type StaffNotificationPayload =
+  | BranchSummaryPayload
+  | LegalThresholdSummaryPayload
   | DailyDueReminderPayload
   | ChangeRequestPendingPayload
   | ChangeRequestDecidedPayload
@@ -156,6 +221,11 @@ export const parseStaffNotificationPayload = (type: StaffNotificationType, paylo
       return legalThresholdPayloadSchema.parse(payload);
     case 'TASK_OVERDUE':
       return taskOverduePayloadSchema.parse(payload);
+    case 'DUE_TODAY_SUMMARY':
+    case 'OVERDUE_SUMMARY':
+      return branchSummaryPayloadSchema.parse(payload);
+    case 'LEGAL_THRESHOLD_SUMMARY':
+      return legalThresholdSummaryPayloadSchema.parse(payload);
   }
 };
 

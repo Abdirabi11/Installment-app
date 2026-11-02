@@ -10,9 +10,12 @@ import { TaskList } from '../../_components/crm/task-list';
 import { PrimaryButton } from '../../_components/crm/ui';
 
 import { describeApiError } from '@/lib/errors';
+import { canAddInteraction } from '@/lib/permissions';
 import { searchTasks } from '@/lib/task-api';
+import { useAuthStore } from '@/store/auth.store';
 
 export function TasksTab({ customer }: { customer: PickedCustomer }) {
+  const mayAdd = canAddInteraction(useAuthStore((s) => s.user?.role));
   const [creating, setCreating] = useState(false);
   const query = useQuery({
     queryKey: ['tasks', { customerId: customer.id, page: 1, pageSize: 100 }],
@@ -23,9 +26,11 @@ export function TasksTab({ customer }: { customer: PickedCustomer }) {
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-slate-500">Bu müşteri için planlanan takip işleri. Başla / Tamamla tek tıkla.</p>
-        <PrimaryButton type="button" onClick={() => setCreating(true)}>
-          <PlusIcon className="h-4 w-4" /> Görev Ekle
-        </PrimaryButton>
+        {mayAdd && (
+          <PrimaryButton type="button" onClick={() => setCreating(true)}>
+            <PlusIcon className="h-4 w-4" /> Görev Ekle
+          </PrimaryButton>
+        )}
       </div>
       {query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
       {query.isError && (

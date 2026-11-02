@@ -180,7 +180,7 @@ export type RevokeCustomerBranchAccessInput = z.infer<typeof revokeCustomerBranc
 
 // 409 CUSTOMER_ALREADY_EXISTS details: which identifier matched and where
 // the existing profile lives. customerId is present only when the caller
-// can already open that profile; otherwise they ask ACCOUNTING / GM for
+// can already open that profile; otherwise they ask the GM for
 // branch access, quoting customerNo.
 export type CustomerConflictField = 'nationalId' | 'taxNo' | 'phone';
 export type CustomerConflictDetails = {

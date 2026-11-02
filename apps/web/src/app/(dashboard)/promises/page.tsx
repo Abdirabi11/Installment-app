@@ -16,12 +16,15 @@ import { PROMISE_FILTERS } from '../customers/_components/promises-tab';
 
 import { describeApiError } from '@/lib/errors';
 import { useListFilters } from '@/lib/list-filters';
+import { canAddInteraction } from '@/lib/permissions';
 import { searchPromises } from '@/lib/promise-api';
+import { useAuthStore } from '@/store/auth.store';
 
 export default function PromisesPage() {
   const [status, setStatus] = useState<PromiseStatusInput | 'ALL'>('PENDING');
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
+  const mayAdd = canAddInteraction(useAuthStore((s) => s.user?.role));
   const pageSize = 20;
   const { filters, setFilters, rangeInvalid } = useListFilters(() => setPage(1));
   const query = useQuery({
@@ -38,9 +41,11 @@ export default function PromisesPage() {
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Ödeme Sözleri</h1>
           <p className="mt-1 text-sm text-slate-500">Müşterilerin verdiği ödeme sözleri ve sistemin değerlendirmesi.</p>
         </div>
-        <PrimaryButton type="button" onClick={() => setCreating(true)}>
-          <PlusIcon className="h-4 w-4" /> Yeni Ödeme Sözü
-        </PrimaryButton>
+        {mayAdd && (
+          <PrimaryButton type="button" onClick={() => setCreating(true)}>
+            <PlusIcon className="h-4 w-4" /> Yeni Ödeme Sözü
+          </PrimaryButton>
+        )}
       </div>
       <PromiseAutoStatusAlert />
       <Segmented label="Söz durumu" value={status} options={PROMISE_FILTERS} onChange={(v) => { setStatus(v); setPage(1); }} />

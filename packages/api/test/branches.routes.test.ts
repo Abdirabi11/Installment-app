@@ -112,7 +112,7 @@ describe('deleting branches', () => {
   it('refuses a branch whose only content is one customer (no foreign key guards Customer.branchId)', async () => {
     const created = await create(admin);
     const id = created.body['id'] as string;
-    const customer = await h.call(h.accounting, 'POST', '/customers', {
+    const customer = await h.call(gm, 'POST', '/customers', {
       customerNo: `${h.tag}-${randomUUID().slice(0, 6)}`,
       type: 'INDIVIDUAL',
       fullName: `${h.tag} Tek Müşteri`,
@@ -131,7 +131,7 @@ describe('deleting branches', () => {
   });
 
   it('a customer cannot be created in a branch that does not exist', async () => {
-    const res = await h.call(h.accounting, 'POST', '/customers', {
+    const res = await h.call(gm, 'POST', '/customers', {
       customerNo: `${h.tag}-${randomUUID().slice(0, 6)}`,
       type: 'INDIVIDUAL',
       fullName: `${h.tag} Hayalet`,

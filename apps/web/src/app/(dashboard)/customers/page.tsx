@@ -14,6 +14,8 @@ import { searchCustomers } from '@/lib/customer-api';
 import type { CustomerSearchParams } from '@/lib/customer-types';
 import { getApiErrorMessage } from '@/lib/errors';
 import { useListFilters } from '@/lib/list-filters';
+import { canCreateCustomer } from '@/lib/permissions';
+import { useAuthStore } from '@/store/auth.store';
 
 const RISK_LEVEL_LABELS: Record<RiskLevelInput, string> = {
   LOW: 'Düşük',
@@ -38,6 +40,7 @@ const SEARCH_MODE_CONFIG: Record<SearchMode, { label: string; placeholder: strin
 };
 
 export default function CustomersPage() {
+  const role = useAuthStore((s) => s.user?.role);
   const [searchMode, setSearchMode] = useState<SearchMode>('q');
   const [searchValue, setSearchValue] = useState('');
   const [submittedValue, setSubmittedValue] = useState('');
@@ -98,12 +101,14 @@ export default function CustomersPage() {
             </button>
           </p>
         )}
-        <Link
-          href="/customers/new"
-          className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
-        >
-          Yeni Müşteri
-        </Link>
+        {canCreateCustomer(role) && (
+          <Link
+            href="/customers/new"
+            className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+          >
+            Yeni Müşteri
+          </Link>
+        )}
       </div>
 
       <form onSubmit={handleSearch} className="flex flex-wrap items-end gap-4 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">

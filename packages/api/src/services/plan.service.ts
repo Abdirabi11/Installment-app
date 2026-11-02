@@ -18,7 +18,7 @@ import type { TraceContext } from '../middlewares/traceContext.js';
 import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
 import { writeAuditLog } from './audit.service.js';
-import { authorizeOperation } from './authorization.service.js';
+import { authorizeAnyOperation, authorizeOperation } from './authorization.service.js';
 import { fileScopeFilter } from './file.service.js';
 import { istanbulDate, localDateToJsDate, toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits, minorUnitsToDecimal } from './money.util.js';
@@ -31,10 +31,10 @@ const assertPlanAccess = (auth: AuthContext): void => {
   }
 };
 
-// Client decision (2026-10-29): branch staff may create and activate a
-// file's FIRST plan (MANAGE_PLAN); any plan for a file that already has, or
-// had, an activated plan is a replacement — REPLACE_PLAN, ACCOUNTING /
-// GENERAL_MANAGER only. "Had" counts: a plan cancelled with its file, or
+// Client decision (2026-10-29): a file's FIRST plan is branch work
+// (MANAGE_PLAN: branch staff and the GM — not Muhasebe); any plan for a
+// file that already has, or had, an activated plan is a replacement —
+// REPLACE_PLAN, ACCOUNTING / GENERAL_MANAGER only. "Had" counts: a plan cancelled with its file, or
 // completed or superseded, keeps its activatedAt. Checked before the
 // domain's own status rules, so branch staff get a 403 (audited) rather
 // than learning anything from a 422; ACCOUNTING / GM then meet those rules
@@ -51,9 +51,7 @@ const assertMayPlanFile = async (
     file.status === 'COMPLETED' ||
     file.status === 'WRITTEN_OFF' ||
     (await db.installmentPlan.count({ where: { fileId: file.id, activatedAt: { not: null } } })) > 0;
-  if (everActivated) {
-    await authorizeOperation(auth, 'REPLACE_PLAN', meta);
-  }
+  await authorizeOperation(auth, everActivated ? 'REPLACE_PLAN' : 'MANAGE_PLAN', meta);
 };
 
 export type PlanDto = {
@@ -151,7 +149,9 @@ export const createPlan = async (
   meta: { ip: string | null; userAgent: string | null },
 ): Promise<PlanDto> => {
   assertPlanAccess(auth);
-  await authorizeOperation(auth, 'MANAGE_PLAN', meta);
+  // Either tier, as at the route; assertMayPlanFile below enforces the one
+  // this file needs.
+  await authorizeAnyOperation(auth, ['MANAGE_PLAN', 'REPLACE_PLAN'], meta);
   // §13.1. Not under a lock: this only writes a DRAFT plan — no money moves
   // until activatePlan, which re-checks scope under the file lock.
   await assertFileInScope(prisma, auth, fileId);
@@ -325,7 +325,7 @@ export const activatePlan = async (
   now: Date,
 ): Promise<PlanDto> => {
   assertPlanAccess(auth);
-  await authorizeOperation(auth, 'MANAGE_PLAN', meta, now);
+  await authorizeAnyOperation(auth, ['MANAGE_PLAN', 'REPLACE_PLAN'], meta, now);
 
   const plan = await prisma.$transaction(async (tx) => {
     // Pessimistic row lock — serialises all activation attempts on this

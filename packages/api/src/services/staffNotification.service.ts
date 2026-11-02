@@ -1,6 +1,16 @@
-import { buildDailyDueDigests, type DigestStaffMember, type DueTodayInstallment, type LocalDate } from '@alacak-takip/domain';
+import {
+  buildDailyDueDigests,
+  dueTodaySummaryDigest,
+  legalThresholdSummaryDigest,
+  overdueSummaryDigest,
+  type DigestStaffMember,
+  type DueTodayInstallment,
+  type LocalDate,
+  type SummaryInstallment,
+} from '@alacak-takip/domain';
 import {
   formatMinorUnits,
+  type LegalThresholdSummaryFile,
   parseStaffNotificationPayload,
   STAFF_NOTIFICATION_LINKS,
   type StaffNotificationDto,
@@ -14,6 +24,7 @@ import { prisma } from '../db.js';
 import { emitToUser } from '../realtime/emitter.js';
 import type { AuthContext } from '../security/authContext.js';
 import { NotFoundError } from '../security/errors.js';
+import { fileScopeFilter } from './file.service.js';
 import { localDateToJsDate } from './localDate.util.js';
 import { decimalToMinorUnits } from './money.util.js';
 
@@ -32,7 +43,7 @@ export const toStaffNotificationDto = (n: StaffNotification): StaffNotificationD
   createdAt: n.createdAt.toISOString(),
 });
 
-// ══════════ Daily due reminder — 10:00 İstanbul (sweep queue) ══════════
+// ══════════ Daily due reminder — 08:30 İstanbul (sweep queue) ══════════
 // Today's open installments by effective due date (§8.1: a carried
 // remainder is owed on the date it moved to), on the plan in force of an
 // ACTIVE file — exactly what the Banko Ekranı's "Bugün" tab lists.
@@ -131,7 +142,7 @@ export const markAllStaffNotificationsRead = async (auth: AuthContext, now: Date
 
 // ══════════ §39 — the rest of the list ══════════
 // "Sistem aşağıdaki durumlarda kullanıcıya bildirim üretmelidir": besides
-// Vade bugün (the 10:00 digest above) and Yapılandırma onayı bekliyor
+// Vade bugün (the 08:30 digest above) and Yapılandırma onayı bekliyor
 // (change requests, changeRequest.service), these. Each row has a dedupe
 // key, inserted with skipDuplicates, and only new rows are pushed over the
 // socket — a re-run or retry notifies nobody twice. No patient names.
@@ -158,7 +169,7 @@ const managersByBranch = async (branchIds: string[]): Promise<Map<string, string
   return map;
 };
 
-// "Vade geçti" (10:00): the installments that fell overdue yesterday — owed
+// "Vade geçti" (08:30): the installments that fell overdue yesterday — owed
 // on yesterday's effective due date (§8.1) and still open, ACTIVE files and
 // plans. One digest per assigned agent (their files) and per branch manager
 // (their branch).
@@ -218,7 +229,7 @@ export const runOverdueDigest = async (today: LocalDate): Promise<number> => {
   );
 };
 
-// "Ödeme sözü bugün" (10:00): each PENDING promise due today, to its owner.
+// "Ödeme sözü bugün" (08:30): each PENDING promise due today, to its owner.
 export const runPromiseDueToday = async (today: LocalDate): Promise<number> => {
   const day = isoDay(today);
   const promises = await prisma.paymentPromise.findMany({
@@ -270,7 +281,7 @@ export const notifyPromiseBroken = async (promise: {
     },
   ]);
 
-// "Görev gecikti" (10:00): one digest per owner of the open tasks past their
+// "Görev gecikti" (08:30): one digest per owner of the open tasks past their
 // date.
 export const runTaskOverdueDigest = async (today: LocalDate): Promise<number> => {
   const day = isoDay(today);
@@ -339,6 +350,200 @@ export const notifyLegalThreshold = async (today: LocalDate, thresholdDays: numb
         dedupeKey: `legal-threshold-${r.planId}-${userId}`,
       });
     }
+  }
+  return insertAndPush(out);
+};
+
+// ══════════ Muhasebe digests — §34 "Tahsilat kontrolü" (client 2026-11-02) ══════════
+// §39 names no recipient roles; the client decided Muhasebe hears about the
+// collections it controls, as ONE digest per user per day (never one row
+// per file): Bugün vadesi gelen and Vadesi geçti at 08:30, Hukuki takip
+// eşiği aşıldı with the 00:15 pass. Görev gecikti needs nothing here — it
+// reaches whoever owns the task, Muhasebe included (runTaskOverdueDigest).
+//
+// Who: every ACTIVE user of these roles, each narrowed to their own §13.1
+// scope with the same fileScopeFilter every read uses. Adding the
+// GENERAL_MANAGER later is one line here.
+export const DIGEST_RECIPIENT_ROLES: readonly Role[] = [Role.ACCOUNTING];
+
+type DigestRecipient = { id: string; role: Role; branchId: string | null };
+
+const digestRecipients = async (): Promise<DigestRecipient[]> =>
+  prisma.user.findMany({
+    where: { isActive: true, role: { in: [...DIGEST_RECIPIENT_ROLES] } },
+    select: { id: true, role: true, branchId: true },
+    orderBy: { id: 'asc' },
+  });
+
+// The candidate files this recipient's scope lets them see; null = all of
+// them (an unrestricted scope needs no query).
+const visibleFileIds = async (user: DigestRecipient, fileIds: readonly string[]): Promise<Set<string> | null> => {
+  const scope = fileScopeFilter({ userId: user.id, role: user.role, branchId: user.branchId, sessionId: '' });
+  if (Object.keys(scope).length === 0) return null;
+  const rows = await prisma.receivableFile.findMany({ where: { AND: [scope, { id: { in: [...new Set(fileIds)] } }] }, select: { id: true } });
+  return new Set(rows.map((r) => r.id));
+};
+
+const branchNamesOf = async (branchIds: readonly string[]): Promise<Map<string, string>> => {
+  const rows = await prisma.branch.findMany({ where: { id: { in: [...new Set(branchIds)] } }, select: { id: true, name: true } });
+  return new Map(rows.map((b) => [b.id, b.name]));
+};
+
+const summaryRowSchema = z.object({
+  fileId: z.string().uuid(),
+  branchId: z.string().uuid(),
+  currency: z.string(),
+  remaining: z.instanceof(Prisma.Decimal),
+});
+
+// Still-open installments whose effective due date (§8.1:
+// COALESCE(carriedDueDate, dueDate)) is `day`, on the ACTIVE plan of an
+// ACTIVE file — the same rule as readDueToday / runOverdueDigest.
+const readOpenDueOn = async (day: string): Promise<SummaryInstallment[]> => {
+  const rows = await prisma.$queryRaw`
+    SELECT f.id AS "fileId", f."branchId" AS "branchId", f.currency AS currency, (i.amount - i."paidAmount") AS remaining
+    FROM "Installment" i
+    JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
+    JOIN "ReceivableFile" f ON f.id = p."fileId" AND f.status = 'ACTIVE'
+    WHERE i.status <> 'CANCELLED'
+      AND i.amount > i."paidAmount"
+      AND COALESCE(i."carriedDueDate", i."dueDate") = ${day}::date
+  `;
+  return z
+    .array(summaryRowSchema)
+    .parse(rows)
+    .map((r) => ({ fileId: r.fileId, branchId: r.branchId, currency: r.currency, remaining: decimalToMinorUnits(r.remaining) }));
+};
+
+export type AccountingDailyDigestsResult = { recipients: number; dueToday: number; overdue: number };
+
+// 08:30: Bugün vadesi gelen (today) and Vadesi geçti (yesterday). One row
+// per (type, day, user) by dedupeKey; a re-run or retry inserts and pushes
+// nothing new.
+export const runAccountingDailyDigests = async (today: LocalDate): Promise<AccountingDailyDigestsResult> => {
+  const todayIso = isoDay(today);
+  const yesterdayIso = new Date(Date.UTC(today.year, today.month - 1, today.day - 1)).toISOString().slice(0, 10);
+  const recipients = await digestRecipients();
+  if (recipients.length === 0) return { recipients: 0, dueToday: 0, overdue: 0 };
+
+  const [dueRows, overdueRows] = await Promise.all([readOpenDueOn(todayIso), readOpenDueOn(yesterdayIso)]);
+  if (dueRows.length === 0 && overdueRows.length === 0) return { recipients: recipients.length, dueToday: 0, overdue: 0 };
+  const names = await branchNamesOf([...dueRows, ...overdueRows].map((r) => r.branchId));
+  const allFileIds = [...dueRows, ...overdueRows].map((r) => r.fileId);
+
+  const due: NewNotification[] = [];
+  const overdue: NewNotification[] = [];
+  for (const user of recipients) {
+    const visible = await visibleFileIds(user, allFileIds);
+    const mine = (rows: SummaryInstallment[]): SummaryInstallment[] => (visible === null ? rows : rows.filter((r) => visible.has(r.fileId)));
+    const d = dueTodaySummaryDigest(todayIso, mine(dueRows), names);
+    if (d) {
+      due.push({
+        userId: user.id,
+        type: 'DUE_TODAY_SUMMARY',
+        title: d.title,
+        body: d.body,
+        link: STAFF_NOTIFICATION_LINKS.DUE_TODAY_SUMMARY,
+        payload: d.payload,
+        dedupeKey: `due-today-summary-${todayIso}-${user.id}`,
+      });
+    }
+    const o = overdueSummaryDigest(yesterdayIso, mine(overdueRows), names);
+    if (o) {
+      overdue.push({
+        userId: user.id,
+        type: 'OVERDUE_SUMMARY',
+        title: o.title,
+        body: o.body,
+        link: STAFF_NOTIFICATION_LINKS.OVERDUE_SUMMARY,
+        payload: o.payload,
+        // Keyed by the day it was sent (today), like every daily digest.
+        dedupeKey: `overdue-summary-${todayIso}-${user.id}`,
+      });
+    }
+  }
+  return { recipients: recipients.length, dueToday: await insertAndPush(due), overdue: await insertAndPush(overdue) };
+};
+
+const legalSummaryRowSchema = z.object({
+  fileId: z.string().uuid(),
+  planId: z.string().uuid(),
+  fileNo: z.string(),
+  branchId: z.string().uuid(),
+  currency: z.string(),
+  maxDays: z.number().int(),
+  openBalance: z.instanceof(Prisma.Decimal),
+});
+
+// The plan versions already reported to this user in an earlier digest —
+// so each file (per plan version, as for notifyLegalThreshold) is in one
+// digest only: "crossing" means first seen past the threshold.
+const reportedLegalPlans = async (userId: string): Promise<Set<string>> => {
+  const rows = await prisma.$queryRaw<Array<{ planId: string }>>`
+    SELECT DISTINCT f->>'planId' AS "planId"
+    FROM "StaffNotification" n
+    CROSS JOIN LATERAL jsonb_array_elements(n.payload->'files') f
+    WHERE n."userId" = ${userId}::uuid AND n.type = 'LEGAL_THRESHOLD_SUMMARY'
+  `;
+  return new Set(rows.map((r) => r.planId));
+};
+
+// 00:15, after the task pass: ONE digest per user per night of the files
+// that crossed the hukuki takip eşiği (the last §20 class), with each one's
+// open balance. Same candidate rule as notifyLegalThreshold.
+export const runLegalThresholdDigest = async (today: LocalDate, thresholdDays: number): Promise<number> => {
+  const day = isoDay(today);
+  const recipients = await digestRecipients();
+  if (recipients.length === 0) return 0;
+  const rows = z.array(legalSummaryRowSchema).parse(
+    await prisma.$queryRaw`
+      WITH late AS (
+        SELECT f.id AS "fileId", p.id AS "planId", f."fileNo", f."branchId", f.currency,
+          MAX(${day}::date - COALESCE(i."carriedDueDate", i."dueDate"))::int AS "maxDays"
+        FROM "Installment" i
+        JOIN "InstallmentPlan" p ON p.id = i."planId" AND p.status = 'ACTIVE'
+        JOIN "ReceivableFile" f ON f.id = p."fileId" AND f.status = 'ACTIVE'
+        WHERE i.status IN ('OVERDUE', 'PARTIAL_OVERDUE')
+        GROUP BY f.id, p.id
+        HAVING MAX(${day}::date - COALESCE(i."carriedDueDate", i."dueDate")) >= ${thresholdDays}
+      )
+      SELECT l.*, (
+        SELECT COALESCE(SUM(i.amount - i."paidAmount"), 0)
+        FROM "Installment" i
+        WHERE i."planId" = l."planId" AND i.status <> 'CANCELLED'
+      ) AS "openBalance"
+      FROM late l
+    `,
+  );
+  if (rows.length === 0) return 0;
+  const names = await branchNamesOf(rows.map((r) => r.branchId));
+
+  const out: NewNotification[] = [];
+  for (const user of recipients) {
+    const [visible, reported] = await Promise.all([visibleFileIds(user, rows.map((r) => r.fileId)), reportedLegalPlans(user.id)]);
+    const files: LegalThresholdSummaryFile[] = rows
+      .filter((r) => (visible === null || visible.has(r.fileId)) && !reported.has(r.planId))
+      .map((r) => ({
+        fileId: r.fileId,
+        planId: r.planId,
+        fileNo: r.fileNo,
+        branchId: r.branchId,
+        branchName: names.get(r.branchId) ?? '',
+        daysOverdue: r.maxDays,
+        openBalance: decimalToMinorUnits(r.openBalance).toString(),
+        currency: r.currency,
+      }));
+    const d = legalThresholdSummaryDigest(day, thresholdDays, files);
+    if (!d) continue;
+    out.push({
+      userId: user.id,
+      type: 'LEGAL_THRESHOLD_SUMMARY',
+      title: d.title,
+      body: d.body,
+      link: STAFF_NOTIFICATION_LINKS.LEGAL_THRESHOLD_SUMMARY,
+      payload: d.payload,
+      dedupeKey: `legal-threshold-summary-${day}-${user.id}`,
+    });
   }
   return insertAndPush(out);
 };

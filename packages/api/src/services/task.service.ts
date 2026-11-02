@@ -4,6 +4,7 @@ import { Role, type CollectionTask, type Prisma } from '@prisma/client';
 import { prisma } from '../db.js';
 import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
+import { authorizeOperation, isRoleEligible } from './authorization.service.js';
 import { fileScopeFilter } from './file.service.js';
 import { calendarDayRange, localDateToJsDate } from './localDate.util.js';
 
@@ -104,8 +105,12 @@ const assertValidTaskOwner = async (ownerId: string, fileId: string): Promise<vo
   }
 };
 
-export const createTask = async (auth: AuthContext, input: CreateTaskInput): Promise<TaskDto> => {
+type Meta = { ip: string | null; userAgent: string | null };
+
+export const createTask = async (auth: AuthContext, input: CreateTaskInput, meta: Meta): Promise<TaskDto> => {
   assertTaskAccess(auth);
+  // ADD_INTERACTION, as at the route (not Muhasebe).
+  await authorizeOperation(auth, 'ADD_INTERACTION', meta);
 
   const file = await prisma.receivableFile.findFirst({ where: { id: input.fileId, ...fileScopeFilter(auth) } });
   if (!file || file.customerId !== input.customerId) {
@@ -128,13 +133,29 @@ export const createTask = async (auth: AuthContext, input: CreateTaskInput): Pro
   return toTaskDto(task);
 };
 
+// Starting or completing a task the caller owns — the whole of what
+// WORK_OWN_TASK allows. Anything else (cancel, reassign, priority, someone
+// else's task) is ADD_INTERACTION.
+const isOwnTaskWork = (auth: AuthContext, task: CollectionTask, input: UpdateTaskInput): boolean =>
+  task.ownerId === auth.userId &&
+  input.ownerId === undefined &&
+  input.priority === undefined &&
+  (input.status === 'IN_PROGRESS' || input.status === 'DONE');
+
 export const updateTask = async (
   auth: AuthContext,
   taskId: string,
   input: UpdateTaskInput,
   now: Date,
+  meta: Meta,
 ): Promise<TaskDto> => {
   assertTaskAccess(auth);
+  // A role without ADD_INTERACTION (Muhasebe) gets no further than this
+  // unless the request is plain work on its own task — checked again below
+  // against the stored owner.
+  if (!isRoleEligible(auth, 'ADD_INTERACTION') && !isRoleEligible(auth, 'WORK_OWN_TASK')) {
+    await authorizeOperation(auth, 'ADD_INTERACTION', meta, now);
+  }
 
   const task = await prisma.collectionTask.findUnique({ where: { id: taskId } });
   if (!task) {
@@ -145,6 +166,8 @@ export const updateTask = async (
   if (!file) {
     throw new NotFoundError('Task not found');
   }
+
+  await authorizeOperation(auth, isOwnTaskWork(auth, task, input) ? 'WORK_OWN_TASK' : 'ADD_INTERACTION', meta, now);
 
   if (task.status === 'DONE' || task.status === 'CANCELLED') {
     throw new DomainError('TASK_ALREADY_CLOSED', `Cannot update a task with status ${task.status}`);

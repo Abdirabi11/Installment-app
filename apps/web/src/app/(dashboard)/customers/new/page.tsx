@@ -16,6 +16,7 @@ import { MaskedPiiInput } from '../_components/masked-pii-input';
 import { createCustomer } from '@/lib/customer-api';
 import { blankToUndefined } from '@/lib/form-values';
 import { newIdempotencyKey } from '@/lib/idempotency';
+import { canCreateCustomer } from '@/lib/permissions';
 import { useAuthStore } from '@/store/auth.store';
 
 const CUSTOMER_TYPE_LABELS: Record<'INDIVIDUAL' | 'COMPANY', string> = {
@@ -72,6 +73,11 @@ export default function NewCustomerPage() {
   const onSubmit = handleSubmit((values) => {
     mutation.mutate(values);
   });
+
+  // Not Muhasebe (CREATE_CUSTOMER): the API refuses it too.
+  if (user && !canCreateCustomer(user.role)) {
+    return <p className="text-sm text-slate-500">Yeni müşteri kaydı şube personeli veya Genel Yönetici tarafından yapılır.</p>;
+  }
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-6">

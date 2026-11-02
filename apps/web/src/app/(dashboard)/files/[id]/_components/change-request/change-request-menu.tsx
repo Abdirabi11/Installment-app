@@ -1,12 +1,13 @@
 'use client';
 
-import { CHANGE_REQUEST_KIND_LABELS, type ChangeRequestKind } from '@alacak-takip/shared';
+import type { ChangeRequestKind } from '@alacak-takip/shared';
 import { useEffect, useRef, useState } from 'react';
 
 import { ChangeRequestDialog } from './change-request-dialog';
 
+import { changeActionLabel } from '@/lib/change-request-rules';
 import type { ReceivableFileItem } from '@/lib/file-types';
-import { canRequestChange } from '@/lib/permissions';
+import { canApproveChange, canRequestChange } from '@/lib/permissions';
 import type { Plan } from '@/lib/plan-types';
 import { useAuthStore } from '@/store/auth.store';
 
@@ -60,7 +61,7 @@ export function ChangeRequestMenu({ file, plan, hasPending, onDone }: { file: Re
               }}
               className={`block w-full px-3 py-2 text-left text-sm hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 ${k === 'DEBT_WRITE_OFF' ? 'text-red-700' : 'text-slate-700'}`}
             >
-              {CHANGE_REQUEST_KIND_LABELS[k]} Talebi
+              {changeActionLabel(k, canApproveChange(user, k))}
             </button>
           ))}
         </div>

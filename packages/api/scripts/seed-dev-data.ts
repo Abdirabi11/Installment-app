@@ -678,6 +678,7 @@ const seedCrm = async (org: Org, files: SeededFile[]) => {
       f.agent.auth,
       createPromiseSchema.parse({ customerId: f.customerId, fileId: f.id, interviewAt: ld(interview), promisedAt: ld(due), amount: amount.toString(), currency: 'TRY', channel, ...(note ? { note } : {}) }),
       undefined,
+      META,
     );
     promises++;
     return p;
@@ -688,6 +689,7 @@ const seedCrm = async (org: Org, files: SeededFile[]) => {
       (by ?? f.agent).auth,
       createInteractionSchema.parse({ customerId: f.customerId, fileId: f.id, channel, outcome, ...(note ? { note } : {}), occurredAt: at(day, hh, Math.floor(rand() * 60)).toISOString() }),
       NOW,
+      META,
     );
     interactions++;
   };
@@ -753,7 +755,7 @@ const seedCrm = async (org: Org, files: SeededFile[]) => {
   // Manual tasks: some open, one in progress, some done.
   const task = async (f: SeededFile | undefined, type: string, due: number, priority: string, owner?: Actor) => {
     if (!f) return null;
-    const t = await createTask(f.agent.auth, createTaskSchema.parse({ customerId: f.customerId, fileId: f.id, type, dueDate: ld(due), ownerId: (owner ?? f.agent).id, priority }));
+    const t = await createTask(f.agent.auth, createTaskSchema.parse({ customerId: f.customerId, fileId: f.id, type, dueDate: ld(due), ownerId: (owner ?? f.agent).id, priority }), META);
     tasks++;
     return t;
   };
@@ -762,11 +764,11 @@ const seedCrm = async (org: Org, files: SeededFile[]) => {
   await task(ahmet, 'PROMISE_FOLLOWUP', 5, 'HIGH');
   await task(ibrahim, 'DOCUMENT_REQUEST', 1, 'NORMAL');
   const inProgress = await task(ege, 'PROMISE_FOLLOWUP', 0, 'NORMAL');
-  if (ege && inProgress) await updateTask(ege.agent.auth, inProgress.id, { status: 'IN_PROGRESS' }, NOW);
+  if (ege && inProgress) await updateTask(ege.agent.auth, inProgress.id, { status: 'IN_PROGRESS' }, NOW, META);
   const done1 = await task(fatma, 'PROMISE_FOLLOWUP', -6, 'NORMAL');
-  if (fatma && done1) await updateTask(fatma.agent.auth, done1.id, { status: 'DONE' }, at(-5, 12));
+  if (fatma && done1) await updateTask(fatma.agent.auth, done1.id, { status: 'DONE' }, at(-5, 12), META);
   const done2 = await task(huseyin, 'OVERDUE_CALL', -12, 'LOW');
-  if (huseyin && done2) await updateTask(huseyin.agent.auth, done2.id, { status: 'DONE' }, at(-12, 17));
+  if (huseyin && done2) await updateTask(huseyin.agent.auth, done2.id, { status: 'DONE' }, at(-12, 17), META);
 
   console.log(`• ${interactions} interactions, ${promises} promises (1 cancelled), ${tasks} manual tasks`);
 };

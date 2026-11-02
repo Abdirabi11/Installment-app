@@ -90,8 +90,8 @@ const COMMON_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   // §13.1 customer identity & single-branch rule.
   CUSTOMER_ALREADY_EXISTS: 'Bu kimlik numarası veya telefon başka bir müşteriye kayıtlı.',
   CUSTOMER_NO_TAKEN: 'Bu müşteri numarası zaten kullanılıyor.',
-  CUSTOMER_BRANCH_NOT_AUTHORIZED: 'Bu şubenin müşteriye erişimi yok. Dosya açmak için Muhasebe veya Genel Müdür’den şube erişimi isteyin.',
-  SHARED_CUSTOMER_HOME_LOCKED: 'Paylaşılan bir müşterinin şubesini veya sorumlusunu yalnızca ana şube, Muhasebe veya Genel Müdür değiştirebilir.',
+  CUSTOMER_BRANCH_NOT_AUTHORIZED: 'Bu şubenin müşteriye erişimi yok. Dosya açmak için Genel Müdür’den şube erişimi isteyin.',
+  SHARED_CUSTOMER_HOME_LOCKED: 'Paylaşılan bir müşterinin şubesini veya sorumlusunu yalnızca ana şube veya Genel Müdür değiştirebilir.',
   BRANCH_ACCESS_HOME_BRANCH: 'Bu şube zaten müşterinin ana şubesi.',
   BRANCH_ACCESS_ALREADY_GRANTED: 'Bu şubenin müşteriye erişimi zaten var.',
   BRANCH_ACCESS_ALREADY_REVOKED: 'Bu erişim zaten kaldırılmış.',

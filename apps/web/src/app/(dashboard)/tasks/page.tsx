@@ -14,7 +14,9 @@ import { DateRangeError, ListFilterFields } from '../_components/filters/list-fi
 
 import { describeApiError } from '@/lib/errors';
 import { useListFilters } from '@/lib/list-filters';
+import { canAddInteraction } from '@/lib/permissions';
 import { searchTasks } from '@/lib/task-api';
+import { useAuthStore } from '@/store/auth.store';
 
 const FILTERS: ReadonlyArray<{ value: TaskStatusInput | 'ALL'; label: string }> = [
   { value: 'ALL', label: 'Tümü' },
@@ -27,6 +29,7 @@ const FILTERS: ReadonlyArray<{ value: TaskStatusInput | 'ALL'; label: string }> 
 export default function TasksPage() {
   const [status, setStatus] = useState<TaskStatusInput | 'ALL'>('ALL');
   const [creating, setCreating] = useState(false);
+  const mayAdd = canAddInteraction(useAuthStore((s) => s.user?.role));
   const { filters, setFilters, rangeInvalid } = useListFilters();
   const query = useQuery({
     queryKey: ['tasks', { status, ...filters, page: 1, pageSize: 100 }],
@@ -42,9 +45,11 @@ export default function TasksPage() {
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Görevler</h1>
           <p className="mt-1 text-sm text-slate-500">Gecikmişler önce. Başla ve Tamamla tek tıkla.</p>
         </div>
-        <PrimaryButton type="button" onClick={() => setCreating(true)}>
-          <PlusIcon className="h-4 w-4" /> Yeni Görev
-        </PrimaryButton>
+        {mayAdd && (
+          <PrimaryButton type="button" onClick={() => setCreating(true)}>
+            <PlusIcon className="h-4 w-4" /> Yeni Görev
+          </PrimaryButton>
+        )}
       </div>
       <Segmented label="Görev durumu" value={status} options={FILTERS} onChange={setStatus} />
       <div className="flex flex-wrap items-end gap-4 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">

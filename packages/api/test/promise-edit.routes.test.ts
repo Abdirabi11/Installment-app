@@ -54,13 +54,28 @@ const row = (id: string) => h.prisma.paymentPromise.findUniqueOrThrow({ where: {
 const audits = (id: string, action: string) => h.prisma.auditLog.findMany({ where: { entityType: 'PaymentPromise', entityId: id, action }, orderBy: { id: 'asc' } });
 
 describe('who may edit (§34 "Ödeme sözü alma")', () => {
-  it.each(['agent', 'manager', 'accounting', 'gm'] as const)('%s edits a PENDING promise in scope', async (who) => {
+  it.each(['agent', 'manager', 'gm'] as const)('%s edits a PENDING promise in scope', async (who) => {
     const file = await createActiveFile(h, '90000', PLAN);
     const p = await newPromise(file);
     const res = await edit(h[who], p, { promisedAt: day(8), amount: '15000', channel: 'WHATSAPP' });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body).toMatchObject({ status: 'PENDING', amount: '15000', channel: 'WHATSAPP', edited: true });
     expect((await row(p.id)).promisedAt.toISOString().slice(0, 10)).toBe(isoDay(day(8)));
+  });
+
+  // Muhasebe reads promises but does not take, edit or cancel them (§34;
+  // client 2026-11-02).
+  it('accounting: 403 on edit and on cancel, nothing changed', async () => {
+    const file = await createActiveFile(h, '90000', PLAN);
+    const p = await newPromise(file);
+    const res = await edit(h.accounting, p, { amount: '5000' });
+    expect(res.status).toBe(403);
+    expect(res.body.error?.code).toBe('ROLE_NOT_ELIGIBLE');
+    const cancel = await h.call(h.accounting, 'PATCH', `/promises/${p.id}`, { status: 'CANCELLED', note: 'Müşteri vazgeçti' });
+    expect(cancel.status).toBe(403);
+    const after = await row(p.id);
+    expect(after.amount.toString()).toBe('100');
+    expect(after.status).toBe('PENDING');
   });
 
   it('a branch manager of another branch: 404, nothing changed', async () => {

@@ -21,7 +21,7 @@ export const searchInteractionsHandler = async (req: Request, res: Response): Pr
 
 export const createInteractionHandler = async (req: Request, res: Response): Promise<void> => {
   const auth = requireAuth(req);
-  res.status(201).json(await createInteraction(auth, req.body as CreateInteractionInput, new Date()));
+  res.status(201).json(await createInteraction(auth, req.body as CreateInteractionInput, new Date(), { ip: req.ip ?? null, userAgent: req.header('user-agent') ?? null }));
 };
 
 // null while AI_ASSIST_ENABLED=false (KVKK gate, Q9): the route answers 503

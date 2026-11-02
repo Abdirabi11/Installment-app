@@ -132,6 +132,9 @@ export default function DashboardPage() {
         <>
           <ExecutiveSummary dateFrom={filters.dateFrom} dateTo={filters.dateTo} view={view} />
           {user.role === 'BRANCH_MANAGER' && <FrontDeskPanel scope="branch" />}
+          {/* §34 Muhasebe "Tahsilat kontrolü": every branch — where its
+              08:30 "Bugün vadesi gelen" digest links (/#banko). */}
+          {user.role === 'ACCOUNTING' && <FrontDeskPanel scope="all" />}
           <h2 className="mt-4 border-t border-slate-200 pt-6 text-lg font-semibold text-slate-900">Detaylı Göstergeler</h2>
         </>
       )}

@@ -10,6 +10,8 @@ import { ReceivableTypeBadge } from '../../_components/receivable-type-badge';
 import { searchFiles } from '@/lib/file-api';
 import { getApiErrorMessage } from '@/lib/errors';
 import { formatMinorUnits } from '@/lib/money-format';
+import { canCreateFile } from '@/lib/permissions';
+import { useAuthStore } from '@/store/auth.store';
 
 const STATUS_LABELS: Record<FileStatusInput, string> = {
   DRAFT: 'Taslak',
@@ -20,6 +22,7 @@ const STATUS_LABELS: Record<FileStatusInput, string> = {
 };
 
 export function FilesTab({ customerId }: { customerId: string }) {
+  const role = useAuthStore((s) => s.user?.role);
   const [page, setPage] = useState(1);
   const pageSize = 10;
 
@@ -30,14 +33,16 @@ export function FilesTab({ customerId }: { customerId: string }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex justify-end">
-        <Link
-          href={`/customers/${customerId}/files/new`}
-          className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
-        >
-          Yeni Alacak Dosyası
-        </Link>
-      </div>
+      {canCreateFile(role) && (
+        <div className="flex justify-end">
+          <Link
+            href={`/customers/${customerId}/files/new`}
+            className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+          >
+            Yeni Alacak Dosyası
+          </Link>
+        </div>
+      )}
 
       {query.isPending && <p className="text-sm text-slate-500">Yükleniyor…</p>}
       {query.isError && (

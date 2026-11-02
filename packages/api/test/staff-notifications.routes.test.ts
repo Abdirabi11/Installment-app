@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createActiveFile, post, setupHarness, type Harness } from './support/moneyHarness.js';
 
-// §39 the header bell: the 10:00 daily due reminder (runDailyDueReminder,
+// §39 the header bell: the 08:30 daily due reminder (runDailyDueReminder,
 // the sweep queue's daily-due-reminder job) and the caller's own inbox.
 // Real Postgres; the harness branch is this suite's own, so its counts are
 // exact even though the job runs over the whole test database.

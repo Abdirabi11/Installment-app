@@ -901,6 +901,11 @@ enum StaffNotificationType {
   PROMISE_BROKEN
   LEGAL_THRESHOLD
   TASK_OVERDUE
+  // §34 Muhasebe "Tahsilat kontrolü" (client 2026-11-02): one digest per
+  // user per day/night across the recipient's scope, per-branch breakdown.
+  DUE_TODAY_SUMMARY
+  OVERDUE_SUMMARY
+  LEGAL_THRESHOLD_SUMMARY
 }
 
 model StaffNotification {

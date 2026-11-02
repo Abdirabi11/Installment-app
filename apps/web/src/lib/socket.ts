@@ -187,7 +187,7 @@ export const useExportReadyNotifications = (onReady: (payload: ExportReadyPayloa
   }, [accessToken, onReady]);
 };
 
-// §39 — the 10:00 daily due reminder (worker.ts → staffNotification.service)
+// §39 — the 08:30 daily due reminder (worker.ts → staffNotification.service)
 // arrives on `user:${id}` as notification:new. Like export:ready there is no
 // room to join (every connection is in its own user room); the bell just
 // refetches its list so the badge and dropdown show the new row at once.

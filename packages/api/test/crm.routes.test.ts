@@ -82,9 +82,11 @@ describe('interactions', () => {
     expect((await h.call(otherAgent, 'POST', '/interactions', body)).status).toBe(404);
     expect((await h.call(foreignAgent, 'POST', '/interactions', body)).status).toBe(404);
     expect((await h.call(admin, 'POST', '/interactions', body)).status).toBe(403);
-    // The manager (branch) and accounting (all) can.
+    // The manager (branch) and the GM (all) can; Muhasebe only reads (§34).
     expect((await h.call(h.manager, 'POST', '/interactions', body)).status).toBe(201);
-    expect((await h.call(h.accounting, 'POST', '/interactions', body)).status).toBe(201);
+    expect((await h.call(h.gm, 'POST', '/interactions', body)).status).toBe(201);
+    expect((await h.call(h.accounting, 'POST', '/interactions', body)).status).toBe(403);
+    expect(((await h.call(h.accounting, 'GET', `/interactions?customerId=${h.customer.id}`)).body['items'] as unknown[]).length).toBe(2);
     expect(((await h.call(h.agent, 'GET', `/interactions?customerId=${h.customer.id}`)).body['items'] as unknown[]).length).toBe(2);
     // Two entries exist; out of scope, they are simply not there.
     expect(((await h.call(otherAgent, 'GET', `/interactions?customerId=${h.customer.id}`)).body['items'] as unknown[]).length).toBe(0);

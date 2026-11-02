@@ -6,6 +6,7 @@ import { prisma } from '../db.js';
 import type { TraceContext } from '../middlewares/traceContext.js';
 import type { AuthContext } from '../security/authContext.js';
 import { ConflictError, DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
+import { isRoleEligible } from './authorization.service.js';
 import { assertAssignableInBranch } from './assignee.util.js';
 import { writeAuditLog } from './audit.service.js';
 import { lockBranchForReference } from './branch.service.js';
@@ -14,7 +15,7 @@ import { customerScopeFilter } from './customer.service.js';
 // ══════════ §13.1 shared customer profile (client, 2026-10) ══════════
 // A customer has one home branch. When the patient walks into another
 // branch, that branch cannot register them again (TCKN / VKN / phone are
-// unique); ACCOUNTING or GENERAL_MANAGER grants it access to the existing
+// unique); the GENERAL_MANAGER grants it access to the existing
 // profile instead, and it then opens its own receivable file. A grant is
 // never deleted: a revoke stamps revokedAt (a trigger refuses anything
 // else), so who could see a patient, and when, stays answerable.
@@ -106,9 +107,10 @@ const lockCustomer = async (tx: Prisma.TransactionClient, customerId: string): P
 
 const assertOverrideRole = (auth: AuthContext): void => {
   // rbacMiddleware already gates the route (MANAGE_CUSTOMER_BRANCH_ACCESS);
-  // repeated here so the service cannot be reached by another path without it.
-  if (auth.role !== Role.ACCOUNTING && auth.role !== Role.GENERAL_MANAGER) {
-    throw new ForbiddenError('Only ACCOUNTING or GENERAL_MANAGER can manage customer branch access', 'ROLE_NOT_ELIGIBLE');
+  // repeated here — from the same matrix — so the service cannot be reached
+  // by another path without it.
+  if (!isRoleEligible(auth, 'MANAGE_CUSTOMER_BRANCH_ACCESS')) {
+    throw new ForbiddenError('Only the GENERAL_MANAGER can manage customer branch access', 'ROLE_NOT_ELIGIBLE');
   }
 };
 

@@ -20,7 +20,9 @@ import { searchFiles } from '@/lib/file-api';
 import { searchInteractions } from '@/lib/interaction-api';
 import type { Interaction } from '@/lib/interaction-types';
 import { searchPromises } from '@/lib/promise-api';
+import { canAddInteraction } from '@/lib/permissions';
 import { searchTasks } from '@/lib/task-api';
+import { useAuthStore } from '@/store/auth.store';
 
 const DOT: Record<InteractionOutcomeInput, string> = {
   PROMISE_GIVEN: 'bg-emerald-500',
@@ -40,6 +42,7 @@ const PAGE_SIZE = 20;
 // §43: "What has been done to collect this debt, by whom, and when?" —
 // answered at a glance (summary) and in full (timeline, newest first).
 export function InteractionsTab({ customer }: { customer: PickedCustomer }) {
+  const mayLog = canAddInteraction(useAuthStore((s) => s.user?.role));
   const [logging, setLogging] = useState(false);
   const [promiseFrom, setPromiseFrom] = useState<{ channel: ChannelInput; fileId: string; ai: AiFollowUp | null } | null>(null);
   // The AI's suggested follow-up task, offered after the interaction (and
@@ -125,9 +128,11 @@ export function InteractionsTab({ customer }: { customer: PickedCustomer }) {
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold text-slate-900">Görüşme geçmişi</h2>
-        <PrimaryButton type="button" onClick={() => setLogging(true)}>
-          <PlusIcon className="h-4 w-4" /> Görüşme Kaydet
-        </PrimaryButton>
+        {mayLog && (
+          <PrimaryButton type="button" onClick={() => setLogging(true)}>
+            <PlusIcon className="h-4 w-4" /> Görüşme Kaydet
+          </PrimaryButton>
+        )}
       </div>
 
       {flash && (

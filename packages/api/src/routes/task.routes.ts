@@ -5,7 +5,7 @@ import { createTaskHandler, searchTasksHandler, updateTaskHandler } from '../han
 import { authMiddleware } from '../middlewares/auth.middleware.js';
 import { idempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { globalApiRateLimiter } from '../middlewares/rateLimit.middleware.js';
-import { rbacMiddleware } from '../middlewares/rbac.middleware.js';
+import { rbacAnyMiddleware, rbacMiddleware } from '../middlewares/rbac.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
 
 export const taskRouter: RouterType = Router();
@@ -32,11 +32,13 @@ taskRouter.post(
   createTaskHandler,
 );
 
+// ADD_INTERACTION manages any task in scope; WORK_OWN_TASK only starts or
+// completes one's own (Muhasebe). task.service enforces which applies.
 taskRouter.patch(
   '/tasks/:id',
   authMiddleware,
   globalApiRateLimiter,
-  rbacMiddleware('ADD_INTERACTION'),
+  rbacAnyMiddleware('ADD_INTERACTION', 'WORK_OWN_TASK'),
   validate({ params: idParamSchema }),
   idempotencyMiddleware,
   validate({ body: updateTaskSchema }),

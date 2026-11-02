@@ -9,7 +9,9 @@ export const SWEEP_SCHEDULE = [
   { name: 'nightly-reconciliation', pattern: '0 2 * * *' },
   { name: 'idempotency-gc', pattern: '0 3 * * *' },
   { name: 'notification-dispatch', pattern: '0 * * * *' }, // hourly — §12.2
-  { name: 'daily-due-reminder', pattern: '0 10 * * *' }, // 10:00 — staff bell, §39
+  // 08:30 — staff bell, §39 (client 2026-11-02: before the branches open).
+  // Same scheduler id as before, so the sync moves it in place.
+  { name: 'daily-due-reminder', pattern: '30 8 * * *' },
 ] as const;
 
 export type SweepJobName = (typeof SWEEP_SCHEDULE)[number]['name'];

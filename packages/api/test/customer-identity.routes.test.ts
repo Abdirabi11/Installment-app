@@ -203,7 +203,7 @@ describe('identity uniqueness', () => {
   });
 });
 
-describe('single-branch rule and the ACCOUNTING / GM override', () => {
+describe('single-branch rule and the GM override', () => {
   let customerId: string;
   let accessId: string;
 
@@ -216,8 +216,8 @@ describe('single-branch rule and the ACCOUNTING / GM override', () => {
     expect((await openFile(managerB, customerId, branchB)).status).toBe(404);
   });
 
-  it('ACCOUNTING and GM themselves cannot open a file in a branch that has no access', async () => {
-    const res = await openFile(h.accounting, customerId, branchB);
+  it('the GM itself cannot open a file in a branch that has no access', async () => {
+    const res = await openFile(gm, customerId, branchB);
     expect(res.status).toBe(422);
     expect(res.body.error?.code).toBe('CUSTOMER_BRANCH_NOT_AUTHORIZED');
   });
@@ -228,28 +228,37 @@ describe('single-branch rule and the ACCOUNTING / GM override', () => {
     expect(res.body.error?.code).toBe('ROLE_NOT_ELIGIBLE');
   });
 
+  // Not Muhasebe either (§34; client 2026-11-02): granting / revoking branch
+  // access is the GENERAL_MANAGER's alone.
+  it('ACCOUNTING cannot grant access (403 at the route, nothing written)', async () => {
+    const res = await grant(h.accounting, customerId, { branchId: branchB, assignedUserId: agentB.id });
+    expect(res.status).toBe(403);
+    expect(res.body.error?.code).toBe('ROLE_NOT_ELIGIBLE');
+    expect(await h.prisma.customerBranchAccess.count({ where: { customerId } })).toBe(0);
+  });
+
   it('the grant needs a reason, and an assignee of the granted branch', async () => {
-    const noReason = await h.call(h.accounting, 'POST', `/customers/${customerId}/branch-access`, { branchId: branchB });
+    const noReason = await h.call(gm, 'POST', `/customers/${customerId}/branch-access`, { branchId: branchB });
     expect(noReason.status).toBe(400);
-    const wrongAssignee = await grant(h.accounting, customerId, { branchId: branchB, assignedUserId: h.agent.id });
+    const wrongAssignee = await grant(gm, customerId, { branchId: branchB, assignedUserId: h.agent.id });
     expect(wrongAssignee.status).toBe(422);
     expect(wrongAssignee.body.error?.code).toBe('ASSIGNEE_NOT_IN_BRANCH');
   });
 
   it('the home branch cannot be granted to itself', async () => {
-    const res = await grant(h.accounting, customerId, { branchId: branchA });
+    const res = await grant(gm, customerId, { branchId: branchA });
     expect(res.status).toBe(422);
     expect(res.body.error?.code).toBe('BRANCH_ACCESS_HOME_BRANCH');
   });
 
-  it('ACCOUNTING grants branch B, naming its agent; audited in the same transaction', async () => {
-    const res = await grant(h.accounting, customerId, { branchId: branchB, assignedUserId: agentB.id });
+  it('the GM grants branch B, naming its agent; audited in the same transaction', async () => {
+    const res = await grant(gm, customerId, { branchId: branchB, assignedUserId: agentB.id });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     accessId = res.body['id'] as string;
     expect(res.body).toMatchObject({ branchId: branchB, branchName: `${h.tag} Şube B`, assignedUserId: agentB.id, revokedAt: null });
 
     const audit = await h.prisma.auditLog.findFirst({ where: { action: 'customer.branch_access.grant', entityId: customerId } });
-    expect(audit?.userId).toBe(h.accounting.id);
+    expect(audit?.userId).toBe(gm.id);
     expect(audit?.note).toBe('Hasta Şube B’de tedaviye başlıyor');
     expect(audit?.newValue).toMatchObject({ accessId, branchId: branchB, homeBranchId: branchA });
   });
@@ -297,15 +306,21 @@ describe('single-branch rule and the ACCOUNTING / GM override', () => {
     expect(after.address).toBe('Yeni Adres Mah. No:2, Avcılar/İstanbul');
   });
 
-  it('access cannot be revoked while branch B still has an open file', async () => {
+  it('ACCOUNTING cannot revoke access (403)', async () => {
     const res = await revoke(h.accounting, customerId, accessId);
+    expect(res.status).toBe(403);
+    expect(res.body.error?.code).toBe('ROLE_NOT_ELIGIBLE');
+  });
+
+  it('access cannot be revoked while branch B still has an open file', async () => {
+    const res = await revoke(gm, customerId, accessId);
     expect(res.status).toBe(422);
     expect(res.body.error?.code).toBe('BRANCH_ACCESS_IN_USE');
   });
 
   it('once B’s files are closed, revoking works, is audited, and B loses the profile', async () => {
     await h.prisma.receivableFile.updateMany({ where: { customerId, branchId: branchB }, data: { status: 'CANCELLED', closedAt: new Date() } });
-    const res = await revoke(h.accounting, customerId, accessId);
+    const res = await revoke(gm, customerId, accessId);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body['revokeReason']).toBe('Tedavi tamamlandı');
     expect(res.body['revokedAt']).not.toBeNull();
@@ -313,9 +328,9 @@ describe('single-branch rule and the ACCOUNTING / GM override', () => {
 
     expect((await h.call(managerB, 'GET', `/customers/${customerId}`)).status).toBe(404);
     expect((await openFile(managerB, customerId, branchB)).status).toBe(404);
-    expect((await revoke(h.accounting, customerId, accessId)).body.error?.code).toBe('BRANCH_ACCESS_ALREADY_REVOKED');
+    expect((await revoke(gm, customerId, accessId)).body.error?.code).toBe('BRANCH_ACCESS_ALREADY_REVOKED');
 
-    // History stays: ACCOUNTING sees the revoked grant; branch staff only active ones.
+    // History stays: ACCOUNTING (read-only) sees the revoked grant; branch staff only active ones.
     const history = await h.call(h.accounting, 'GET', `/customers/${customerId}/branch-access`);
     expect((history.body['grants'] as unknown[]).length).toBe(1);
     const home = await h.call(managerA, 'GET', `/customers/${customerId}/branch-access`);
@@ -328,7 +343,7 @@ describe('single-branch rule and the ACCOUNTING / GM override', () => {
   });
 
   it('granting again after a revoke opens a new grant; two at once yield one', async () => {
-    const results = await Promise.all([grant(h.accounting, customerId, { branchId: branchB }), grant(gm, customerId, { branchId: branchB })]);
+    const results = await Promise.all([grant(gm, customerId, { branchId: branchB }), grant(gm, customerId, { branchId: branchB })]);
     expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
     expect(await h.prisma.customerBranchAccess.count({ where: { customerId, branchId: branchB } })).toBe(2);
     expect(await h.prisma.customerBranchAccess.count({ where: { customerId, branchId: branchB, revokedAt: null } })).toBe(1);

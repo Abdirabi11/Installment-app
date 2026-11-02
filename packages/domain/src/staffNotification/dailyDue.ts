@@ -2,7 +2,7 @@ import { formatCount, formatMinorUnits, STAFF_NOTIFICATION_TYPE_LABELS, type Dai
 
 import type { LocalDate } from '../schedule/localDate.js';
 
-// Günlük vade hatırlatması (client, 2026-10) — 10:00 İstanbul. Pure: the
+// Günlük vade hatırlatması (client, 2026-10) — 08:30 İstanbul (client 2026-11-02). Pure: the
 // caller injects today's open installments (effective due date = today,
 // §8.1) and the active staff; this decides who is told what.
 //

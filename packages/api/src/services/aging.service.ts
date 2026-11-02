@@ -7,9 +7,10 @@ import {
   type AgingBucketConfig,
   type LocalDate,
 } from '@alacak-takip/domain';
-import { Prisma, type InstallmentStatus } from '@prisma/client';
+import { Prisma, Role, type InstallmentStatus } from '@prisma/client';
 
 import { prisma } from '../db.js';
+import { logWithContext } from '../observability/logger.js';
 import { toLocalDate } from './localDate.util.js';
 import { decimalToMinorUnits } from './money.util.js';
 
@@ -157,7 +158,23 @@ const completeSettledFiles = async (fileIds: string[], now: Date): Promise<numbe
   return completed;
 };
 
-export type AgingTaskGeneratorResult = { tasksCreated: number; skippedUnassigned: number; skippedOpenTask: number };
+// tasksForBranchManager: of tasksCreated, those raised for a file without a
+// Sorumlu Personel and given to its branch manager. skippedUnassigned: an
+// unassigned file whose branch has no active manager either.
+export type AgingTaskGeneratorResult = { tasksCreated: number; tasksForBranchManager: number; skippedUnassigned: number; skippedOpenTask: number };
+
+// §21 "Gecikme oluştuğunda sistem otomatik görev oluşturmalıdır" — also for
+// a file nobody is assigned to (client 2026-11-02): its branch's active
+// branch manager owns the task; several → the first by full name (then id,
+// so the choice is stable). Resolved once per branch per run.
+export const firstActiveBranchManager = async (branchId: string): Promise<string | null> => {
+  const manager = await prisma.user.findFirst({
+    where: { isActive: true, role: Role.BRANCH_MANAGER, branchId },
+    orderBy: [{ fullName: 'asc' }, { id: 'asc' }],
+    select: { id: true },
+  });
+  return manager?.id ?? null;
+};
 
 // §21 Öncelik by how late the installment is (the §20 class it is in): the
 // later, the more urgent. Legacy / unknown codes: NORMAL.
@@ -196,10 +213,18 @@ export const agingTaskGenerator = async (
   chunkSize: number = SWEEP_CHUNK_SIZE,
 ): Promise<AgingTaskGeneratorResult> => {
   let tasksCreated = 0;
+  let tasksForBranchManager = 0;
   let skippedUnassigned = 0;
   let skippedOpenTask = 0;
   let cursor: string | undefined;
   const taskDueDate = new Date(Date.UTC(today.year, today.month - 1, today.day));
+  const managerOfBranch = new Map<string, string | null>();
+  const warnedFiles = new Set<string>();
+  const ownerFor = async (file: { id: string; branchId: string; assignedUserId: string | null }): Promise<string | null> => {
+    if (file.assignedUserId) return file.assignedUserId;
+    if (!managerOfBranch.has(file.branchId)) managerOfBranch.set(file.branchId, await firstActiveBranchManager(file.branchId));
+    return managerOfBranch.get(file.branchId) ?? null;
+  };
 
   for (;;) {
     const chunk = await prisma.installment.findMany({
@@ -214,7 +239,7 @@ export const agingTaskGenerator = async (
         id: true,
         dueDate: true,
         carriedDueDate: true,
-        plan: { select: { file: { select: { id: true, customerId: true, assignedUserId: true } } } },
+        plan: { select: { file: { select: { id: true, customerId: true, branchId: true, assignedUserId: true } } } },
       },
       orderBy: { id: 'asc' },
       take: chunkSize,
@@ -235,6 +260,7 @@ export const agingTaskGenerator = async (
     const withOpenTask = new Set(open.map((t) => t.sourceKey?.split(':')[1]));
 
     const tasks: Prisma.CollectionTaskCreateManyInput[] = [];
+    const managerTasks: Prisma.CollectionTaskCreateManyInput[] = [];
     for (const installment of chunk) {
       // §8.1: days late counted from the date the remainder is owed on.
       const days = overdueDays(toLocalDate(installment.carriedDueDate ?? installment.dueDate), today);
@@ -244,26 +270,31 @@ export const agingTaskGenerator = async (
       // predates the installment's own status, rather than assumed away.
       if (bucket === CURRENT_BUCKET) continue;
 
-      const file = installment.plan.file;
-      if (!file.assignedUserId) {
-        // CollectionTask.ownerId is required. An unassigned overdue file is a
-        // data-quality gap this job should surface, not paper over by
-        // fabricating an owner — skip and count it.
-        skippedUnassigned += 1;
-        continue;
-      }
-
       if (withOpenTask.has(installment.id)) {
         skippedOpenTask += 1;
         continue;
       }
 
-      tasks.push({
+      const file = installment.plan.file;
+      const ownerId = await ownerFor(file);
+      if (ownerId === null) {
+        // No Sorumlu Personel and no active branch manager to fall back on:
+        // CollectionTask.ownerId is required, and inventing an owner outside
+        // the branch would hide the gap. Skip, count, and say which file.
+        skippedUnassigned += 1;
+        if (!warnedFiles.has(file.id)) {
+          warnedFiles.add(file.id);
+          logWithContext('warn', 'aging task skipped: file has no assignee and its branch no active manager', { fileId: file.id, branchId: file.branchId });
+        }
+        continue;
+      }
+
+      (file.assignedUserId ? tasks : managerTasks).push({
         customerId: file.customerId,
         fileId: file.id,
         type: 'OVERDUE_CALL',
         dueDate: taskDueDate,
-        ownerId: file.assignedUserId,
+        ownerId,
         priority: PRIORITY_BY_CLASS[bucket] ?? 'NORMAL',
         autoCreated: true,
         sourceKey: `OVERDUE:${installment.id}:${bucket}`,
@@ -274,9 +305,14 @@ export const agingTaskGenerator = async (
       const { count } = await prisma.collectionTask.createMany({ data: tasks, skipDuplicates: true });
       tasksCreated += count;
     }
+    if (managerTasks.length > 0) {
+      const { count } = await prisma.collectionTask.createMany({ data: managerTasks, skipDuplicates: true });
+      tasksCreated += count;
+      tasksForBranchManager += count;
+    }
 
     if (chunk.length < chunkSize) break;
   }
 
-  return { tasksCreated, skippedUnassigned, skippedOpenTask };
+  return { tasksCreated, tasksForBranchManager, skippedUnassigned, skippedOpenTask };
 };

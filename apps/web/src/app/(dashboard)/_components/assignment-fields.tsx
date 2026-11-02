@@ -18,6 +18,10 @@ type AssignmentFieldsProps = {
   onBranchChanged: () => void;
   // Agents and branch managers work in their own branch only.
   lockedBranchId?: string | null | undefined;
+  // Shown, not editable — a role that may not change the assignee
+  // (REASSIGN_CUSTOMER: Muhasebe). Disabled fields are not submitted, so
+  // the record's branch and assignee are left as they are.
+  readOnly?: boolean | undefined;
   // Edit form: keep today's assignee visible even if they are no longer in
   // the list (deactivated, moved), so saving never silently changes it.
   currentAssigneeId?: string | null | undefined;
@@ -36,6 +40,7 @@ export function AssignmentFields({
   selectedBranchId,
   onBranchChanged,
   lockedBranchId,
+  readOnly,
   currentAssigneeId,
   allowUnassigned,
   branchError,
@@ -68,8 +73,9 @@ export function AssignmentFields({
         </label>
         <select
           id="branchId"
-          className={`${fieldClass} ${lockedBranchId ? 'bg-slate-100 text-slate-500' : ''}`}
+          className={`${fieldClass} ${lockedBranchId || readOnly ? 'bg-slate-100 text-slate-500' : ''}`}
           {...branch}
+          disabled={readOnly}
           onChange={(e) => {
             void branch.onChange(e);
             onBranchChanged();
@@ -89,7 +95,7 @@ export function AssignmentFields({
         <label htmlFor="assignedUserId" className="block text-sm font-medium text-slate-700">
           Sorumlu Personel
         </label>
-        <select id="assignedUserId" className={fieldClass} {...assignee}>
+        <select id="assignedUserId" className={`${fieldClass} ${readOnly ? 'bg-slate-100 text-slate-500' : ''}`} {...assignee} disabled={readOnly}>
           {(allowUnassigned || !currentAssigneeId) && <option value="">{allowUnassigned ? 'Atanmamış' : 'Seçin'}</option>}
           {keepCurrent && <option value={currentAssigneeId}>{currentName ?? 'Mevcut atama'} (mevcut — listede yok)</option>}
           {staffOptions.map((s) => (

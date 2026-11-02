@@ -19,17 +19,32 @@ export const OPERATIONS = {
   VIEW_STATEMENT: {
     roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
   },
-  // §13.2 has no explicit "Create file" row. Treated as the same tier as
-  // Post collection — a routine front-line operation, not a privileged one.
-  CREATE_FILE: {
-    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+  // Registering a new customer (POST /customers). Client decision
+  // 2026-10-29: "yeni müşteri" is the branch's daily work (Banko, Şube
+  // Müdürü); §34 gives Muhasebe no customer creation — the GENERAL_MANAGER
+  // keeps it. Checked at the route and again in customer.service.
+  CREATE_CUSTOMER: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.GENERAL_MANAGER],
   },
-  // Plan preview/generation and activation are gated at the same tier as
-  // file creation — activation's real protection is the INV-1 math check
-  // in plan.service.ts, not an extra permission. This covers a file's FIRST
-  // plan only; see REPLACE_PLAN.
+  // Moving a customer to another home branch or changing its Sorumlu
+  // Personel (PATCH /customers/:id with a changed branchId / assignedUserId).
+  // Branch work (client 2026-10-29); not in §34 for Muhasebe. Checked in
+  // customer.service against the stored record, because the same PATCH also
+  // carries contact and identity edits.
+  REASSIGN_CUSTOMER: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.GENERAL_MANAGER],
+  },
+  // Opening a receivable file and its FIRST plan: branch daily work (client
+  // 2026-10-29: "yeni dosya + ilk plan"). §34 gives Muhasebe none of it.
+  CREATE_FILE: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.GENERAL_MANAGER],
+  },
+  // A file's FIRST plan — preview/generation, draft edits and activation;
+  // activation's real protection is the INV-1 math check in plan.service.ts.
+  // Same tier as CREATE_FILE. A plan on a file that already had one is
+  // REPLACE_PLAN; plan.service picks the one that applies.
   MANAGE_PLAN: {
-    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.GENERAL_MANAGER],
   },
   // Client decision (2026-10-29): creating or activating a plan on a file
   // that already has (or had) an activated plan is a financial change —
@@ -48,7 +63,18 @@ export const OPERATIONS = {
   APPLY_ADVANCE: {
     roles: [Role.ACCOUNTING, Role.GENERAL_MANAGER],
   },
+  // §13.2 "Add interaction / promise": görüşme, ödeme sözü (take, edit,
+  // cancel) and manual tasks (create, reassign, cancel). §34 gives it to
+  // Tahsilat Personeli ("Ödeme sözü alma"); client 2026-10-29 to Banko and
+  // Şube Müdürü ("not / söz"). Not Muhasebe — it reads them (VIEW_FILE).
   ADD_INTERACTION: {
+    roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.GENERAL_MANAGER],
+  },
+  // Starting or completing a task one already owns (PATCH /tasks/:id with
+  // status IN_PROGRESS / DONE, nothing else). Every business role, because
+  // a task may be assigned to any of them; task.service refuses anything
+  // beyond that for a caller without ADD_INTERACTION.
+  WORK_OWN_TASK: {
     roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
   },
   REQUEST_RESTRUCTURE: {
@@ -140,12 +166,12 @@ export const OPERATIONS = {
     roles: [Role.SYSTEM_ADMIN],
   },
   // §13.1 shared customer profile (client, 2026-10): granting another branch
-  // access to an existing customer, and revoking it. The accountant's and
-  // owner's override of the single-branch rule; every grant states a reason
-  // and is audited in its transaction. Role-gated like the accountant's
-  // other cross-branch reads — no extra permission.
+  // access to an existing customer, and revoking it. The owner's override
+  // of the single-branch rule; every grant states a reason and is audited
+  // in its transaction. Not Muhasebe: neither §34 nor a client decision
+  // gives it to them (they still read the grants — VIEW_FILE).
   MANAGE_CUSTOMER_BRANCH_ACCESS: {
-    roles: [Role.ACCOUNTING, Role.GENERAL_MANAGER],
+    roles: [Role.GENERAL_MANAGER],
   },
   // §39 the header bell: one's own in-app notifications (read, mark read).
   // Every signed-in role has an inbox; the data scope is the caller's own
@@ -208,10 +234,11 @@ export const OPERATIONS = {
     roles: [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER],
   },
   // §12.4 Adli Muhasebe: the forensic report on a reconciliation finding.
-  // Those who resolve findings — accounting and the owner; both see every
-  // branch, so there is no data-scope question.
+  // The owner, who sees every branch, so there is no data-scope question.
+  // Not Muhasebe: §34's "Finansal raporlar" are the §29 reports, not the
+  // forensic investigation of the system itself.
   VIEW_FORENSIC_REPORT: {
-    roles: [Role.ACCOUNTING, Role.GENERAL_MANAGER],
+    roles: [Role.GENERAL_MANAGER],
   },
 } as const satisfies Record<string, OperationRule>;
 

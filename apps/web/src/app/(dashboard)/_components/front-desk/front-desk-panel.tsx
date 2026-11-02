@@ -33,7 +33,7 @@ const LISTS: ReadonlyArray<{ key: FrontDeskList; title: string; tone: string; ac
 
 const AMOUNT_TONE: Record<FrontDeskList, string> = { expected: 'text-slate-900', collected: 'text-emerald-700', missed: 'text-red-700' };
 
-export function FrontDeskPanel({ scope }: { scope: 'own' | 'branch' }) {
+export function FrontDeskPanel({ scope }: { scope: 'own' | 'branch' | 'all' }) {
   const [period, setPeriod] = useState<FrontDeskWindow>('TODAY');
   const [active, setActive] = useState<FrontDeskList>('expected');
   const [pages, setPages] = useState<Record<FrontDeskList, number>>({ expected: 1, collected: 1, missed: 1 });
@@ -75,7 +75,7 @@ export function FrontDeskPanel({ scope }: { scope: 'own' | 'branch' }) {
           <h2 id="front-desk-title" className="text-lg font-semibold text-slate-900">
             Banko Ekranı
           </h2>
-          <p className="text-sm text-slate-500">{scope === 'own' ? 'Size atanmış hastalar' : 'Şubenizin tüm hastaları'}</p>
+          <p className="text-sm text-slate-500">{scope === 'own' ? 'Size atanmış hastalar' : scope === 'branch' ? 'Şubenizin tüm hastaları' : 'Tüm şubelerin hastaları'}</p>
         </div>
         <div className="flex gap-2" role="group" aria-label="Dönem">
           <ChoiceChip selected={period === 'TODAY'} onClick={() => changeWindow('TODAY')}>
@@ -124,7 +124,7 @@ export function FrontDeskPanel({ scope }: { scope: 'own' | 'branch' }) {
           </p>
         )}
         {active === 'collected'
-          ? collected.isSuccess && <CollectedTable page={collected.data} showPostedBy={scope === 'branch'} onPage={setPage('collected')} />
+          ? collected.isSuccess && <CollectedTable page={collected.data} showPostedBy={scope !== 'own'} onPage={setPage('collected')} />
           : queries[active].isSuccess && (
               <InstallmentTable page={(queries[active].data as FrontDeskPage<FrontDeskInstallment>)} missed={active === 'missed'} onPage={setPage(active)} />
             )}

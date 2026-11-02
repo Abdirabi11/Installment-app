@@ -546,12 +546,12 @@ describe('enqueue hook and read endpoint', () => {
     await svc.runForensicForFinding(waiting.id, NO_AI); // leave nothing waiting behind
   });
 
-  it('serves the report to ACCOUNTING, and to nobody below', async () => {
+  it('serves the report to the GENERAL_MANAGER, and to nobody below', async () => {
     const finding = await newFinding({ checkName: 'COLLECTION_ALLOCATION_SUM', entityType: 'Collection', entityId: fx.c2 });
     await svc.runForensicForFinding(finding.id, NO_AI);
     const path = `/reconciliation/findings/${finding.id}/forensic-report`;
 
-    const ok = await h.call(h.accounting, 'GET', path);
+    const ok = await h.call(h.gm, 'GET', path);
     expect(ok.status).toBe(200);
     expect(ok.body).toMatchObject({
       finding: { findingId: finding.id, checkName: 'COLLECTION_ALLOCATION_SUM', scope: { customerId: fx.customerId } },
@@ -561,8 +561,14 @@ describe('enqueue hook and read endpoint', () => {
 
     expect((await h.call(h.agent, 'GET', path)).status).toBe(403);
     expect((await h.call(h.manager, 'GET', path)).status).toBe(403);
-    const missing = await h.call(h.accounting, 'GET', `/reconciliation/findings/${randomUUID()}/forensic-report`);
+    // Not Muhasebe (§34 "Finansal raporlar" are the §29 reports) — route and service.
+    expect((await h.call(h.accounting, 'GET', path)).status).toBe(403);
+    await expect(svc.getForensicReport({ userId: h.accounting.id, role: 'ACCOUNTING', branchId: null, sessionId: '' }, finding.id)).rejects.toMatchObject({
+      name: 'ForbiddenError',
+      code: 'ROLE_NOT_ELIGIBLE',
+    });
+    const missing = await h.call(h.gm, 'GET', `/reconciliation/findings/${randomUUID()}/forensic-report`);
     expect(missing.status).toBe(404);
-    expect((await h.call(h.accounting, 'GET', '/reconciliation/findings/not-a-uuid/forensic-report')).status).toBe(400);
+    expect((await h.call(h.gm, 'GET', '/reconciliation/findings/not-a-uuid/forensic-report')).status).toBe(400);
   });
 });

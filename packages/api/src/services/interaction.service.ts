@@ -5,6 +5,7 @@ import { Role } from '@prisma/client';
 import { prisma } from '../db.js';
 import type { AuthContext } from '../security/authContext.js';
 import { DomainError, ForbiddenError, NotFoundError } from '../security/errors.js';
+import { authorizeOperation } from './authorization.service.js';
 import { customerScopeFilter } from './customer.service.js';
 import { fileScopeFilter } from './file.service.js';
 
@@ -57,8 +58,15 @@ const namesOf = async (userIds: string[]): Promise<Map<string, string>> => {
   return new Map(users.map((u) => [u.id, u.fullName]));
 };
 
-export const createInteraction = async (auth: AuthContext, input: CreateInteractionInput, now: Date): Promise<InteractionDto> => {
+export const createInteraction = async (
+  auth: AuthContext,
+  input: CreateInteractionInput,
+  now: Date,
+  meta: { ip: string | null; userAgent: string | null },
+): Promise<InteractionDto> => {
   assertInteractionAccess(auth);
+  // ADD_INTERACTION, as at the route (Muhasebe reads, does not log).
+  await authorizeOperation(auth, 'ADD_INTERACTION', meta, now);
 
   const customer = await prisma.customer.findFirst({ where: { id: input.customerId, ...customerScopeFilter(auth) }, select: { id: true } });
   if (!customer) {

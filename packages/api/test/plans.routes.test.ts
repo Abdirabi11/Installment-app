@@ -310,11 +310,12 @@ describe('activation — only once', () => {
       'id'
     ] as string;
 
-    // Accounting on both sides, so the loser meets the domain rule (422);
-    // an agent's losing request would be refused on role instead (403).
+    // The GM on both sides (it may activate a first plan AND replace one),
+    // so the loser meets the domain rule (422); an agent's losing request
+    // would be refused on role instead (403).
     const results = await Promise.all([
-      activate(fileId, planId, { downPaymentMethod: 'CASH' }, undefined, h.accounting),
-      activate(fileId, planId, { downPaymentMethod: 'CASH' }, undefined, h.accounting),
+      activate(fileId, planId, { downPaymentMethod: 'CASH' }, undefined, h.gm),
+      activate(fileId, planId, { downPaymentMethod: 'CASH' }, undefined, h.gm),
     ]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 422]);
     expect(await h.prisma.collection.count({ where: { fileId, isDownPayment: true } })).toBe(1);

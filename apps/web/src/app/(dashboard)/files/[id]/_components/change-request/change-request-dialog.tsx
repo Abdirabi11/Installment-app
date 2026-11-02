@@ -1,8 +1,8 @@
 'use client';
 
 import { openLines, shiftDueDates } from '@alacak-takip/domain';
-import { CHANGE_REQUEST_KIND_LABELS, CHANGE_REQUEST_REASON_MIN, type ChangeRequestKind, type ChangeRequestPreviewDto, type ReductionDistribution } from '@alacak-takip/shared';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { CHANGE_REQUEST_KIND_LABELS, CHANGE_REQUEST_REASON_MIN, NO_APPROVER_AVAILABLE_MESSAGE, type ChangeRequestKind, type ChangeRequestPreviewDto, type ReductionDistribution } from '@alacak-takip/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
 import { ChangePreview } from '../../../../_components/change-request/change-preview';
@@ -11,7 +11,15 @@ import { isConfirmationCancelled, useConfirmationStep } from '../../../../_compo
 import { DialogShell } from '../../../../_components/dialog-shell';
 import { useServerToday } from '../collection-form/allocation-model';
 
-import { CHANGE_REQUEST_ERROR_MESSAGES, CHANGE_REQUESTS_COUNT_KEY, createChangeRequest, previewChangeRequest, type ChangeRequestBody } from '@/lib/change-request-api';
+import {
+  CHANGE_REQUEST_ERROR_MESSAGES,
+  CHANGE_REQUESTS_COUNT_KEY,
+  createChangeRequest,
+  getChangeRequestApprovers,
+  previewChangeRequest,
+  type ChangeRequestBody,
+} from '@/lib/change-request-api';
+import { blockedForNoApprover, changeActionLabel, noApproverFor } from '@/lib/change-request-rules';
 import { invalidateAfterCollectionChange } from '@/lib/collection-api';
 import { describeApiError, getApiErrorCode } from '@/lib/errors';
 import type { ReceivableFileItem } from '@/lib/file-types';
@@ -19,7 +27,9 @@ import { useIdempotencyKey } from '@/lib/idempotency';
 import { dateInputToLocalDate, formatLocalDate, localDateToDateInput } from '@/lib/local-date';
 import { formatMinorUnits } from '@/lib/money-format';
 import { parseMajorAmountToMinorUnits } from '@/lib/money-input';
+import { canApproveChange } from '@/lib/permissions';
 import type { Plan } from '@/lib/plan-types';
+import { useAuthStore } from '@/store/auth.store';
 
 type Props = { kind: ChangeRequestKind; file: ReceivableFileItem; plan: Plan; onClose: () => void; onDone: (message: string) => void };
 
@@ -36,6 +46,16 @@ export function ChangeRequestDialog({ kind, file, plan, onClose, onDone }: Props
   const today = useServerToday();
   const { key, renew } = useIdempotencyKey();
   const { confirm, dialog: confirmationDialog } = useConfirmationStep();
+  const user = useAuthStore((s) => s.user);
+  const title = changeActionLabel(kind, canApproveChange(user, kind));
+
+  // §34: a request nobody could approve would wait forever. When the user
+  // does not approve this kind themselves and no other active user could
+  // (role + grant + scope), warn and block Gönder — unless the preview says
+  // it applies at once without approval (a vade move within the free days).
+  // The API refuses it the same way (409 NO_APPROVER_AVAILABLE).
+  const approvers = useQuery({ queryKey: ['change-request-approvers', file.id], queryFn: () => getChangeRequestApprovers(file.id) });
+  const noApprover = noApproverFor(approvers.data, kind);
 
   const open = useMemo(
     () =>
@@ -134,10 +154,11 @@ export function ChangeRequestDialog({ kind, file, plan, onClose, onDone }: Props
   const previewError = previewMutation.isError ? describeApiError(previewMutation.error, CHANGE_REQUEST_ERROR_MESSAGES) : null;
   const submitError = submit.isError && !isConfirmationCancelled(submit.error) ? describeApiError(submit.error, CHANGE_REQUEST_ERROR_MESSAGES) : null;
   const canPreview = body !== null && !previewMutation.isPending;
-  const canSubmit = preview !== null && preview.totalsMatch && reasonOk && fileNoOk && !submit.isPending;
+  const blockedForApprover = blockedForNoApprover(noApprover, preview);
+  const canSubmit = preview !== null && preview.totalsMatch && reasonOk && fileNoOk && !blockedForApprover && !submit.isPending;
 
   return (
-    <DialogShell title={`${CHANGE_REQUEST_KIND_LABELS[kind]} Talebi`} subtitle={`${file.fileNo} · ${file.customerName}`} wide>
+    <DialogShell title={title} subtitle={`${file.fileNo} · ${file.customerName}`} wide>
       <form
         noValidate
         onSubmit={(e) => {
@@ -148,6 +169,11 @@ export function ChangeRequestDialog({ kind, file, plan, onClose, onDone }: Props
         className="flex flex-col gap-4"
       >
         {LEGAL_FOLLOW_UP.has(file.legalStatus) && <LegalFollowUpBanner />}
+        {noApprover && (
+          <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            {NO_APPROVER_AVAILABLE_MESSAGE}
+          </p>
+        )}
 
         {kind === 'DUE_DATE_CHANGE' && (
           <>

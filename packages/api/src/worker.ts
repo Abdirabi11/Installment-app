@@ -34,7 +34,15 @@ import { istanbulDate } from './services/localDate.util.js';
 import { evaluatePromises } from './services/promise.service.js';
 import { enqueueForensicForOpenFindings, runForensicForFinding } from './services/forensic.service.js';
 import { runNightlyReconciliation } from './services/reconciliation.service.js';
-import { notifyLegalThreshold, runDailyDueReminder, runOverdueDigest, runPromiseDueToday, runTaskOverdueDigest } from './services/staffNotification.service.js';
+import {
+  notifyLegalThreshold,
+  runAccountingDailyDigests,
+  runDailyDueReminder,
+  runLegalThresholdDigest,
+  runOverdueDigest,
+  runPromiseDueToday,
+  runTaskOverdueDigest,
+} from './services/staffNotification.service.js';
 import { readAgingClasses } from './services/settings.service.js';
 import { createWebhookProcessor } from './webhooks/webhook.service.js';
 
@@ -143,8 +151,11 @@ const sweepWorker = new Worker<SweepJob>(
         // the §39 "Hukuki takip eşiği aşıldı" notice (the last class).
         const classes = await readAgingClasses();
         const result = await agingTaskGenerator(today, now, classes);
-        const legalNotices = await notifyLegalThreshold(today, classes.at(-1)?.minDays ?? 91);
-        logWithContext('info', 'aging task generator complete', { jobId: job.id, ...result, legalNotices });
+        const thresholdDays = classes.at(-1)?.minDays ?? 91;
+        const legalNotices = await notifyLegalThreshold(today, thresholdDays);
+        // Muhasebe: one digest per night of the files that crossed it.
+        const legalDigests = await runLegalThresholdDigest(today, thresholdDays);
+        logWithContext('info', 'aging task generator complete', { jobId: job.id, ...result, legalNotices, legalDigests });
         return;
       }
       case 'promise-evaluator': {
@@ -186,15 +197,18 @@ const sweepWorker = new Worker<SweepJob>(
         return;
       }
       case 'daily-due-reminder': {
-        // 10:00 İstanbul — each agent's and branch manager's in-app digest of
+        // 08:30 İstanbul — each agent's and branch manager's in-app digest of
         // what falls due today (effective due date, §8.1), pushed over
         // Socket.IO. One row per (day, user): a retry notifies nobody twice.
         const result = await runDailyDueReminder(today);
-        // §39: Vade geçti, Ödeme sözü bugün, Görev gecikti — the same 10:00 pass.
+        // §39: Vade geçti, Ödeme sözü bugün, Görev gecikti — the same 08:30 pass.
         const overdue = await runOverdueDigest(today);
         const promisesToday = await runPromiseDueToday(today);
         const tasksLate = await runTaskOverdueDigest(today);
-        logWithContext('info', 'daily due reminder complete', { jobId: job.id, ...result, overdue, promisesToday, tasksLate });
+        // §34 Muhasebe "Tahsilat kontrolü" (client 2026-11-02): one
+        // all-branches digest each for Bugün vadesi gelen and Vadesi geçti.
+        const accountingDigests = await runAccountingDailyDigests(today);
+        logWithContext('info', 'daily due reminder complete', { jobId: job.id, ...result, overdue, promisesToday, tasksLate, accountingDigests });
         return;
       }
       case 'idempotency-gc': {

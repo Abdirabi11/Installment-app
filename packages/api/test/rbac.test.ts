@@ -11,6 +11,7 @@ import {
   APPROVE_OPERATION,
   defaultPermissionsForRole,
   evaluateRbac,
+  OPERATIONS,
   permissionsEligibleForRole,
   REQUEST_OPERATION,
   rolesEligibleForPermission,
@@ -26,21 +27,25 @@ describe('§13.2 operation matrix — baseline (no permission)', () => {
   const cases: Array<[OperationKey, readonly Role[]]> = [
     ['VIEW_FILE', [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER]],
     ['VIEW_STATEMENT', [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER]],
-    ['CREATE_FILE', [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER]],
-    ['MANAGE_PLAN', [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER]],
+    // Branch daily work (client 2026-10-29) — not Muhasebe (§34, 2026-11-02).
+    ['CREATE_CUSTOMER', [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.GENERAL_MANAGER]],
+    ['REASSIGN_CUSTOMER', [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.GENERAL_MANAGER]],
+    ['CREATE_FILE', [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.GENERAL_MANAGER]],
+    ['MANAGE_PLAN', [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.GENERAL_MANAGER]],
     ['POST_COLLECTION', [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER]],
     ['APPLY_ADVANCE', [Role.ACCOUNTING, Role.GENERAL_MANAGER]],
     ['REPLACE_PLAN', [Role.ACCOUNTING, Role.GENERAL_MANAGER]],
     ['CANCEL_FILE', [Role.ACCOUNTING, Role.GENERAL_MANAGER]],
     ['EDIT_CUSTOMER_IDENTITY', [Role.ACCOUNTING, Role.GENERAL_MANAGER]],
-    ['ADD_INTERACTION', [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER]],
+    ['ADD_INTERACTION', [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.GENERAL_MANAGER]],
+    ['WORK_OWN_TASK', [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER]],
     ['REQUEST_RESTRUCTURE', [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.GENERAL_MANAGER]],
     ['MANAGE_USERS', [Role.SYSTEM_ADMIN]],
     ['TERMINATE_SESSIONS', [Role.SYSTEM_ADMIN, Role.GENERAL_MANAGER]],
     ['VIEW_FINANCIAL_AUDIT', [Role.SYSTEM_ADMIN, Role.GENERAL_MANAGER]],
     ['MANAGE_BRANCHES', [Role.SYSTEM_ADMIN, Role.GENERAL_MANAGER]],
-    ['MANAGE_CUSTOMER_BRANCH_ACCESS', [Role.ACCOUNTING, Role.GENERAL_MANAGER]],
-    ['VIEW_FORENSIC_REPORT', [Role.ACCOUNTING, Role.GENERAL_MANAGER]],
+    ['MANAGE_CUSTOMER_BRANCH_ACCESS', [Role.GENERAL_MANAGER]],
+    ['VIEW_FORENSIC_REPORT', [Role.GENERAL_MANAGER]],
     ['VIEW_CHANGE_REQUESTS', [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER, Role.ACCOUNTING, Role.GENERAL_MANAGER]],
     ['MANAGE_SETTINGS', [Role.SYSTEM_ADMIN]],
   ];
@@ -106,21 +111,26 @@ describe('client decision 2026-10-29 — branch staff vs. financial changes', ()
   const BRANCH_STAFF = [Role.COLLECTION_AGENT, Role.BRANCH_MANAGER];
   const FINANCE = [Role.ACCOUNTING, Role.GENERAL_MANAGER];
 
-  it.each<OperationKey>([
-    'VIEW_FILE',
-    'VIEW_STATEMENT',
-    'CREATE_FILE',
-    'MANAGE_PLAN',
-    'POST_COLLECTION',
-    'ADD_INTERACTION',
-    'VIEW_DASHBOARD',
-    'VIEW_REPORTS',
-    'EXPORT_REPORT',
-  ])('%s stays open to branch staff', (operation) => {
-    for (const role of [...BRANCH_STAFF, ...FINANCE]) {
-      expect(allow(operation, role), role).toEqual({ allowed: true });
-    }
-  });
+  it.each<OperationKey>(['VIEW_FILE', 'VIEW_STATEMENT', 'POST_COLLECTION', 'VIEW_DASHBOARD', 'VIEW_REPORTS', 'EXPORT_REPORT'])(
+    '%s stays open to branch staff and finance',
+    (operation) => {
+      for (const role of [...BRANCH_STAFF, ...FINANCE]) {
+        expect(allow(operation, role), role).toEqual({ allowed: true });
+      }
+    },
+  );
+
+  // Branch daily work: still open to branch staff and the GENERAL_MANAGER;
+  // no longer Muhasebe's (§34, client 2026-11-02).
+  it.each<OperationKey>(['CREATE_CUSTOMER', 'REASSIGN_CUSTOMER', 'CREATE_FILE', 'MANAGE_PLAN', 'ADD_INTERACTION'])(
+    '%s stays open to branch staff and the GENERAL_MANAGER',
+    (operation) => {
+      for (const role of [...BRANCH_STAFF, Role.GENERAL_MANAGER]) {
+        expect(allow(operation, role), role).toEqual({ allowed: true });
+      }
+      expect(allow(operation, Role.ACCOUNTING)).toEqual({ allowed: false, reason: 'ROLE_NOT_ELIGIBLE' });
+    },
+  );
 
   it.each<OperationKey>([
     'CANCEL_COLLECTION',
@@ -285,6 +295,57 @@ describe('user management', () => {
   it('PERMISSION_DEFAULT_ROLES never exceeds PERMISSION_ELIGIBLE_ROLES', () => {
     for (const permission of Object.values(Permission)) {
       for (const role of PERMISSION_DEFAULT_ROLES[permission]) expect(PERMISSION_ELIGIBLE_ROLES[permission], `${permission} ${role}`).toContain(role);
+    }
+  });
+});
+
+// ══════════ Muhasebe (ACCOUNTING) — exactly §34 plus explicit client decisions ══════════
+// §34: Tahsilat kontrolü, Kasa / banka işlemleri, Ekstre, Finansal raporlar.
+// Client 2026-10-29: the financial changes (each still behind its §35 grant).
+// Client 2026-11-01: change requests by grant. Everything else is gone.
+describe('Muhasebe authority (§34, client 2026-10-29 / 2026-11-01 / 2026-11-02)', () => {
+  const KEEP: Array<[OperationKey, string]> = [
+    ['VIEW_FILE', '§34 Tahsilat kontrolü (read)'],
+    ['VIEW_CHANGE_REQUESTS', '§34 Tahsilat kontrolü (read)'],
+    ['VIEW_STATEMENT', '§34 Ekstre'],
+    ['VIEW_DASHBOARD', '§34 Finansal raporlar'],
+    ['VIEW_REPORTS', '§34 Finansal raporlar'],
+    ['EXPORT_REPORT', '§34 Finansal raporlar / Ekstre export'],
+    ['POST_COLLECTION', '§34 Kasa / banka işlemleri'],
+    ['CANCEL_COLLECTION', 'client 2026-10-29 (+COLLECTION_CANCEL)'],
+    ['ISSUE_REFUND', 'client 2026-10-29 (+REFUND_ISSUE)'],
+    ['CLOSE_FILE', 'client 2026-10-29 (+FILE_CLOSE)'],
+    ['CANCEL_FILE', 'client 2026-10-29'],
+    ['REPLACE_PLAN', 'client 2026-10-29'],
+    ['APPLY_ADVANCE', 'client 2026-10-29'],
+    ['EDIT_CUSTOMER_IDENTITY', 'client 2026-10-29'],
+    ['REQUEST_DUE_DATE_CHANGE', 'client 2026-11-01 (+DUE_DATE_CHANGE)'],
+    ['REQUEST_DEBT_REDUCTION', 'client 2026-11-01 (+DEBT_REDUCE)'],
+    ['REQUEST_DEBT_WRITE_OFF', 'client 2026-11-01 (+DEBT_WRITE_OFF)'],
+    ['WORK_OWN_TASK', 'a task assigned to them (start / complete)'],
+    ['VIEW_OWN_NOTIFICATIONS', '§39 own inbox'],
+  ];
+  it.each(KEEP)('keeps %s (%s)', (operation) => {
+    expect(allow(operation, Role.ACCOUNTING)).toEqual({ allowed: true });
+  });
+
+  it('holds nothing else — every other operation is ROLE_NOT_ELIGIBLE', () => {
+    const kept = new Set<string>(KEEP.map(([op]) => op));
+    for (const operation of Object.keys(OPERATIONS) as OperationKey[]) {
+      if (kept.has(operation)) continue;
+      expect(allow(operation, Role.ACCOUNTING), operation).toEqual({ allowed: false, reason: 'ROLE_NOT_ELIGIBLE' });
+    }
+  });
+
+  it('still cannot approve borç azaltma / borç silme / vade, nor request a restructuring', () => {
+    for (const op of ['APPROVE_DEBT_REDUCTION', 'APPROVE_DEBT_WRITE_OFF', 'APPROVE_DUE_DATE_CHANGE', 'APPROVE_RESTRUCTURE', 'REQUEST_RESTRUCTURE'] as const) {
+      expect(allow(op, Role.ACCOUNTING)).toEqual({ allowed: false, reason: 'ROLE_NOT_ELIGIBLE' });
+    }
+  });
+
+  it('the GENERAL_MANAGER keeps every operation Muhasebe lost', () => {
+    for (const op of ['CREATE_CUSTOMER', 'REASSIGN_CUSTOMER', 'CREATE_FILE', 'MANAGE_PLAN', 'ADD_INTERACTION', 'VIEW_FORENSIC_REPORT', 'MANAGE_CUSTOMER_BRANCH_ACCESS'] as const) {
+      expect(allow(op, Role.GENERAL_MANAGER)).toEqual({ allowed: true });
     }
   });
 });

@@ -9,8 +9,10 @@ import { CheckIcon, PlayIcon, XIcon } from './icons';
 import { CRM_ERROR_MESSAGES } from '@/lib/crm-labels';
 import { describeApiError } from '@/lib/errors';
 import { useIdempotencyKey } from '@/lib/idempotency';
+import { canAddInteraction, canWorkTask } from '@/lib/permissions';
 import { updateTask } from '@/lib/task-api';
 import type { Task, TaskSearchResult } from '@/lib/task-types';
+import { useAuthStore } from '@/store/auth.store';
 
 type Status = NonNullable<UpdateTaskInput['status']>;
 
@@ -23,6 +25,11 @@ export function TaskStatusActions({ task }: { task: Task }) {
   const queryClient = useQueryClient();
   const { key, renew } = useIdempotencyKey();
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const user = useAuthStore((s) => s.user);
+  // Başla / Tamamla: anyone who manages tasks, or the task's owner
+  // (WORK_OWN_TASK — Muhasebe). İptal: managing tasks only (ADD_INTERACTION).
+  const mayWork = canWorkTask(user, task);
+  const mayCancel = canAddInteraction(user?.role);
 
   const mutation = useMutation({
     mutationFn: (status: Status) => updateTask(task.id, { status }, key),
@@ -44,7 +51,7 @@ export function TaskStatusActions({ task }: { task: Task }) {
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ['tasks'] }),
   });
 
-  if (task.status === 'DONE' || task.status === 'CANCELLED') return null;
+  if (task.status === 'DONE' || task.status === 'CANCELLED' || !mayWork) return null;
 
   const base =
     'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 disabled:opacity-50';
@@ -71,16 +78,18 @@ export function TaskStatusActions({ task }: { task: Task }) {
             <button type="button" disabled={mutation.isPending} onClick={() => mutation.mutate('DONE')} className={`${base} bg-emerald-600 text-white hover:bg-emerald-700 focus-visible:ring-emerald-300`}>
               <CheckIcon className="h-3.5 w-3.5" /> Tamamla
             </button>
-            <button
-              type="button"
-              disabled={mutation.isPending}
-              onClick={() => setConfirmCancel(true)}
-              aria-label="Görevi iptal et"
-              title="Görevi iptal et"
-              className={`${base} border border-slate-200 bg-white px-2 text-slate-500 hover:bg-slate-50 hover:text-slate-700`}
-            >
-              <XIcon className="h-3.5 w-3.5" />
-            </button>
+            {mayCancel && (
+              <button
+                type="button"
+                disabled={mutation.isPending}
+                onClick={() => setConfirmCancel(true)}
+                aria-label="Görevi iptal et"
+                title="Görevi iptal et"
+                className={`${base} border border-slate-200 bg-white px-2 text-slate-500 hover:bg-slate-50 hover:text-slate-700`}
+              >
+                <XIcon className="h-3.5 w-3.5" />
+              </button>
+            )}
           </>
         )}
       </div>

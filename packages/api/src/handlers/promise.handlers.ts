@@ -15,7 +15,7 @@ const requireAuth = (req: Request) => {
 export const createPromiseHandler = async (req: Request, res: Response): Promise<void> => {
   const auth = requireAuth(req);
   const input = req.body as CreatePromiseInput;
-  const promise = await createPromise(auth, input, getTraceContext());
+  const promise = await createPromise(auth, input, getTraceContext(), { ip: req.ip ?? null, userAgent: req.header('user-agent') ?? null });
   res.status(201).json(promise);
 };
 

@@ -69,10 +69,16 @@ describe('file assignment', () => {
     }
   });
 
-  it('accounting may open a file in any branch, but its assignee must still belong to that branch', async () => {
-    const mismatch = await newFile(h.accounting, foreignAgent);
+  it('the GM may open a file in any branch, but its assignee must still belong to that branch', async () => {
+    const mismatch = await newFile(h.gm, foreignAgent);
     expect(mismatch.body.error?.code).toBe('ASSIGNEE_NOT_IN_BRANCH');
-    expect((await newFile(h.accounting, colleague)).status).toBe(201);
+    expect((await newFile(h.gm, colleague)).status).toBe(201);
+  });
+
+  it('accounting may not open a file at all (CREATE_FILE — §34, client 2026-11-02)', async () => {
+    const res = await newFile(h.accounting, colleague);
+    expect(res.status).toBe(403);
+    expect(res.body.error?.code).toBe('ROLE_NOT_ELIGIBLE');
   });
 });
 

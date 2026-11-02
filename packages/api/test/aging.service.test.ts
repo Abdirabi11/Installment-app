@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 import type { LocalDate } from '@alacak-takip/domain';
 import type { InstallmentStatus, PrismaClient } from '@prisma/client';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { uniqueTestPhone } from './support/identity.js';
 
@@ -30,6 +30,10 @@ let branchId: string;
 let userId: string;
 let customerId: string;
 const fileIds: string[] = [];
+// Part C fixtures: extra branches / users / customers, removed in afterAll.
+const extraBranchIds: string[] = [];
+const extraUserIds: string[] = [];
+const extraCustomerIds: string[] = [];
 
 // A calendar day `offset` days from `today`, as stored in Installment.dueDate (@db.Date).
 const day = (offset: number): Date => new Date(Date.UTC(today.year, today.month - 1, today.day + offset));
@@ -38,10 +42,11 @@ const makeFile = async (
   name: string,
   installments: { offset: number; amount: string; paid: string; status: InstallmentStatus }[],
   assigned = true,
+  where: { branchId: string; customerId: string } = { branchId, customerId },
 ): Promise<{ fileId: string; ids: string[] }> => {
   const file = await prisma.receivableFile.create({
     data: {
-      fileNo: `${TAG}-${name}`, customerId, branchId, ...(assigned ? { assignedUserId: userId } : {}),
+      fileNo: `${TAG}-${name}`, customerId: where.customerId, branchId: where.branchId, ...(assigned ? { assignedUserId: userId } : {}),
       type: 'TEDAVI', currency: 'TRY', totalAmount: '1000.00', status: 'ACTIVE',
     },
   });
@@ -84,9 +89,9 @@ afterAll(async () => {
   await prisma.installment.deleteMany({ where: { plan: { fileId: { in: fileIds } } } });
   await prisma.installmentPlan.deleteMany({ where: { fileId: { in: fileIds } } });
   await prisma.receivableFile.deleteMany({ where: { id: { in: fileIds } } });
-  await prisma.customer.deleteMany({ where: { id: customerId } });
-  await prisma.user.deleteMany({ where: { id: userId } });
-  await prisma.branch.deleteMany({ where: { id: branchId } });
+  await prisma.customer.deleteMany({ where: { id: { in: [customerId, ...extraCustomerIds] } } });
+  await prisma.user.deleteMany({ where: { id: { in: [userId, ...extraUserIds] } } });
+  await prisma.branch.deleteMany({ where: { id: { in: [branchId, ...extraBranchIds] } } });
   await prisma.$disconnect();
 }, 30_000);
 
@@ -181,5 +186,80 @@ describe('agingTaskGenerator (chunked, bulk insert)', () => {
 
     await aging.agingTaskGenerator(today, now, undefined, CHUNK);
     expect(await prisma.collectionTask.count({ where: { fileId } })).toBe(3);
+  });
+});
+
+// §21 "Gecikme oluştuğunda sistem otomatik görev oluşturmalıdır" — also for a
+// file with no Sorumlu Personel (client 2026-11-02): the task goes to the
+// branch's active branch manager (several → first by full name); no manager
+// → skipped and logged with the file id. Never a second open task for the
+// same installment, never a duplicate on rerun.
+describe('agingTaskGenerator — unassigned files (Part C)', () => {
+  const newBranch = async (code: string): Promise<{ branchId: string; customerId: string }> => {
+    const b = (await prisma.branch.create({ data: { code: `${TAG}-${code}`, name: `${TAG} ${code}` } })).id;
+    extraBranchIds.push(b);
+    const c = (await prisma.customer.create({
+      data: { customerNo: `${TAG}-C-${code}`, type: 'INDIVIDUAL', fullName: `${TAG} Customer ${code}`, phone: uniqueTestPhone(), branchId: b },
+    })).id;
+    extraCustomerIds.push(c);
+    return { branchId: b, customerId: c };
+  };
+  const newManager = async (b: string, fullName: string, isActive = true): Promise<string> => {
+    const id = (await prisma.user.create({
+      data: { email: `${TAG.toLowerCase()}-${fullName.replace(/\W/g, '').toLowerCase()}-${b.slice(0, 6)}@example.com`, passwordHash: 'x', fullName, role: 'BRANCH_MANAGER', branchId: b, isActive },
+    })).id;
+    extraUserIds.push(id);
+    return id;
+  };
+
+  it('an unassigned overdue file → the task goes to the active branch manager, first by full name; no duplicate on rerun', async () => {
+    const where = await newBranch('MGR');
+    await newManager(where.branchId, `${TAG} Zeynep Yılmaz`);
+    const ahmet = await newManager(where.branchId, `${TAG} Ahmet Kaya`);
+    await newManager(where.branchId, `${TAG} Aaa Pasif`, false); // inactive: never chosen
+    const { fileId, ids } = await makeFile('UNASSIGNED-MGR', [{ offset: -3, amount: '100.00', paid: '0.00', status: 'OVERDUE' }], false, where);
+
+    const first = await aging.agingTaskGenerator(today, now, undefined, CHUNK);
+    expect(first.tasksForBranchManager).toBeGreaterThanOrEqual(1);
+    const tasks = await prisma.collectionTask.findMany({ where: { fileId } });
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]).toMatchObject({ ownerId: ahmet, autoCreated: true, type: 'OVERDUE_CALL', sourceKey: `OVERDUE:${ids[0]}:EARLY` });
+
+    await aging.agingTaskGenerator(today, now, undefined, CHUNK);
+    expect(await prisma.collectionTask.count({ where: { fileId } })).toBe(1);
+  });
+
+  it('keeps "no new automatic task while the installment has an open one" for the manager’s task', async () => {
+    const where = await newBranch('OPEN');
+    await newManager(where.branchId, `${TAG} Mehmet Demir`);
+    const { fileId } = await makeFile('UNASSIGNED-OPEN', [{ offset: -3, amount: '100.00', paid: '0.00', status: 'OVERDUE' }], false, where);
+    await aging.agingTaskGenerator(today, now, undefined, CHUNK);
+    expect(await prisma.collectionTask.count({ where: { fileId } })).toBe(1);
+
+    // The installment moves on to the next class while its task is open:
+    // nothing new (the task is still OPEN).
+    await prisma.installment.updateMany({ where: { plan: { fileId } }, data: { dueDate: day(-20) } });
+    const second = await aging.agingTaskGenerator(today, now, undefined, CHUNK);
+    expect(second.skippedOpenTask).toBeGreaterThanOrEqual(1);
+    expect(await prisma.collectionTask.count({ where: { fileId } })).toBe(1);
+  });
+
+  it('no active branch manager either → skipped, counted and logged with the file id', async () => {
+    const { logger } = await import('../src/observability/logger.js');
+    const warn = vi.spyOn(logger, 'warn');
+    try {
+      const where = await newBranch('NONE');
+      await newManager(where.branchId, `${TAG} Pasif Müdür`, false);
+      const { fileId } = await makeFile('UNASSIGNED-NONE', [{ offset: -3, amount: '100.00', paid: '0.00', status: 'OVERDUE' }], false, where);
+
+      const result = await aging.agingTaskGenerator(today, now, undefined, CHUNK);
+      expect(result.skippedUnassigned).toBeGreaterThanOrEqual(1);
+      expect(await prisma.collectionTask.count({ where: { fileId } })).toBe(0);
+      const logged = warn.mock.calls.filter(([data]) => (data as { fileId?: string }).fileId === fileId);
+      expect(logged).toHaveLength(1);
+      expect(logged[0]?.[1]).toBe('aging task skipped: file has no assignee and its branch no active manager');
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

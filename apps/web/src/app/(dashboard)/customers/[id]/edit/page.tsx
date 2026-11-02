@@ -20,7 +20,7 @@ import { getCustomer, updateCustomer } from '@/lib/customer-api';
 import { getApiErrorMessage } from '@/lib/errors';
 import { blankToUndefined } from '@/lib/form-values';
 import { useIdempotencyKey } from '@/lib/idempotency';
-import { canEditCustomerIdentity } from '@/lib/permissions';
+import { canEditCustomerIdentity, canReassignCustomer } from '@/lib/permissions';
 import { useAuthStore } from '@/store/auth.store';
 
 const CUSTOMER_TYPE_LABELS: Record<'INDIVIDUAL' | 'COMPANY', string> = {
@@ -129,6 +129,9 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
   // contact details. The name stays in the form read-only — sent unchanged,
   // which the server does not count as a change.
   const mayEditIdentity = canEditCustomerIdentity(user?.role);
+  // Home branch and Sorumlu Personel (REASSIGN_CUSTOMER): branch staff and
+  // the GENERAL_MANAGER, not Muhasebe — shown read-only to it.
+  const mayReassign = canReassignCustomer(user?.role);
   const {
     register,
     handleSubmit,
@@ -269,7 +272,8 @@ function EditCustomerForm({ customerId, initial, onSaved }: EditCustomerFormProp
         assignee={register('assignedUserId', { setValueAs: (v: string) => (v === '' ? undefined : v) })}
         selectedBranchId={watch('branchId') ?? ''}
         onBranchChanged={() => setValue('assignedUserId', undefined)}
-        lockedBranchId={branchLocked ? initial.branchId : undefined}
+        lockedBranchId={branchLocked || !mayReassign ? initial.branchId : undefined}
+        readOnly={!mayReassign}
         currentAssigneeId={initial.assignedUserId}
         allowUnassigned={false}
         branchError={errors.branchId?.message}

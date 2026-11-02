@@ -35,10 +35,13 @@ export const customerRouter: RouterType = Router();
 
 // Re-applied here (after authMiddleware) so it keys by userId — the app-wide
 // mount in app.ts runs before auth and can only key by IP.
+// Registering a customer: CREATE_CUSTOMER (branch staff and the
+// GENERAL_MANAGER — not Muhasebe, client 2026-10-29 / §34).
 customerRouter.post(
   '/customers',
   authMiddleware,
   globalApiRateLimiter,
+  rbacMiddleware('CREATE_CUSTOMER'),
   customerIdempotency,
   validate({ body: createCustomerSchema }),
   createCustomerHandler,
@@ -79,7 +82,7 @@ customerRouter.patch(
 
 // §13.1 shared customer profile. Reading who else works a customer: anyone
 // who can open the profile (the service scopes it). Granting and revoking:
-// ACCOUNTING / GENERAL_MANAGER (MANAGE_CUSTOMER_BRANCH_ACCESS), idempotent,
+// GENERAL_MANAGER (MANAGE_CUSTOMER_BRANCH_ACCESS), idempotent,
 // a reason in the body that lands in the audit row.
 customerRouter.get(
   '/customers/:id/branch-access',

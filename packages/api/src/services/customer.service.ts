@@ -252,13 +252,16 @@ export const createCustomer = async (
   meta: { ip: string | null; userAgent: string | null },
 ): Promise<CustomerDetailDto> => {
   assertCustomerAccess(auth);
+  // CREATE_CUSTOMER, as at the route — so no other path reaches this
+  // without it (not Muhasebe: client 2026-10-29, §34).
+  await authorizeOperation(auth, 'CREATE_CUSTOMER', meta);
   const { branchId, assignedUserId } = constrainToScope(auth, input.branchId, input.assignedUserId);
   if (assignedUserId !== undefined) {
     await assertAssignableInBranch(prisma, assignedUserId, branchId);
   }
 
   // §13.1: a person already registered — in this branch or any other — is
-  // never registered twice. Another branch asks ACCOUNTING / GM for access
+  // never registered twice. Another branch asks the GM for access
   // to the existing profile instead (CustomerBranchAccess).
   const probe: IdentityProbe = { nationalId: input.nationalId, taxNo: input.taxNo, phone: input.phone };
   const existing = await findIdentityConflict(prisma, probe, null);
@@ -361,6 +364,14 @@ export const updateCustomer = async (
     if (changedIdentityFields(input, existing).length > 0) {
       await authorizeOperation(auth, 'EDIT_CUSTOMER_IDENTITY', meta);
     }
+    // Home branch / Sorumlu Personel: REASSIGN_CUSTOMER (branch staff and the
+    // GM — not Muhasebe). Fields an edit form posts back unchanged are not a
+    // change, so Muhasebe can still correct contact and identity details.
+    const movesBranch = input.branchId !== undefined && input.branchId !== existing.branchId;
+    const movesAssignee = input.assignedUserId !== undefined && input.assignedUserId !== existing.assignedUserId;
+    if (movesBranch || movesAssignee) {
+      await authorizeOperation(auth, 'REASSIGN_CUSTOMER', meta);
+    }
 
     // The record this PATCH leaves behind must be complete (client rule,
     // 2026-10): an older customer without an address or identity number can
@@ -395,16 +406,14 @@ export const updateCustomer = async (
 
     // A branch that sees this customer through a CustomerBranchAccess grant
     // may correct the profile (a new phone, an address) but not take it
-    // over: the home branch and its assignee change only by ACCOUNTING / GM
+    // over: the home branch and its assignee change only by the GM
     // or by the home branch itself. Fields sent back unchanged (an edit form
     // posts them all) are not a change.
     const viaGrant = (auth.role === Role.COLLECTION_AGENT || auth.role === Role.BRANCH_MANAGER) && existing.branchId !== auth.branchId;
     if (viaGrant) {
-      const movesBranch = input.branchId !== undefined && input.branchId !== existing.branchId;
-      const movesAssignee = input.assignedUserId !== undefined && input.assignedUserId !== existing.assignedUserId;
       if (movesBranch || movesAssignee) {
         throw new ForbiddenError(
-          "Only the customer's home branch, ACCOUNTING or GENERAL_MANAGER can change its branch or assignee",
+          "Only the customer's home branch or the GENERAL_MANAGER can change its branch or assignee",
           'SHARED_CUSTOMER_HOME_LOCKED',
         );
       }
@@ -423,7 +432,7 @@ export const updateCustomer = async (
 
     if (constrained.branchId !== existing.branchId) {
       await lockBranchForReference(tx, constrained.branchId);
-      // Moving the home branch (ACCOUNTING / GM transfer) to a branch that
+      // Moving the home branch (GM transfer) to a branch that
       // already holds an access grant makes that grant redundant: close it
       // in this transaction so the history reads "granted, then became
       // home" rather than two overlapping routes to the same profile.

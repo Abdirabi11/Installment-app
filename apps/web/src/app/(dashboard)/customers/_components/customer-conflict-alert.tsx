@@ -28,7 +28,7 @@ const conflictDetails = (error: unknown): CustomerConflictDetails | null => {
 
 // §13.1: a person is registered once. When the TCKN / VKN / phone already
 // belongs to a customer, say where — and either link to the profile (the
-// caller can already open it) or tell them to ask ACCOUNTING / GM for
+// caller can already open it) or tell them to ask the GM for
 // branch access instead of registering a second one.
 export function CustomerSaveError({ error }: { error: unknown }) {
   const conflict = conflictDetails(error);
@@ -55,7 +55,7 @@ export function CustomerSaveError({ error }: { error: unknown }) {
         </p>
       ) : (
         <p className="mt-1">
-          Aynı kişi için ikinci bir kayıt açılamaz. Bu hastaya şubenizde dosya açabilmek için Muhasebe veya Genel Müdür’den, müşteri
+          Aynı kişi için ikinci bir kayıt açılamaz. Bu hastaya şubenizde dosya açabilmek için Genel Müdür’den, müşteri
           numarasını belirterek şube erişimi isteyin.
         </p>
       )}

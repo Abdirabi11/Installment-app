@@ -1,15 +1,17 @@
-import type {
-  ChangeRequestDecisionResult,
-  ChangeRequestDetailDto,
-  ChangeRequestDto,
-  ChangeRequestKind,
-  ChangeRequestListDto,
-  ChangeRequestPreviewDto,
-  ChangeRequestStatus,
-  LocalDateInput,
-  ReductionDistribution,
-  SystemSettingsDto,
-  UpdateSystemSettingsInput,
+import {
+  NO_APPROVER_AVAILABLE_MESSAGE,
+  type ChangeRequestApproverAvailabilityDto,
+  type ChangeRequestDecisionResult,
+  type ChangeRequestDetailDto,
+  type ChangeRequestDto,
+  type ChangeRequestKind,
+  type ChangeRequestListDto,
+  type ChangeRequestPreviewDto,
+  type ChangeRequestStatus,
+  type LocalDateInput,
+  type ReductionDistribution,
+  type SystemSettingsDto,
+  type UpdateSystemSettingsInput,
 } from '@alacak-takip/shared';
 
 import { apiClient } from './api-client';
@@ -80,7 +82,13 @@ export const updateSystemSettings = async (input: UpdateSystemSettingsInput, ide
 export const CHANGE_REQUESTS_COUNT_KEY = ['change-requests', 'count'] as const;
 
 // Every code these endpoints can answer, in Turkish.
+// §34: per kind the user may request on this file — do they approve it
+// themselves, and could anyone else (the NO_APPROVER_AVAILABLE warning).
+export const getChangeRequestApprovers = async (fileId: string): Promise<ChangeRequestApproverAvailabilityDto> =>
+  (await apiClient.get<ChangeRequestApproverAvailabilityDto>(`/files/${fileId}/change-requests/approvers`)).data;
+
 export const CHANGE_REQUEST_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  NO_APPROVER_AVAILABLE: NO_APPROVER_AVAILABLE_MESSAGE,
   PLAN_CHANGED: 'Dosyanın planı siz işlem yaparken değişti. Önizleme yenilendi; kontrol edip tekrar deneyin.',
   PENDING_REQUEST_EXISTS: 'Bu dosyada onay bekleyen bir talep var. Önce o talep sonuçlanmalı veya geri çekilmeli.',
   RESTRUCTURE_PENDING: 'Bu dosya için bekleyen bir yapılandırma talebi var; önce talep sonuçlandırılmalı.',

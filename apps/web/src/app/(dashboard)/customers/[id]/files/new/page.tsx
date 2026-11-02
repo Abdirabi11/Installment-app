@@ -10,6 +10,7 @@ import { StepPlanConfig, type PlanStepValues } from './_components/step-plan-con
 import { StepPreview } from './_components/step-preview';
 import { getCustomer } from '@/lib/customer-api';
 import { getApiErrorMessage } from '@/lib/errors';
+import { canCreateFile } from '@/lib/permissions';
 import { useAuthStore } from '@/store/auth.store';
 
 type WizardStep = 'FILE' | 'PLAN' | 'PREVIEW';
@@ -36,6 +37,10 @@ export default function NewReceivableFilePage() {
   const [fileValues, setFileValues] = useState<FileStepValues | null>(null);
   const [planValues, setPlanValues] = useState<PlanStepValues | null>(null);
 
+  // Not Muhasebe (CREATE_FILE / MANAGE_PLAN): the API refuses it too.
+  if (user && !canCreateFile(user.role)) {
+    return <p className="text-sm text-slate-500">Yeni alacak dosyası ve ilk plan şube personeli veya Genel Yönetici tarafından oluşturulur.</p>;
+  }
   if (customerQuery.isPending) {
     return <p className="text-sm text-slate-500">Yükleniyor…</p>;
   }

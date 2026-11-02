@@ -16,7 +16,9 @@ import {
   insertForensicReport,
   type ForensicReportInsert,
 } from '../repositories/sql/forensic.repository.js';
-import { NotFoundError } from '../security/errors.js';
+import type { AuthContext } from '../security/authContext.js';
+import { ForbiddenError, NotFoundError } from '../security/errors.js';
+import { isRoleEligible } from './authorization.service.js';
 import { loadForensicCase } from './forensicCase.js';
 
 // ══════════ Adli Muhasebe — one report per reconciliation finding (§12.4) ══════════
@@ -116,7 +118,11 @@ export const enqueueForensicForOpenFindings = async (enqueue: (findingId: string
 };
 
 // GET /reconciliation/findings/:findingId/forensic-report
-export const getForensicReport = async (findingId: string): Promise<ForensicReportView> => {
+export const getForensicReport = async (auth: AuthContext, findingId: string): Promise<ForensicReportView> => {
+  // VIEW_FORENSIC_REPORT (the GENERAL_MANAGER), as at the route.
+  if (!isRoleEligible(auth, 'VIEW_FORENSIC_REPORT')) {
+    throw new ForbiddenError('RBAC denied (VIEW_FORENSIC_REPORT): ROLE_NOT_ELIGIBLE', 'ROLE_NOT_ELIGIBLE');
+  }
   const report = await findForensicReportByFinding(findingId);
   if (!report) {
     throw new NotFoundError('No forensic report for this finding yet');

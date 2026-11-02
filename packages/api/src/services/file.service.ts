@@ -127,11 +127,11 @@ export const createFile = async (
       throw new NotFoundError('Customer not found');
     }
     // §13.1 single-branch rule: only the home branch or a branch granted
-    // access by ACCOUNTING / GM opens files for this customer — whoever asks.
+    // access by the GM opens files for this customer — whoever asks.
     if (!isFileBranchAuthorized(branchId, customer.branchId, customer.branchAccess.map((a) => a.branchId))) {
       throw new DomainError(
         'CUSTOMER_BRANCH_NOT_AUTHORIZED',
-        "This branch has no access to the customer; ACCOUNTING or GENERAL_MANAGER must grant it before a file can be opened here",
+        'This branch has no access to the customer; the GENERAL_MANAGER must grant it before a file can be opened here',
       );
     }
 

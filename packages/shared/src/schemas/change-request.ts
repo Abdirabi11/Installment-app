@@ -216,6 +216,19 @@ export type ChangeRequestSnapshot = z.infer<typeof changeRequestSnapshotSchema>;
 
 export type ChangeRequestPreviewDto = ChangeRequestSnapshot & { fileId: string; fileNo: string };
 
+// §34 Genel Yönetici = approver. When the requester lacks the approve grant
+// and no other active user could approve that kind for this file (role
+// eligible + live grant + §13.1 scope, the requester excluded), a request
+// that needs approval is refused with 409 NO_APPROVER_AVAILABLE — it would
+// otherwise wait for nobody.
+export const NO_APPROVER_AVAILABLE_MESSAGE = 'Bu talebi onaylayabilecek yetkili bulunmuyor. Sistem Yöneticisinden onay yetkisi tanımlamasını isteyin.';
+
+// GET /files/:id/change-requests/approvers — per kind the caller may
+// request: whether they approve it themselves, and whether anyone else could.
+export type ChangeRequestApproverAvailabilityDto = {
+  kinds: Array<{ kind: 'DUE_DATE_CHANGE' | 'DEBT_REDUCTION' | 'DEBT_WRITE_OFF'; requesterIsApprover: boolean; approverAvailable: boolean }>;
+};
+
 export type UserRefDto = { id: string; fullName: string | null };
 
 export type ChangeRequestDto = {

@@ -111,8 +111,11 @@ export const createPromise = async (
   auth: AuthContext,
   input: CreatePromiseInput,
   trace: TraceContext | undefined,
+  meta: { ip: string | null; userAgent: string | null },
 ): Promise<PromiseDto> => {
   assertPromiseAccess(auth);
+  // ADD_INTERACTION, as at the route (not Muhasebe, which only reads promises).
+  await authorizeOperation(auth, 'ADD_INTERACTION', meta);
 
   const customer = await prisma.customer.findFirst({
     where: { id: input.customerId, ...customerScopeFilter(auth) },
@@ -218,6 +221,7 @@ export const cancelPromise = async (
   now: Date,
 ): Promise<PromiseDto> => {
   assertPromiseAccess(auth);
+  await authorizeOperation(auth, 'ADD_INTERACTION', meta, now);
 
   const { updated, branchId, customer } = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "PaymentPromise" WHERE id = ${promiseId}::uuid FOR UPDATE`;

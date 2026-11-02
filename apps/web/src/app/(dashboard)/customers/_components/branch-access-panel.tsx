@@ -59,7 +59,7 @@ export function BranchAccessPanel({ customerId }: { customerId: string }) {
           <h2 className="text-base font-semibold text-slate-900">Şube Erişimi</h2>
           <p className="mt-1 text-sm text-slate-500">
             Ana şube: <span className="font-medium text-slate-700">{homeBranch.name}</span>. Başka bir şube bu hastaya yeni kayıt açamaz; dosya
-            açabilmesi için Muhasebe veya Genel Müdür erişim verir.
+            açabilmesi için Genel Müdür erişim verir.
           </p>
         </div>
         {canManage && (

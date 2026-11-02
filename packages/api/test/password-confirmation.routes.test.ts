@@ -332,6 +332,8 @@ describe('change requests', () => {
   it('a wrong password files nothing (403, counted); the right one files the request; rejecting needs no password', async () => {
     const file = await createActiveFile(h, '90000', PLAN);
     await h.prisma.userPermission.create({ data: { userId: h.accounting.id, permission: 'DEBT_REDUCE', grantedBy: h.gm.id } });
+    // Someone must be able to approve it (§34 — else 409 NO_APPROVER_AVAILABLE).
+    await h.prisma.userPermission.create({ data: { userId: h.gm.id, permission: 'DEBT_REDUCE_APPROVE', grantedBy: h.gm.id } });
     const body = { kind: 'DEBT_REDUCTION', basePlanId: file.planId, payload: { amountKurus: '1000' }, reason: 'Hasta indirim talep etti, onaya sunuldu' };
     const before = await failedConfirmations(h.accounting);
     const wrong = await h.call(h.accounting, 'POST', `/files/${file.fileId}/change-requests`, { ...body, confirmPassword: WRONG });
@@ -344,7 +346,6 @@ describe('change requests', () => {
     expect(right.status, JSON.stringify(right.body)).toBe(201);
     const requestId = (right.body['request'] as { id: string }).id;
 
-    await h.prisma.userPermission.create({ data: { userId: h.gm.id, permission: 'DEBT_REDUCE_APPROVE', grantedBy: h.gm.id } });
     const wrongApprove = await h.call(h.gm, 'POST', `/change-requests/${requestId}/approve`, { confirmPassword: WRONG });
     expect(wrongApprove.status).toBe(403);
     expect((await h.prisma.changeRequest.findUniqueOrThrow({ where: { id: requestId } })).status).toBe('PENDING');

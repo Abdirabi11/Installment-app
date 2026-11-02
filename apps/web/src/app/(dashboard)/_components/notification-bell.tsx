@@ -12,8 +12,8 @@ import { useRealtimeNotifications } from '@/lib/socket';
 const TIME_TR = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Istanbul' });
 
 // §39 the header bell: the signed-in user's own notifications (today: the
-// 10:00 daily due reminder). New ones arrive over Socket.IO; a slow poll
-// covers a socket that was down at 10:00.
+// 08:30 daily due reminder). New ones arrive over Socket.IO; a slow poll
+// covers a socket that was down at 08:30.
 export function NotificationBell() {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -116,7 +116,7 @@ export function NotificationBell() {
                         {n.title}
                         {'scope' in n.payload && n.payload.scope === 'BRANCH' && <span className="ml-1.5 text-xs font-normal text-slate-500">· Şube</span>}
                       </span>
-                      <span className="mt-0.5 block text-sm text-slate-600">{n.body}</span>
+                      <span className="mt-0.5 block whitespace-pre-line text-sm text-slate-600">{n.body}</span>
                       <span className="mt-1 block text-xs text-slate-400">{TIME_TR.format(new Date(n.createdAt))}</span>
                     </span>
                   </button>

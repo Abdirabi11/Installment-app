@@ -15,6 +15,7 @@ import { prisma } from '../db.js';
 import { logWithContext } from '../observability/logger.js';
 import type { AuthContext } from '../security/authContext.js';
 import { ForbiddenError, NotFoundError, ServiceUnavailableError } from '../security/errors.js';
+import { isRoleEligible } from './authorization.service.js';
 import { customerScopeFilter } from './customer.service.js';
 import { fileScopeFilter } from './file.service.js';
 import { istanbulDate, istanbulDbDate, localDateToJsDate, toLocalDate } from './localDate.util.js';
@@ -105,6 +106,10 @@ export const draftInteraction = async (
   extractor: InteractionExtractor | null,
   maxPromiseDays: number,
 ): Promise<InteractionDraftDto> => {
+  // Same tier as logging the interaction (ADD_INTERACTION), as at the route.
+  if (!isRoleEligible(auth, 'ADD_INTERACTION')) {
+    throw new ForbiddenError('RBAC denied (ADD_INTERACTION): ROLE_NOT_ELIGIBLE', 'ROLE_NOT_ELIGIBLE');
+  }
   if (auth.role === Role.SYSTEM_ADMIN) {
     throw new ForbiddenError('SYSTEM_ADMIN has no financial/customer data access');
   }
