@@ -68,7 +68,8 @@ export const disconnectSocket = (): void => {
 // run joins the new one, so a GM/accounting user watching one branch and
 // then switching to another only ever gets invalidations for the branch
 // they're actually looking at.
-export const useRealtimeDashboard = (activeFilterBranchId?: string): void => {
+// enabled = false: no socket at all (the dashboard passes it for SYSTEM_ADMIN).
+export const useRealtimeDashboard = (activeFilterBranchId?: string, enabled = true): void => {
   const queryClient = useQueryClient();
   const accessToken = useAuthStore((s) => s.accessToken);
   const ownBranchId = useAuthStore((s) => s.user?.branchId);
@@ -79,7 +80,7 @@ export const useRealtimeDashboard = (activeFilterBranchId?: string): void => {
     // access per §13.2 either), a GM/accounting user viewing "all
     // branches" with no branch of their own, or before the session is
     // fully restored.
-    if (!accessToken || !branchId) {
+    if (!enabled || !accessToken || !branchId) {
       return;
     }
 
@@ -107,7 +108,7 @@ export const useRealtimeDashboard = (activeFilterBranchId?: string): void => {
       sock.off('dashboard:invalidate', handleInvalidate);
       sock.emit('leave:branch', branchId);
     };
-  }, [accessToken, branchId, queryClient]);
+  }, [enabled, accessToken, branchId, queryClient]);
 };
 
 // Joins `file:${fileId}` (§21) and refetches the installment plan and

@@ -12,6 +12,7 @@ import { PasswordInput } from '@/app/_components/password-input';
 import { restoreSession } from '@/lib/api-client';
 import { changePassword } from '@/lib/auth-api';
 import { getApiErrorMessage } from '@/lib/errors';
+import { homePathFor } from '@/lib/home-path';
 import { useAuthStore } from '@/store/auth.store';
 
 // changePasswordSchema (shared) plus a client-only "type it twice" check.
@@ -56,7 +57,7 @@ export default function ChangePasswordPage() {
       if (current && accessToken) {
         useAuthStore.getState().setSession({ ...current, mustChangePassword: false }, accessToken);
       }
-      router.replace('/');
+      router.replace(homePathFor(current?.role));
     },
   });
 

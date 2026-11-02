@@ -16,6 +16,7 @@ import { formatKpi, KPI_DEFS, type KpiContext } from '@/lib/dashboard-kpis';
 import type { DashboardFilters } from '@/lib/dashboard-types';
 import { readStoredView, resolveView, storeView, viewReceivableType, withView, type DashboardView } from '@/lib/dashboard-view';
 import { getApiErrorMessage } from '@/lib/errors';
+import { homePathFor } from '@/lib/home-path';
 import { useRealtimeDashboard } from '@/lib/socket';
 import { useAuthStore } from '@/store/auth.store';
 
@@ -41,6 +42,12 @@ export default function DashboardPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const user = useAuthStore((s) => s.user);
+  // §34 Sistem Yöneticisi has no financial data: no dashboard request, no
+  // socket, straight to their home (each 403 would log PERMISSION_DENIED).
+  const isSystemAdmin = user?.role === 'SYSTEM_ADMIN';
+  useEffect(() => {
+    if (isSystemAdmin) router.replace(homePathFor(user?.role));
+  }, [isSystemAdmin, user?.role, router]);
 
   // §4 ALACAK TÜRÜ view: ?type= (links, back button), else the one this
   // browser used last, else Birleşik.
@@ -49,8 +56,8 @@ export default function DashboardPage() {
   const view = resolveView(searchParams.get('type'), stored);
   useEffect(() => {
     // Put a remembered view into the URL, so what is shown can be shared.
-    if (searchParams.get('type') === null && stored !== null && view !== 'ALL') router.replace(withView(searchParams.toString(), view), { scroll: false });
-  }, [searchParams, stored, view, router]);
+    if (!isSystemAdmin && searchParams.get('type') === null && stored !== null && view !== 'ALL') router.replace(withView(searchParams.toString(), view), { scroll: false });
+  }, [isSystemAdmin, searchParams, stored, view, router]);
   const changeView = (next: DashboardView): void => {
     storeView(next);
     setStored(next);
@@ -86,6 +93,7 @@ export default function DashboardPage() {
   const query = useQuery({
     queryKey: ['dashboard', filters],
     queryFn: () => getDashboard(filters),
+    enabled: !!user && !isSystemAdmin,
   });
 
   // §21: joins branch:{branchId} and refetches on dashboard:invalidate —
@@ -93,9 +101,12 @@ export default function DashboardPage() {
   // felt by anyone watching the screen. Passing filters.branchId lets
   // ACCOUNTING/GENERAL_MANAGER follow whichever branch they've actually
   // filtered to instead of always their own.
-  useRealtimeDashboard(filters.branchId);
+  useRealtimeDashboard(filters.branchId, !isSystemAdmin);
 
   if (!user) {
+    return null;
+  }
+  if (isSystemAdmin) {
     return null;
   }
 

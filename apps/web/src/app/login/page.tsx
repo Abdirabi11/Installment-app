@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 
 import { LoginForm } from './_components/login-form';
+import { homePathFor } from '@/lib/home-path';
 import { useAuthStore } from '@/store/auth.store';
 
 export default function LoginPage() {
@@ -11,7 +12,7 @@ export default function LoginPage() {
   const handleAuthenticated = (): void => {
     const u = useAuthStore.getState().user;
     // §34 Sistem Yöneticisi: Kullanıcı, Rol, Yetki, Sistem ayarları — no financial dashboard.
-    router.push(u?.mustChangePassword ? '/change-password' : u?.role === 'SYSTEM_ADMIN' ? '/admin/users' : '/');
+    router.push(u?.mustChangePassword ? '/change-password' : homePathFor(u?.role));
   };
 
   return (
