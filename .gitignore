@@ -21,3 +21,6 @@ deploy/
 docker-compose.override.yml
 .local-certs/
 docker-compose.override.yml
+
+CLAUDE.md
+claude.md
